@@ -1075,8 +1075,9 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   `@test/run_test_ml.sql`). Both exit non-zero on failure and print their own
   totals (`RESULT:` / "All fixture assertions passed."); docs never quote a
   count. Sync the repo to the DB host first because of the relative `@@`
-  includes. The full fixture run takes about 30 minutes now (M24.13: every
-  refresh also fills the snapshot tables, and run_test compares them).
+  includes. The full fixture run takes about 80 minutes now (run_test.sql
+  alone, dbmint 2026-12; M24.13: every refresh also fills the snapshot
+  tables, and run_test compares them).
 - **dbmint lever:** `test/dbmint_harness.sh <SCHEMA> [--ml] [--no-fixture]
   [--pga] [--parity] [--sql FILE]` lints, rsyncs to `~/awr_cap_<schema>/` and runs the steps as
   SYSDBA + `CURRENT_SCHEMA` in PDB1; log `/tmp/dbmint_harness_<SCHEMA>.log`.
