@@ -153,8 +153,11 @@ run_driver "text" "Report written to:" "@report/report.sql - - - $sdbid $scon $s
 # good reports.
 if [ $rc -eq 0 ] && [ -n "$keep" ]; then
     for pat in 'cap_report_*.txt' 'cap_report_*.html' 'cap_brief_*.html' 'cap_csv_*'; do
-        # names carry a sortable timestamp, newest last
-        ls -1d reports/$pat 2>/dev/null | sort | head -n -"$keep" | while read -r old; do
+        # names carry a sortable timestamp, newest last; awk, not
+        # head -n -N, which only GNU head takes (AIX, Solaris, BSD refuse it)
+        ls -1d reports/$pat 2>/dev/null | sort |
+        awk -v k="$keep" '{ l[NR] = $0 } END { for (i = 1; i <= NR - k; i++) print l[i] }' |
+        while read -r old; do
             rm -rf -- "$old"
         done
     done
