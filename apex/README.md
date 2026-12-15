@@ -111,7 +111,7 @@ the 26.2 import API, so the target instance must run APEX 26.2 or later.
    `targets`, `tablespaces`, `cpu`, `memory`, `anomalies`) and sign in with the end-user account.
    `f?p=110` works too.
 
-Lab shortcut for the Docker instance described in `LAB.md`:
+Shortcut for a local Docker instance (the `23cfree` container):
 
 ```sh
 apex/publish.sh          # build.py -> docker cp -> install.sql inside the 23cfree container

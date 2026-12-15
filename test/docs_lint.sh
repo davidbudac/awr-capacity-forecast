@@ -34,7 +34,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 2
 . test/repo_files.sh
 REF=docs/reference.html
-DOCS=$(repo_only README.md CLAUDE.md PLAN.md LAB.md docs/*.html docs/design.md grafana/API.md \
+DOCS=$(repo_only README.md CLAUDE.md PLAN.md docs/*.html docs/design.md grafana/API.md \
                  elk/README.md apex/README.md bench/README.md)
 rc=0
 

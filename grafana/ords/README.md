@@ -166,7 +166,7 @@ complaint.
 7. Check the endpoints: 401 without a token, 200 with one.
 
    ```
-   B=http://100.108.246.57:8181/ords/capdemo
+   B=http://<ords-host>:8181/ords/capdemo
    curl -s -o /dev/null -w '%{http_code}\n' $B/awrcap/containers            # 401
    TOK=$( . grafana/.env; printf 'user = "%s:%s"\n' "$ORDS_CLIENT_ID" "$ORDS_CLIENT_SECRET" |
           curl -s -K - -d grant_type=client_credentials $B/oauth/token |
@@ -175,7 +175,7 @@ complaint.
    curl -s -H "Authorization: Bearer $TOK" "$B/awrcap/series?kind=TBSPC&from=2026-06-01T00:00:00.000Z&to=2026-10-17T00:00:00.000Z"
    ```
 
-Base URL: `http://100.108.246.57:8181/ords/capdemo/awrcap/` (the Tailscale address; `grafana/.env` pins `BIND_ADDR`, see `LAB.md`).
+Base URL: `http://<ords-host>:8181/ords/capdemo/awrcap/` (`<ords-host>` is the address the ORDS container listens on; `grafana/.env` pins it as `BIND_ADDR`).
 
 To remove everything, run `@grafana/ords/awrcap_module_drop.sql CAPDEMO`
 (module, privilege, client and role) and `docker rm -f awrcap-ords`. To remove ORDS from the PDB, run `ords uninstall`

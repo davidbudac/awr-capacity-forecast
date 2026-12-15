@@ -20,3 +20,6 @@ __pycache__/
 
 # install.sh: the generated driver (holds passwords while it runs)
 .install_driver_*.sql
+
+# local lab runbook (tailnet addresses, VM facts): kept off the public repository
+LAB.md

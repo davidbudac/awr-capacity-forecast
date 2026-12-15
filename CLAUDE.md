@@ -394,7 +394,8 @@ board lists `cap.kind:(TBSPC or DISK)`. Kibana 9.4 answers the settings call of 
 only with the header `x-elastic-internal-origin`.
 See `elk/README.md`.
 `LAB.md` is the workstation runbook (Tailscale URLs, start order, VM facts)
-for the visual paths; read it before touching the lab.
+for the visual paths; read it before touching the lab. It is local only:
+gitignored, never committed (the repository is public).
 `grafana/` is the second optional path (no Elastic): the ORDS module
 `grafana/ords/awrcap_module.sql` publishes the CAPR point-feed views
 (`CAPR_SERIES_POINTS` / `CAPR_HOURLY_POINTS` / `CAPR_FIT` / `CAPR_ANOMALIES`
