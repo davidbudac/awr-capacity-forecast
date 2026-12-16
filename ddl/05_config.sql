@@ -73,6 +73,13 @@ WHEN NOT MATCHED THEN
     WHERE s.v IS NOT NULL;
 DELETE FROM cap_config WHERE cfg_name IN ('tbspc_min_hist', 'cpu_min_dow_hist');
 
+-- U4: alert_modes_series shipped 1 (TRAILING) before, 2 (SAME_DOW) now. An
+-- install still at the old default moves to the new one. Runs before the
+-- seed MERGE refreshes cfg_default, so once cfg_default reads 2 it never
+-- fires again and an operator's later 1 stays.
+UPDATE cap_config SET cfg_value = 2
+ WHERE cfg_name = 'alert_modes_series' AND cfg_value = 1 AND cfg_default = 1;
+
 -- Idempotent seed. A missing key is inserted with cfg_value = cfg_default =
 -- the shipped value. An existing key gets only cfg_default and cfg_desc
 -- refreshed, so an operator's cfg_value survives every re-install.
@@ -133,7 +140,9 @@ USING (
     UNION ALL SELECT 'series_floor_mbps',      10,        'M27: anomaly threshold floor for the IO_MBPS series, in MB per second (MB = 2^20 bytes).' FROM dual
     UNION ALL SELECT 'alert_modes_tbspc',       1,        'M15 BITMASK of baseline modes raising TBSPC_ANOM: 1=TRAILING 2=SAME_DOW 4=HOUR_OF_WEEK (sum them), 0=none.' FROM dual
     UNION ALL SELECT 'alert_modes_cpu',         2,        'M15 BITMASK of baseline modes raising CPU_ANOM and DBCPU_ANOM: 1=TRAILING 2=SAME_DOW 4=HOUR_OF_WEEK, 0=none.' FROM dual
-    UNION ALL SELECT 'alert_modes_series',      1,        'M15 BITMASK of baseline modes raising SERIES_ANOM: 1=TRAILING 2=SAME_DOW (4 has no effect: day grain only).' FROM dual
+    UNION ALL SELECT 'alert_modes_series',      2,        'M15 BITMASK of baseline modes raising SERIES_ANOM: 1=TRAILING 2=SAME_DOW (4 has no effect: day grain only). SAME_DOW by default, as for CPU: a weekly job is no anomaly.' FROM dual
+    UNION ALL SELECT 'anom_warn_min_days',      2,        'A HIGH episode of a SERIES level (IOPS, SESSIONS, ...) is WARN when it lasts at least this many days, or when its |robust z| reaches anom_warn_z_factor x mad_k; else INFO.' FROM dual
+    UNION ALL SELECT 'anom_warn_z_factor',      2,        'A one-day HIGH of a SERIES level is WARN when its |robust z| is at least this many times mad_k (see anom_warn_min_days); else INFO.' FROM dual
     UNION ALL SELECT 'noise_episodes',          3,        'CAPR_ANOM_VOLUME: a series and baseline mode with at least this many anomaly episodes inside anomaly_report_days reads noisy = Y (doctor.sql section 12 suggests a floor).' FROM dual
     UNION ALL SELECT 'noise_flag_pct',         10,        'CAPR_ANOM_VOLUME: a series and baseline mode with at least this percent of its scored days flagged inside anomaly_report_days reads noisy = Y.' FROM dual
     UNION ALL SELECT 'noise_min_days',          7,        'CAPR_ANOM_VOLUME: the noise_flag_pct rule needs at least this many scored days inside anomaly_report_days (1 flagged of 1 scored is 100 percent). noise_episodes applies at any count.' FROM dual
@@ -259,6 +268,8 @@ SELECT MAX(CASE WHEN cfg_name = 'train_days'             THEN cfg_value END) AS 
        MAX(CASE WHEN cfg_name = 'alert_modes_tbspc'      THEN cfg_value END) AS alert_modes_tbspc,
        MAX(CASE WHEN cfg_name = 'alert_modes_cpu'        THEN cfg_value END) AS alert_modes_cpu,
        MAX(CASE WHEN cfg_name = 'alert_modes_series'     THEN cfg_value END) AS alert_modes_series,
+       MAX(CASE WHEN cfg_name = 'anom_warn_min_days'     THEN cfg_value END) AS anom_warn_min_days,
+       MAX(CASE WHEN cfg_name = 'anom_warn_z_factor'     THEN cfg_value END) AS anom_warn_z_factor,
        MAX(CASE WHEN cfg_name = 'noise_episodes'         THEN cfg_value END) AS noise_episodes,
        MAX(CASE WHEN cfg_name = 'noise_flag_pct'         THEN cfg_value END) AS noise_flag_pct,
        MAX(CASE WHEN cfg_name = 'noise_min_days'         THEN cfg_value END) AS noise_min_days,
@@ -359,6 +370,7 @@ WITH u AS (
                series_floor_count, series_floor_gib, series_floor_iops,
                series_floor_mbps, alert_modes_tbspc,
                alert_modes_cpu, alert_modes_series,
+               anom_warn_min_days, anom_warn_z_factor,
                noise_episodes, noise_flag_pct, noise_min_days,
                stale_hours,
                data_stale_max_days, resolve_grace_runs, refresh_stale_hours,
@@ -411,6 +423,10 @@ WITH u AS (
                    WHEN u.knob IN ('alert_modes_tbspc', 'alert_modes_cpu', 'alert_modes_series')
                         AND (u.value <> TRUNC(u.value) OR u.value NOT BETWEEN 0 AND 7)
                         THEN 'must be a bitmask 0..7: 1=TRAILING 2=SAME_DOW 4=HOUR_OF_WEEK'
+                   WHEN u.knob = 'anom_warn_min_days'  AND (u.value <> TRUNC(u.value) OR u.value < 1)
+                        THEN 'must be a whole number >= 1: days of a SERIES level HIGH episode that make it WARN'
+                   WHEN u.knob = 'anom_warn_z_factor'  AND u.value < 1
+                        THEN 'must be >= 1: a flagged day already has |robust z| > mad_k'
                    WHEN u.knob = 'noise_episodes'      AND (u.value <> TRUNC(u.value) OR u.value < 1)
                         THEN 'must be a whole number >= 1: anomaly episodes inside anomaly_report_days'
                    WHEN u.knob = 'noise_flag_pct'      AND (u.value <= 0 OR u.value > 100)

@@ -6,7 +6,8 @@
 -- robust z-score and the baseline size, so an operator can re-derive any
 -- HIGH/LOW arithmetic. They also state the deviation as a percentage of the
 -- baseline median (pct_vs_expected) and of the long-run train_days mean
--- (pct_vs_avg); both are NULL when that baseline is not positive.
+-- (pct_vs_avg); both are NULL when that baseline is not positive, and
+-- pct_vs_expected also when the median is below the threshold floor.
 --
 -- MAD_sigma = MEDIAN(|x - median|) * 1.4826 (the 1.4826 makes MAD a consistent
 -- estimator of the standard deviation for normal data). Rolling MAD cannot be
@@ -59,8 +60,11 @@ SET DEFINE OFF
 --                  scoring at all).
 --   is_complete    'N' on a CPU / DB time / REDO_GB_DAY / IOPS / IO_MBPS day whose valid
 --                  intervals cover less than complete_day_pct of it (first
---                  day, restart day, today): never scored, never baseline.
---                  'Y' everywhere else, hour rows included.
+--                  day, restart day, today), and on the tablespace and
+--                  DB_SIZE_GB growth of the dbid's newest day (today: its
+--                  last sample so far is a fraction of a day's growth):
+--                  never scored, never baseline. 'Y' everywhere else, hour
+--                  rows included.
 --   thr_floor      the smallest THRESHOLD a flag may use, in value units
 --                  (one row per (unit, grain) in ufloor): a perfectly flat
 --                  baseline (MAD = 0) still flags a real jump, and sub-floor
@@ -95,14 +99,17 @@ WITH ufloor AS (
         SELECT s.dbid, s.con_dbid, s.series, s.day_dt, s.value, s.day_gap,
                s.max_interval_hours, s.gap_flag, s.is_complete,
                s.value - LAG(s.value) OVER (PARTITION BY s.dbid, s.con_dbid, s.series
-                                            ORDER BY s.day_dt) AS d_value
+                                            ORDER BY s.day_dt) AS d_value,
+               MAX(s.day_dt) OVER (PARTITION BY s.dbid)  AS dbid_last_day
         FROM   capd_series_daily s
      ),
      src AS (
         SELECT t.dbid, t.con_dbid, 'TBSPC' AS kind, t.tablespace_name AS series,
                'DAY' AS grain, t.day_dt AS ts,
                t.used_rate_bpd AS value, t.used_delta_bytes AS raw_value, t.day_gap AS span_days,
-               'BYTES_PER_DAY' AS unit, 'N' AS gap_flag, 'Y' AS is_complete, t.day_gap,
+               'BYTES_PER_DAY' AS unit, 'N' AS gap_flag,
+               CASE WHEN t.day_dt = MAX(t.day_dt) OVER (PARTITION BY t.dbid) THEN 'N' ELSE 'Y' END AS is_complete,
+               t.day_gap,
                CAST(NULL AS NUMBER) AS ivl_hours,
                'TBSPC_GROWTH' AS anomaly_kind, 'TBSPC_ANOM' AS alert_kind
         FROM   capd_tbspc_delta t
@@ -133,7 +140,9 @@ WITH ufloor AS (
                CASE r.basis WHEN 'RATE' THEN s.d_value / s.day_gap ELSE s.value END,
                CASE r.basis WHEN 'RATE' THEN s.d_value             ELSE s.value END,
                CASE r.basis WHEN 'RATE' THEN s.day_gap             ELSE 1       END,
-               r.unit, s.gap_flag, s.is_complete, s.day_gap, s.max_interval_hours,
+               r.unit, s.gap_flag,
+               CASE WHEN r.basis = 'RATE' AND s.day_dt = s.dbid_last_day THEN 'N' ELSE s.is_complete END,
+               s.day_gap, s.max_interval_hours,
                r.anomaly_kind, 'SERIES_ANOM'
         FROM   ser s
         JOIN   sreg r ON r.series = s.series
@@ -175,6 +184,9 @@ JOIN  (SELECT 'TBSPC' AS kind, cfg.alert_modes_tbspc AS alert_modes FROM cap_cfg
 --              which side won
 --   threshold  mad_k * eff_sigma, a DEVIATION (bound = expected +/- it)
 --   robust_z   dev / eff_sigma, so |z| > mad_k <=> flagged
+--   pct_vs_expected  100 x dev / expected, NULL when expected is below
+--              thr_floor: a percent of a baseline smaller than the
+--              smallest move that may flag says nothing
 --   anomaly_flag HIGH / LOW, NULL on a gap or incomplete row or when
 --              n_hist < min_hist
 --              (trailing_min_hist for TRAILING, weekly_min_hist otherwise)
@@ -290,7 +302,8 @@ SELECT s.dbid, s.con_dbid, s.kind, s.series, s.baseline_mode, s.mode_bit, s.grai
        s.value - s.expected                                               AS dev,
        s.mad_k * s.eff_sigma                                              AS threshold,
        (s.value - s.expected) / NULLIF(s.eff_sigma, 0)                    AS robust_z,
-       CASE WHEN s.expected > 0 THEN 100 * (s.value - s.expected) / s.expected END AS pct_vs_expected,
+       CASE WHEN s.expected > 0 AND s.expected >= s.thr_floor
+            THEN 100 * (s.value - s.expected) / s.expected END            AS pct_vs_expected,
        s.avg_value, s.avg_days,
        CASE WHEN s.avg_value > 0 THEN 100 * (s.value - s.avg_value) / s.avg_value END AS pct_vs_avg,
        CASE

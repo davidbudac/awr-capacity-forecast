@@ -968,7 +968,8 @@
 <h3>Gaps</h3>
       <p>A gap row is never scored or used in a baseline, in any mode. Day grain: the
         <span class="inline">cpu_gap_hours</span> rule and every incomplete day (first day, today,
-        restart day). Hour grain: an interval of zero hours or less (DST change, clock step), or
+        restart day). Tablespace and <code>DB_SIZE_GB</code> growth skip the database's newest day:
+        its last sample so far holds only part of a day's growth. Hour grain: an interval of zero hours or less (DST change, clock step), or
         longer than <span class="inline">LEAST(cpu_gap_hours, hour_gap_ratio × the usual
         interval)</span>. <code>DB_SIZE_GB</code> also treats a day whose tablespace set changed as a
         gap (a tablespace appearing or dropping out is membership, not growth).</p>
@@ -978,7 +979,8 @@
         <span class="inline">CAPR_ALERTS</span> row (1 TRAILING, 2 SAME_DOW, 4 HOUR_OF_WEEK). Defaults:
         <span class="inline">alert_modes_tbspc = 1</span>,
         <span class="inline">alert_modes_cpu = 2</span> (CPU and DB CPU on SAME_DOW),
-        <span class="inline">alert_modes_series = 1</span>.
+        <span class="inline">alert_modes_series = 2</span> (a weekly backup or batch day is
+        compared with the same weekday).
         <span class="inline">alert_modes_cpu = 6</span> alerts on both weekly modes; an hour-of-week
         day then raises one row with its worst hour and the number of hours flagged.</p>
       <div class="callout">
@@ -1119,10 +1121,19 @@ expected_final_hi = cur_used + GREATEST(own rate, next_member_hi / period_days) 
         Anomaly kinds window on <span class="inline">anomaly_report_days</span> (14), separate from the
         report's presentation knob, carry their <span class="inline">baseline_mode</span>, and come
         from <span class="inline">CAPR_ANOMALIES</span>, which alone decides an anomaly's severity,
-        message and whether it alerts. Consecutive flagged days of one series and mode arrive as one
-        episode row (<span class="inline">first_day</span>, <span class="inline">n_days</span>,
+        message and whether it alerts. Consecutive flagged days of one series, mode and direction
+        arrive as one episode row (<span class="inline">first_day</span>, <span class="inline">n_days</span>,
         <span class="inline">max_z</span>); a per-day CPU anomaly inside an active level shift drops
-        to INFO.</p>
+        to INFO. A HIGH is a WARN except in two cases, which are INFO: a tablespace or
+        <code>DB_SIZE_GB</code> that shrank, only less than usual, and a one-day move of a SERIES
+        level (<code>IOPS</code>, <code>SESSIONS</code>, ...) whose robust z is under
+        <span class="inline">anom_warn_z_factor</span> × <span class="inline">mad_k</span>
+        (an episode of <span class="inline">anom_warn_min_days</span> days is a WARN). The
+        "% vs median" text is left out when the median is below the series' threshold floor. A
+        database that is retired (<span class="inline">data_stale_max_days</span>) or whose target is
+        disabled lists no alert at all, and a registered DBID that never got a snapshot raises
+        <code>DATA_STALE</code> once its target was added <span class="inline">stale_hours</span>
+        ago.</p>
       <div class="term in">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">SQL*Plus</span><span class="term__tag in">poll it</span></div>
@@ -1162,8 +1173,9 @@ expected_final_hi = cur_used + GREATEST(own rate, next_member_hi / period_days) 
         <span class="inline">CAP_FIT_HIST</span>, and merges <span class="inline">CAPR_ALERTS</span> by
         <span class="inline">state_key</span> into <span class="inline">CAP_ALERT_STATE</span>, writing
         an event per change: NEW, ESCALATED, DEESCALATED, RESOLVED (after
-        <span class="inline">resolve_grace_runs</span> runs without it) and REOPENED. A failed run is
-        recorded FAILED and re-raised.</p>
+        <span class="inline">resolve_grace_runs</span> runs without it), REOPENED, and RECURRED (a
+        new anomaly episode of an alert that is still open; it clears the ack like ESCALATED and
+        REOPENED). A failed run is recorded FAILED and re-raised.</p>
       <svg class="dg" viewBox="0 0 640 170" role="img" aria-label="Alert states written by cap_results.refresh: NEW, then ESCALATED or DEESCALATED as severity changes, RESOLVED after resolve_grace_runs missed runs, REOPENED if it returns.">
 <defs><marker id="a-lf" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs><rect class="boxa" x="20" y="70" width="110" height="30" rx="15"/><text class="tm" x="75" y="89" text-anchor="middle">NEW</text><rect class="box" x="200" y="20" width="110" height="30" rx="15"/><text class="tm" x="255" y="39" text-anchor="middle">ESCALATED</text><rect class="box" x="200" y="120" width="110" height="30" rx="15"/><text class="tm" x="255" y="139" text-anchor="middle">DEESCALATED</text><rect class="box" x="380" y="70" width="110" height="30" rx="15"/><text class="tm" x="435" y="89" text-anchor="middle">RESOLVED</text><rect class="box" x="520" y="70" width="110" height="30" rx="15"/><text class="tm" x="575" y="89" text-anchor="middle">REOPENED</text>
 <path class="edge" d="M130 80 C 160 60 170 40 198 36" marker-end="url(#a-lf)"/>

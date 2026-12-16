@@ -526,7 +526,8 @@ SELECT CAST(t.target_name AS VARCHAR2(30))      AS target_name,
           AND  g.status = 'ERROR' AND g.logged_at >= t.added_at)            AS last_error,
        (SELECT COUNT(*) FROM cap_collect_log g
         WHERE  g.target_name = t.target_name AND g.dbid = d.dbid
-          AND  g.status = 'GAP' AND g.logged_at >= t.added_at)              AS n_gaps
+          AND  g.status = 'GAP' AND g.logged_at >= t.added_at)              AS n_gaps,
+       t.added_at                               AS added_at
 FROM   cap_target t
 LEFT   JOIN cap_target_dbid d
   ON   d.target_id = t.target_id

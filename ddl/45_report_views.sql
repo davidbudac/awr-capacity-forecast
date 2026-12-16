@@ -90,7 +90,12 @@ LEFT   JOIN capv_target t
 --   alerting      'Y' when the family's alert_modes bitmask enables this
 --                 baseline mode AND the day is inside anomaly_report_days of
 --                 the kind's last collected day (CPU_SHIFT: always 'Y').
---   sev           WARN for an alerting HIGH / UP, else INFO.
+--   sev           WARN for an alerting HIGH / UP, else INFO. Two HIGH
+--                 cases stay INFO: a growth kind (TBSPC_GROWTH,
+--                 SERIES_GROWTH) whose value is 0 or below (it shrank, only
+--                 less than usual), and a SERIES_LEVEL day whose |robust z|
+--                 is under anom_warn_z_factor x mad_k (CAPR_ALERTS raises
+--                 its episode to WARN when it lasts anom_warn_min_days).
 --   obs_day       TRUNC(ts) (hour rows too); CPU_SHIFT: the last day of its
 --                 recent window, while ts is the window's first day.
 --   pct_vs_expected / pct_vs_avg  the move as a % of the baseline median /
@@ -106,7 +111,7 @@ WITH pt AS (
                     THEN 'Y' ELSE 'N' END                                     AS alerting,
                DECODE(a.dow, 0, 'Mon', 1, 'Tue', 2, 'Wed', 3, 'Thu',
                              4, 'Fri', 5, 'Sat', 'Sun')                        AS dy,
-               cfg.mad_window_days, cfg.train_days
+               cfg.mad_window_days, cfg.train_days, cfg.mad_k, cfg.anom_warn_z_factor
         FROM   capa_anom a
         CROSS  JOIN cap_cfg cfg
         WHERE  a.anomaly_flag IS NOT NULL
@@ -132,13 +137,15 @@ WITH pt AS (
                CASE p.anomaly_kind
                    WHEN 'TBSPC_GROWTH' THEN
                        'Tablespace ' || p.series
-                       || CASE WHEN p.anomaly_flag = 'HIGH' THEN ' grew '
+                       || CASE WHEN p.anomaly_flag = 'HIGH' AND p.raw_value > 0 THEN ' grew '
+                               WHEN p.anomaly_flag = 'HIGH' THEN ' shrank only '
                                WHEN p.raw_value < 0         THEN ' shrank '
                                ELSE ' grew less than usual: ' END
                        || TO_CHAR(ABS(p.raw_value) / 1073741824, 'FM99999990.00') || ' GiB'
                    WHEN 'SERIES_GROWTH' THEN
                        p.series
-                       || CASE WHEN p.anomaly_flag = 'HIGH' THEN ' grew '
+                       || CASE WHEN p.anomaly_flag = 'HIGH' AND p.raw_value > 0 THEN ' grew '
+                               WHEN p.anomaly_flag = 'HIGH' THEN ' shrank only '
                                WHEN p.raw_value < 0         THEN ' shrank '
                                ELSE ' grew less than usual: ' END
                        || TO_CHAR(ABS(p.raw_value), 'FM99999990.00') || ' GiB'
@@ -160,7 +167,11 @@ WITH pt AS (
         SELECT f.dbid, f.con_dbid, f.ts, f.kind, f.series, f.anomaly_kind, f.anomaly_flag,
                f.value, f.expected, f.threshold, f.robust_z AS z,
                CAST(NULL AS NUMBER) AS shift_pct, LOWER(f.unit) AS unit,
-               CASE WHEN f.alerting = 'Y' AND f.anomaly_flag = 'HIGH' THEN 'WARN' ELSE 'INFO' END AS sev,
+               CASE WHEN f.alerting = 'Y' AND f.anomaly_flag = 'HIGH'
+                     AND NOT (f.anomaly_kind IN ('TBSPC_GROWTH', 'SERIES_GROWTH') AND f.value <= 0)
+                     AND (f.anomaly_kind <> 'SERIES_LEVEL' OR f.robust_z IS NULL
+                          OR ABS(f.robust_z) >= f.anom_warn_z_factor * f.mad_k)
+                    THEN 'WARN' ELSE 'INFO' END                               AS sev,
                f.subject || ' on '
                  || TO_CHAR(f.ts, CASE f.grain WHEN 'HOUR' THEN 'YYYY-MM-DD HH24:MI' ELSE 'YYYY-MM-DD' END)
                  || ' vs usual ' || f.expected_txt || ' ' || f.phrase
@@ -245,8 +256,9 @@ LEFT   JOIN capr_container c
 --                 hour)
 --   flagged_days  the scored days that flagged, HIGH or LOW
 --   flagged_pct   100 x flagged_days / scored_days
---   episodes      runs of consecutive flagged days: the rows CAPR_ALERTS
---                 lists for the series and mode
+--   episodes      runs of consecutive flagged days of one direction (a
+--                 day is HIGH when any of its observations is): the rows
+--                 CAPR_ALERTS lists for the series and mode
 --   floor_knob    the CAP_CONFIG knob behind CAPA_OBS.thr_floor for the
 --                 series' unit and grain (fk below mirrors CAPA_OBS.ufloor),
 --                 floor_value its value now. thr_floor = floor_value, times
@@ -293,6 +305,7 @@ WITH fk AS (
         SELECT a.dbid, a.con_dbid, a.kind, a.alert_kind, a.series, a.baseline_mode, a.mode_bit,
                a.unit, a.grain, TRUNC(a.ts) AS obs_day,
                MAX(CASE WHEN a.anomaly_flag IS NOT NULL THEN 1 ELSE 0 END) AS flagged,
+               MIN(a.anomaly_flag)                                         AS dir,
                MAX(CASE WHEN a.anomaly_flag IS NOT NULL THEN ABS(a.dev) END) AS abs_dev
         FROM   capa_anom a
         CROSS  JOIN cap_cfg cfg
@@ -303,14 +316,15 @@ WITH fk AS (
         GROUP  BY a.dbid, a.con_dbid, a.kind, a.alert_kind, a.series, a.baseline_mode, a.mode_bit,
                   a.unit, a.grain, TRUNC(a.ts)
      ),
-     -- obs_day minus the running count of flagged days is constant along a
-     -- run of consecutive flagged days: it names the episode.
+     -- obs_day minus the running count of flagged days of its direction is
+     -- constant along a run of consecutive flagged days of one direction:
+     -- with the direction it names the episode.
      ep AS (
         SELECT d.*,
                CASE WHEN d.flagged = 1
-                    THEN d.obs_day - SUM(d.flagged) OVER (PARTITION BY d.dbid, d.con_dbid, d.alert_kind,
-                                                                       d.series, d.baseline_mode
-                                                          ORDER BY d.obs_day) END AS grp
+                    THEN d.dir || TO_CHAR(d.obs_day - SUM(d.flagged) OVER (PARTITION BY d.dbid, d.con_dbid, d.alert_kind,
+                                                                                    d.series, d.baseline_mode, d.dir
+                                                                       ORDER BY d.obs_day), 'YYYYMMDD') END AS grp
         FROM   dy d
      ),
      g AS (
@@ -407,6 +421,8 @@ LEFT   JOIN capr_container c
 --   collect_state  NULL unless feed = 'LINK', as nothing is collected there.
 --                  Else DISABLED (enabled = 'N'), FAILING (an error newer than
 --                  the last good collect), NEVER (no good collect yet), OK.
+--   added_at       repository: when add_target registered the target (last
+--                  column); NULL elsewhere
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capr_targets AS
 SELECT t.target_name,
@@ -432,7 +448,8 @@ SELECT t.target_name,
            WHEN t.last_error_at > NVL(t.last_ok_at, DATE '1900-01-01') THEN 'FAILING'
            WHEN t.last_ok_at IS NULL                                   THEN 'NEVER'
            ELSE 'OK'
-       END                                                                AS collect_state
+       END                                                                AS collect_state,
+       t.added_at
 FROM   capv_target t
 LEFT   JOIN (SELECT dbid,
                     COUNT(*)                                          AS n_containers,

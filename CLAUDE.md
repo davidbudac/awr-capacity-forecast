@@ -824,11 +824,19 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   consumers hash it); `state_key` (kind|dbid|con_dbid|series|mode) is stable
   across days and is what `cap_results.refresh` MERGEs into `CAP_ALERT_STATE`
   (NEW / ESCALATED / DEESCALATED / RESOLVED after `resolve_grace_runs` misses /
-  REOPENED). `ack` / `unack` take a state_key or its last alert_key. The
-  anomaly branch collapses consecutive flagged days into one episode row
-  (`first_day`, `n_days`, `max_z`) and downgrades a per-day CPU anomaly inside
-  an active CPU_SHIFT window to INFO. DATA_STALE is the one deliberate SYSDATE
-  test (`stale_hours`); a dbid older than `data_stale_max_days` is retired.
+  REOPENED / RECURRED: an open anomaly key whose newest episode starts after
+  `CAP_ALERT_STATE.newest_obs_day`, the newest flagged day a run saw; it
+  clears the ack like ESCALATED and REOPENED). `ack` / `unack` take a
+  state_key or its last alert_key. The anomaly branch collapses consecutive
+  flagged days of one direction into one episode row (`first_day`, `n_days`,
+  `max_z`; a HIGH day next to a LOW day starts a new one) and downgrades a
+  per-day CPU anomaly inside an active CPU_SHIFT window to INFO. A SERIES_LEVEL
+  HIGH is WARN only at `anom_warn_min_days` days or |z| >= `anom_warn_z_factor`
+  x `mad_k`; a growth HIGH on a shrinking day is INFO. DATA_STALE is the one
+  deliberate SYSDATE test (`stale_hours`; also "never collected": a registered
+  DBID with no snapshot, `stale_hours` after `CAPV_TARGET.added_at`); a dbid
+  older than `data_stale_max_days` is retired, and a retired dbid or a
+  disabled target lists no alert of any kind.
 - **Forecast track record (ddl/60, `CAPR_FIT_TRACK`).** `refresh` stores each
   fit's +30 point and band in `CAP_FIT_HIST` (`proj_30`, `proj_30_lo`,
   `proj_30_hi`: not CAPR_FIT columns, MERGEd from `CAPR_FORECAST_POINTS_S`

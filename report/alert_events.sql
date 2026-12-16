@@ -2,7 +2,7 @@
 -- report/alert_events.sql -- the alert state changes after a position.
 -- =====================================================================
 -- Prints the CAPR_ALERT_EVENTS rows (NEW / ESCALATED / DEESCALATED /
--- RESOLVED / REOPENED, written by cap_results.refresh) after a given
+-- RESOLVED / REOPENED / RECURRED, written by cap_results.refresh) after a given
 -- event_id, one event per line, for a program to read. report/notify.sh is
 -- that program: it mails or posts them and remembers the position.
 -- READ-ONLY: only SELECTs (CAPR_ALERT_EVENTS, CAPV_TARGET, report/scope.sql).
@@ -21,7 +21,7 @@
 --   3 min_severity    INFO, WARN (default) or CRIT. An event passes when its
 --                     severity or its previous severity is at least this, so
 --                     a WARN that fell to INFO still counts as a WARN event.
---   4 transitions     comma list, no blanks (default NEW,ESCALATED,REOPENED)
+--   4 transitions     comma list, no blanks (default NEW,ESCALATED,REOPENED,RECURRED)
 --   5 dbid | target   one database (report/scope.sql; unknown name = ORA-20003)
 --   6 con_dbid        one container
 --   7 include_acked   Y: also the events of alerts that are acknowledged now
@@ -87,7 +87,7 @@ SELECT NVL(REGEXP_SUBSTR(TRIM('&1'), '^[0-9]{1,30}$'), 'NULL')              AS e
        NVL(REGEXP_SUBSTR(TRIM('&2'), '^[0-9]{1,6}$'), '24')                 AS ev_since,
        CASE UPPER(TRIM('&3')) WHEN 'CRIT' THEN '1' WHEN 'INFO' THEN '3' ELSE '2' END AS ev_sev,
        NVL(REGEXP_SUBSTR(UPPER(TRIM('&4')), '^[A-Z]+(,[A-Z]+)*$'),
-           'NEW,ESCALATED,REOPENED')                                        AS ev_trans,
+           'NEW,ESCALATED,REOPENED,RECURRED')                               AS ev_trans,
        CASE UPPER(TRIM('&7')) WHEN 'Y' THEN 'Y' ELSE 'N' END                AS ev_acked,
        NVL(TRIM('&5'), '-')                                                 AS cap_a1,
        NVL(TRIM('&6'), '-')                                                 AS cap_a2

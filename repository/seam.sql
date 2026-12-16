@@ -233,7 +233,8 @@ LEFT  JOIN (SELECT dbid, con_dbid, MAX(pdb_name) AS con_name
 -- rows since the target was added count, so a removed and re-added target
 -- starts clean. An ERROR logged with dbid NULL (the link failed before any
 -- DBID was reached) applies to every DBID of the target. n_gaps counts GAP
--- rows: snapshots the target purged before they were copied. The health
+-- rows: snapshots the target purged before they were copied. added_at is
+-- when add_target registered it (DATA_STALE "never collected"). The health
 -- columns are scalar subqueries, not joins, because the optimizer drops an
 -- unselected one: CAPR_CONTAINER, which every report view joins and which
 -- reads only target_name, never touches the log (verified 19.27).
@@ -261,7 +262,8 @@ SELECT CAST(t.target_name AS VARCHAR2(30))      AS target_name,
           AND  g.status = 'ERROR' AND g.logged_at >= t.added_at)            AS last_error,
        (SELECT COUNT(*) FROM cap_collect_log g
         WHERE  g.target_name = t.target_name AND g.dbid = d.dbid
-          AND  g.status = 'GAP' AND g.logged_at >= t.added_at)              AS n_gaps
+          AND  g.status = 'GAP' AND g.logged_at >= t.added_at)              AS n_gaps,
+       t.added_at                               AS added_at
 FROM   cap_target t
 LEFT   JOIN cap_target_dbid d
   ON   d.target_id = t.target_id
