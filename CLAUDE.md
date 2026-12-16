@@ -310,7 +310,8 @@ override the defaults; quickstart.sh connects through `sqlplus /nolog` +
 CONNECT on stdin;
 the docs' "Getting started" path), `doctor.sql` (preflight), `install_jobs.sql` / `uninstall_jobs.sql`
 (DBMS_SCHEDULER, all created disabled: CAP_NIGHTLY_JOB daily 01:00 runs
-procedure `cap_nightly`, the steps PURGE (repository) → RETRAIN → REFRESH →
+procedure `cap_nightly`, the steps PURGE (`cap_repo.purge` where it exists,
+then `cap_results.purge` by `results_retention_days`) → RETRAIN → REFRESH →
 SPOOL one after the other in one session, a failed step logged and skipped
 past, ORA-20080 at the end; where package CAP_REPO exists also
 CAP_COLLECT_JOB hourly :05),
@@ -618,6 +619,12 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   apart but start the waiting ones in no fixed order (19.27), and resolve
   unqualified names in the SESSION user's schema; chains need Rules Engine
   privileges. Re-running install_jobs.sql drops the four jobs it replaced.
+  A re-run keeps each job's enabled state, and stops with ORA-20082 before
+  any change while CAP_NIGHTLY_JOB runs (U5). Both jobs get a
+  `max_run_duration` (`nightly_max_hours` 8, `collect_max_minutes` 60):
+  the scheduler then raises JOB_OVER_MAX_DUR and nothing stops the job.
+  A run's OUTPUT in `*_SCHEDULER_JOB_RUN_DETAILS` keeps its first 2000
+  characters (19.27); doctor reads the failed steps from BINARY_OUTPUT.
 
 ## Non-obvious correctness facts (verified on Oracle 19c)
 
@@ -847,7 +854,7 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   the nearest within 2 days (earlier on a tie), outcome day inside
   `accuracy_window_days`. A fit graded INSUFFICIENT_HISTORY or CYCLIC is an
   actual only, never a forecast. A forecast is graded against the line the
-  run issued: `value + slope x elapsed`, and for kind CPU (whose projection
+  run issued: `value + slope x elapsed`, and for kinds CPU and SERIES (whose projection
   starts at the smoothed anchor, not the last day's value) `proj_30 - 30 x
   slope + slope x elapsed`. The pair is picked first, the window applied after
   (filtering candidates first paired a forecast with a non-nearest day).
@@ -1354,11 +1361,33 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   doctor section 7 need). No lock against collect, which only inserts above
   the high-water mark. `cap_repo.ping(name)` returns NULL or the probe's
   error: doctor runs as SYSDBA, and a private link resolves only for its
-  owner. `install_jobs.sql` adds `CAP_COLLECT_JOB` and the nightly PURGE
-  step only where package `CAP_REPO` exists; doctor section 10 checks the
+  owner. `install_jobs.sql` adds `CAP_COLLECT_JOB` and the nightly
+  `cap_repo.purge` only where package `CAP_REPO` exists; doctor section 10 checks the
   jobs (and each FAILED step of the last nightly run) and section
   11 checks each target (link, collect state, staleness, gaps, days per
   DBID vs section 7's needs, which `CAP_CFG_CHECK` mirrors).
+- **Moving, rewinding, imported AWR, two collects (U5).** `set_address`
+  probes a trial link `CAP_<NAME>_X` at the new address and only then
+  recreates the link (copies and marks kept, MOVED); `remove_target(name)`
+  deletes copies that cannot be re-pulled, `remove_target(name, dbid)`
+  releases one DBID. A target whose snap_ids fell below the mark logs
+  BEHIND with the last common snapshot and `rewind(name, dbid, snap_id)`
+  (fact copies above it deleted, mark lowered, REWOUND). `discover`
+  registers a DBID only when one of its snapshots is not imported
+  (`SNAP_FLAG` bit 2; untested on real awrload data), else IGNORED once,
+  and MERGEs the registry. `collect` locks the target's `CAP_TARGET` row
+  NOWAIT while it discovers and while `collect_live` replaces the live
+  rows; a second collect logs SKIPPED (as on a DBID row a chunk holds).
+  No lock spans a COMMIT (no DBMS_LOCK grant): two collects may
+  interleave chunk by chunk, never copy one window twice. `say` never
+  raises.
+  `test/dbmint_repo_test.sh <SCHEMA>` (CAPREL1) runs `test/repo_purge_test.sql`
+  over two synthetic targets older than every real copy (plan 009);
+  a guard refuses when a purge could cut into a real DBID's snapshots.
+  On the results side, `refresh` serialises on an exclusive lock on
+  `CAP_FIT_HIST`, so `ack` / `unack` wait only for the alert merge, and
+  OML work models are `<name>_N<sid>` / `<name>_O<sid>` (the serving model is
+  renamed aside, never dropped first).
 - **Scale (M24.10).** `test/repo_synth_target.sql NAME DBID SHIFT [DAYS]
   [SOURCE_SCHEMA]` stacks a collected target's copies back to DAYS (37-day
   blocks, snap_ids 100000 apart); `test/dbmint_scale.sh <SCHEMA> <K>

@@ -680,7 +680,8 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
         <span class="inline">ack</span> takes a <span class="inline">state_key</span> or the last
         <span class="inline">alert_key</span> the state carried; an escalation, a reopen or a recurrence
         clears the ack.
-        <span class="inline">cap_results.purge(p_keep_days)</span> (default 400) trims old runs;
+        <span class="inline">cap_results.purge(p_keep_days)</span> trims old runs (without an argument it keeps
+        <span class="inline">results_retention_days</span>, 400; the nightly <code>PURGE</code> step calls it so);
         <span class="inline">cap_results.reset</span> forgets everything, acks included.</p>
 
       <div class="tablewrap">
@@ -1591,7 +1592,7 @@ COMMIT;</pre>
 <div class="dd-scroll">
 <svg class="dd" viewBox="0 24 760 292" role="img" aria-labelledby="dd-jobs-title dd-jobs-desc">
 <title id="dd-jobs-title">One night of scheduler jobs</title>
-<desc id="dd-jobs-desc">Default schedule. Every install has one nightly job, CAP_NIGHTLY_JOB, which starts at 01:00 and runs its steps one after the other in one session: PURGE (old copies, repository mode only), RETRAIN (the Tier 2 models), REFRESH (the results layer) and SPOOL (the alert file). The box widths show the order of the steps, not how long each one runs. A repository also runs CAP_COLLECT_JOB every hour at five past, beside the nightly job.</desc>
+<desc id="dd-jobs-desc">Default schedule. Every install has one nightly job, CAP_NIGHTLY_JOB, which starts at 01:00 and runs its steps one after the other in one session: PURGE (old copies and old refresh runs), RETRAIN (the Tier 2 models), REFRESH (the results layer) and SPOOL (the alert file). The box widths show the order of the steps, not how long each one runs. A repository also runs CAP_COLLECT_JOB every hour at five past, beside the nightly job.</desc>
 <rect class="paper" width="760" height="316"/>
 <!-- lanes -->
 <text class="nm" x="12" y="86">Every install</text>
@@ -1616,9 +1617,9 @@ COMMIT;</pre>
 <text class="nm" x="304" y="52">Nightly job, daily at 01:00</text>
 <text class="sub" x="304" y="65">CAP_NIGHTLY_JOB calls cap_nightly</text>
 <rect class="paper" x="304" y="76" width="92" height="24" rx="4"/>
-<rect class="n-opt" x="304" y="76" width="92" height="24" rx="4"/>
+<rect class="n" x="304" y="76" width="92" height="24" rx="4"/>
 <text class="nm" x="350" y="92" text-anchor="middle">PURGE</text>
-<text class="sub" x="350" y="114" text-anchor="middle">old copies</text>
+<text class="sub" x="350" y="114" text-anchor="middle">copies, runs</text>
 <rect class="paper" x="402" y="76" width="92" height="24" rx="4"/>
 <rect class="n" x="402" y="76" width="92" height="24" rx="4"/>
 <text class="nm" x="448" y="92" text-anchor="middle">RETRAIN</text>
@@ -1646,10 +1647,8 @@ COMMIT;</pre>
 <text class="lg" x="12" y="306">LEGEND</text>
 <rect class="n-focal" x="84" y="297" width="16" height="12" rx="3"/>
 <text class="lgt" x="108" y="307">writes the results layer</text>
-<rect class="n-opt" x="252" y="297" width="16" height="12" rx="3"/>
-<text class="lgt" x="276" y="307">repository mode only</text>
-<circle class="mk" cx="404" cy="303" r="3"/>
-<text class="lgt" x="416" y="307">hourly run (default times, every job arrives disabled)</text>
+<circle class="mk" cx="256" cy="303" r="3"/>
+<text class="lgt" x="268" y="307">hourly run (default times, every job arrives disabled)</text>
 </svg>
 </div>
       </figure>
@@ -1675,8 +1674,10 @@ COMMIT;</pre>
 
       <p><span class="inline">CAP_NIGHTLY_JOB</span> calls <span class="inline">cap_nightly</span>,
         which runs the night's steps one after the other in one session, always in this order.
-        <code>PURGE</code> (repository mode) calls <span class="inline">cap_repo.purge</span>, which
-        deletes the copies older than <span class="inline">repo_retention_days</span>.
+        <code>PURGE</code> calls <span class="inline">cap_repo.purge</span> (repository mode), which
+        deletes the copies older than <span class="inline">repo_retention_days</span>, then
+        <span class="inline">cap_results.purge</span>, which deletes the refresh runs older than
+        <span class="inline">results_retention_days</span>.
         <code>RETRAIN</code> retrains the Tier 2 models every night, because a model older than
         <span class="inline">esm_max_age_days</span> drops out of the comparison.
         <code>REFRESH</code> runs <span class="inline">cap_results.refresh</span>
@@ -1696,12 +1697,17 @@ COMMIT;</pre>
 
       <p><span class="inline">DEFINE nightly_steps</span> before
         <span class="inline">@install_jobs.sql</span> picks the steps, blank-separated; the order
-        stays fixed. By default the job runs all four, <code>PURGE</code> only in repository mode and
-        <code>SPOOL</code> only when the directory object exists at install time. A failed step is
+        stays fixed. By default the job runs <code>PURGE RETRAIN REFRESH</code>, and
+        <code>SPOOL</code> when the directory object exists at install time. A failed step is
         rolled back and the later steps still run. The run then ends <code>FAILED</code> with
         <code>ORA-20080</code>, which names every failed step. One job cannot overlap itself, so on a
         large fleet the refresh never runs while the retrain does.
-        <span class="inline">CAP_COLLECT_JOB</span> runs beside the nightly job.</p>
+        <span class="inline">CAP_COLLECT_JOB</span> runs beside the nightly job.
+        Re-running <span class="inline">@install_jobs.sql</span> keeps each job enabled or disabled as it
+        was, and stops with <code>ORA-20082</code> before changing anything while the nightly job runs.
+        Each job has a <code>max_run_duration</code> (<code>DEFINE nightly_max_hours</code>, 8;
+        <code>collect_max_minutes</code>, 60): past it the scheduler raises <code>JOB_OVER_MAX_DUR</code>
+        and <span class="inline">doctor.sql</span> warns, but the job goes on.</p>
 
       <div class="callout">
         <span class="ico">i</span>

@@ -243,6 +243,49 @@ DECLARE
             WHEN NO_DATA_FOUND THEN emit('INFO', p_job || ' last run', 'never ran');
             WHEN OTHERS THEN emit('INFO', p_job || ' last run', 'cannot read job history: ' || err);
         END;
+        -- A run in progress for longer than it should take: one hour for the
+        -- collect, for the others twice the longest of their last seven runs
+        -- (at least an hour; the job's max_run_duration without history). A
+        -- hung DB link is the usual cause (SQLNET.RECV_TIMEOUT).
+        DECLARE
+            v_run NUMBER;
+            v_max NUMBER;
+        BEGIN
+            EXECUTE IMMEDIATE
+                'SELECT MAX(EXTRACT(DAY FROM elapsed_time) * 24 + EXTRACT(HOUR FROM elapsed_time)'
+                || ' + EXTRACT(MINUTE FROM elapsed_time) / 60)'
+                || ' FROM all_scheduler_running_jobs WHERE owner = :o AND job_name = :j'
+                INTO v_run USING v_schema, p_job;
+            IF v_run IS NOT NULL THEN
+                IF p_job = 'CAP_COLLECT_JOB' THEN
+                    v_max := 1;
+                ELSE
+                    EXECUTE IMMEDIATE
+                        'SELECT MAX(EXTRACT(DAY FROM run_duration) * 24 + EXTRACT(HOUR FROM run_duration)'
+                        || ' + EXTRACT(MINUTE FROM run_duration) / 60) FROM (SELECT run_duration'
+                        || ' FROM all_scheduler_job_run_details WHERE owner = :o AND job_name = :j'
+                        || ' ORDER BY log_date DESC) WHERE ROWNUM <= 7'
+                        INTO v_max USING v_schema, p_job;
+                    IF v_max IS NULL THEN
+                        EXECUTE IMMEDIATE
+                            'SELECT EXTRACT(DAY FROM max_run_duration) * 24 + EXTRACT(HOUR FROM max_run_duration)'
+                            || ' FROM all_scheduler_jobs WHERE owner = :o AND job_name = :j'
+                            INTO v_max USING v_schema, p_job;
+                        v_max := NVL(v_max, 1);
+                    ELSE
+                        v_max := GREATEST(1, 2 * v_max);
+                    END IF;
+                END IF;
+                emit(CASE WHEN v_run > v_max THEN 'WARN' ELSE 'INFO' END, p_job || ' running',
+                     'for ' || TO_CHAR(v_run, 'FM9999990.0') || ' h'
+                     || CASE WHEN v_run > v_max
+                             THEN ', more than ' || TO_CHAR(v_max, 'FM9999990.0') || ' h: hung?'
+                                  || ' A DB link without SQLNET.RECV_TIMEOUT waits forever'
+                                  || ' (V$SESSION event ''SQL*Net message from dblink'')' END);
+            END IF;
+        EXCEPTION
+            WHEN OTHERS THEN emit('INFO', p_job || ' running', 'cannot read ALL_SCHEDULER_RUNNING_JOBS: ' || err);
+        END;
     EXCEPTION
         WHEN NO_DATA_FOUND THEN
             emit('INFO', p_job, 'not created (' || p_hint || ')');
@@ -767,22 +810,39 @@ BEGIN
             -- the jobs and their last scheduler run
             job_check('CAP_NIGHTLY_JOB', 'install_jobs.sql; until then nothing refreshes, retrains'
                                          || ' or purges unless you run cap_nightly');
-            -- The steps the last nightly run failed (its OUTPUT, one line per step).
+            -- The steps the last nightly run failed (its output, one line per
+            -- step). OUTPUT keeps the first 2000 characters only (verified
+            -- 19.27), which a verbose PURGE step fills, so the whole output is
+            -- read from BINARY_OUTPUT when there is one.
+            DECLARE
+                v_out  CLOB;
+                v_bin  BLOB;
+                v_dst  INTEGER := 1;
+                v_src  INTEGER := 1;
+                v_ctx  INTEGER := DBMS_LOB.DEFAULT_LANG_CTX;
+                v_warn INTEGER;
+                v_line VARCHAR2(4000);
+                v_i    PLS_INTEGER := 0;
             BEGIN
-                -- CONNECT BY always returns its first row, hence the outer filter.
-                FOR r IN (SELECT line
-                          FROM  (SELECT REGEXP_SUBSTR(output, '^[A-Z]+ +FAILED.*$', 1, LEVEL, 'm') AS line
-                                 FROM  (SELECT output FROM (SELECT output FROM all_scheduler_job_run_details
-                                                            WHERE  owner = v_schema
-                                                              AND  job_name = 'CAP_NIGHTLY_JOB'
-                                                            ORDER  BY log_date DESC)
-                                        WHERE ROWNUM = 1)
-                                 CONNECT BY LEVEL <= REGEXP_COUNT(output, '^[A-Z]+ +FAILED', 1, 'm'))
-                          WHERE  line IS NOT NULL) LOOP
-                    emit('WARN', 'nightly step', SUBSTR(r.line, 1, 160));
+                SELECT output, binary_output INTO v_out, v_bin
+                FROM  (SELECT TO_CLOB(output) AS output, binary_output FROM all_scheduler_job_run_details
+                       WHERE  owner = v_schema AND job_name = 'CAP_NIGHTLY_JOB'
+                       ORDER  BY log_date DESC)
+                WHERE  ROWNUM = 1;
+                IF v_bin IS NOT NULL AND DBMS_LOB.GETLENGTH(v_bin) > 0 THEN
+                    DBMS_LOB.CREATETEMPORARY(v_out, TRUE);
+                    DBMS_LOB.CONVERTTOCLOB(v_out, v_bin, DBMS_LOB.LOBMAXSIZE, v_dst, v_src,
+                                           DBMS_LOB.DEFAULT_CSID, v_ctx, v_warn);
+                END IF;
+                LOOP
+                    v_i := v_i + 1;
+                    v_line := REGEXP_SUBSTR(v_out, '^[A-Z]+ +FAILED.*$', 1, v_i, 'm');
+                    EXIT WHEN v_line IS NULL OR v_i > 10;
+                    emit('WARN', 'nightly step', SUBSTR(v_line, 1, 160));
                 END LOOP;
             EXCEPTION
-                WHEN OTHERS THEN emit('INFO', 'nightly steps', 'cannot read the job run OUTPUT: ' || err);
+                WHEN NO_DATA_FOUND THEN NULL;
+                WHEN OTHERS THEN emit('INFO', 'nightly steps', 'cannot read the job run output: ' || err);
             END;
             IF v_check_mode = 'repository' THEN
                 job_check('CAP_COLLECT_JOB', 'install_jobs.sql; until then nothing is copied'
@@ -875,6 +935,7 @@ BEGIN
             v_opt     t_names;
             v_miss    VARCHAR2(1000);
             v_short   VARCHAR2(1000);
+            v_last    VARCHAR2(10);
             v_targets PLS_INTEGER := 0;
             v_stale_h NUMBER := knob('stale_hours', 36);
             v_warn_d  NUMBER := knob('reader_expiry_warn_days', 30);
@@ -931,6 +992,20 @@ BEGIN
                     IF v_targets <= c_max AND v_on = 'N' THEN
                         emit('INFO', 'target ' || v_name, 'disabled (cap_repo.set_enabled); not checked');
                     ELSIF v_targets <= c_max THEN
+                        -- DBIDs discover left out: imported AWR (awrload).
+                        BEGIN
+                            EXECUTE IMMEDIATE 'SELECT LISTAGG(dbid, '', '') WITHIN GROUP (ORDER BY dbid)'
+                                              || ' FROM (SELECT DISTINCT dbid FROM cap_collect_log'
+                                              || ' WHERE target_name = :t AND status = ''IGNORED'''
+                                              || ' AND dbid NOT IN (SELECT dbid FROM cap_target_dbid))'
+                                INTO v_miss USING v_name;
+                            IF v_miss IS NOT NULL THEN
+                                emit('INFO', 'target ' || v_name, 'DBID(s) ' || v_miss || ' hold imported'
+                                     || ' AWR only on the target: not copied');
+                            END IF;
+                        EXCEPTION
+                            WHEN OTHERS THEN NULL;
+                        END;
                         BEGIN
                             EXECUTE IMMEDIATE 'BEGIN :r := cap_repo.ping(:n); END;'
                                 USING OUT v_ping, IN v_name;
@@ -973,6 +1048,22 @@ BEGIN
                     emit('WARN', 'collect ' || v_tag, v_gaps || ' gap(s): snapshots the target purged'
                          || ' before they were copied; collect more often or raise its AWR retention');
                 END IF;
+                -- BEHIND: the target's snap_ids went back below the copy's
+                -- high-water mark; nothing is copied until cap_repo.rewind.
+                -- Only while the DBID's newest collect outcome says so.
+                BEGIN
+                    EXECUTE IMMEDIATE 'SELECT MAX(status) KEEP (DENSE_RANK LAST ORDER BY log_id),'
+                                      || ' MAX(message) KEEP (DENSE_RANK LAST ORDER BY log_id)'
+                                      || ' FROM cap_collect_log WHERE target_name = :t AND dbid = :d'
+                                      || ' AND status IN (''OK'', ''NOTHING'', ''BEHIND'', ''REWOUND'')'
+                                      || ' AND logged_at > SYSDATE - 1'
+                        INTO v_last, v_err USING v_name, v_dbid;
+                    IF v_last = 'BEHIND' THEN
+                        emit('WARN', 'collect ' || v_tag, 'BEHIND: ' || SUBSTR(v_err, 1, 300));
+                    END IF;
+                EXCEPTION
+                    WHEN OTHERS THEN emit('WARN', 'collect ' || v_tag, 'cannot read CAP_COLLECT_LOG: ' || err);
+                END;
 
                 -- M26: collect skips an optional source (the memory history)
                 -- the reader cannot read, e.g. one prepared before the source

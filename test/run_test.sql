@@ -7594,6 +7594,45 @@ BEGIN
         SELECT COUNT(*) INTO v_n FROM cap_alert_state;
         chk_int ('purge(0): every state stays (none resolved)', v_n, n_state);
 
+        -- U5: purge without an argument (the nightly PURGE step) reads
+        -- results_retention_days. Its least value is accuracy_window_days 180
+        -- + accuracy_horizon_days 30 + 2 = 212; 0 keeps everything; at the
+        -- shipped 400 nothing here is old enough. Two runs are left (above).
+        SELECT MAX(status) INTO v_str FROM cap_cfg_check WHERE knob = 'results_retention_days';
+        chk_true('results_retention_days 400: CAP_CFG_CHECK OK (got ' || v_str || ')', v_str = 'OK');
+        UPDATE cap_config SET cfg_value = 211 WHERE cfg_name = 'results_retention_days';
+        SELECT MAX(status), MAX(reason) INTO v_str, v_msg FROM cap_cfg_check WHERE knob = 'results_retention_days';
+        chk_true('results_retention_days 211: BAD, the reason names 212 (got ' || v_str || ': ' || v_msg || ')',
+                 v_str = 'BAD' AND v_msg LIKE '%>= 212:%');
+        BEGIN
+            cap_results.purge;
+            fail('purge with results_retention_days BAD raises ORA-20071');
+        EXCEPTION
+            WHEN OTHERS THEN
+                IF SQLCODE = -20071 THEN pass('purge with results_retention_days BAD raises ORA-20071'); ELSE RAISE; END IF;
+        END;
+        BEGIN
+            cap_results.purge(-1);
+            fail('purge(-1) raises ORA-20071');
+        EXCEPTION
+            WHEN OTHERS THEN
+                IF SQLCODE = -20071 THEN pass('purge(-1) raises ORA-20071'); ELSE RAISE; END IF;
+        END;
+        UPDATE cap_config SET cfg_value = 212 WHERE cfg_name = 'results_retention_days';
+        SELECT MAX(status) INTO v_str FROM cap_cfg_check WHERE knob = 'results_retention_days';
+        chk_true('results_retention_days 212: OK (got ' || v_str || ')', v_str = 'OK');
+        UPDATE cap_config SET cfg_value = 0 WHERE cfg_name = 'results_retention_days';
+        cap_results.purge;
+        SELECT COUNT(*) INTO v_n FROM cap_run;
+        chk_int ('results_retention_days 0: purge keeps both runs', v_n, 2);
+        UPDATE cap_config SET cfg_value = cfg_default WHERE cfg_name = 'results_retention_days';
+        COMMIT;
+        cap_results.purge;
+        SELECT COUNT(*) INTO v_n FROM cap_run;
+        chk_int ('results_retention_days 400: purge keeps both runs', v_n, 2);
+        SELECT COUNT(*) INTO v_n FROM cap_fit_hist;
+        chk_int ('results_retention_days 400: R7''s fit rows stay', v_n, n_fit);
+
         -- End on an OK run so the reports show the last-run line.
         cap_results.refresh;
         run_8 := last_run;
@@ -7602,6 +7641,8 @@ BEGIN
     EXCEPTION
         WHEN OTHERS THEN
             restore_usage;
+            UPDATE cap_config SET cfg_value = cfg_default WHERE cfg_name = 'results_retention_days';
+            COMMIT;
             fail('results-layer block raised ' || SQLERRM || ' ' || DBMS_UTILITY.FORMAT_ERROR_BACKTRACE);
     END;
 

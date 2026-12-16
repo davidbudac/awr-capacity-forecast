@@ -151,6 +151,7 @@ USING (
     UNION ALL SELECT 'resolve_grace_runs',      2,        'Results layer: consecutive refresh runs an OPEN alert must be missing from CAPR_ALERTS before CAP_RESULTS.refresh marks it RESOLVED.' FROM dual
     UNION ALL SELECT 'refresh_stale_hours',    36,        'Results layer: CAPR_RUNS.stale_run = Y when the last OK live refresh run ended at least this many hours ago, or none ever did.' FROM dual
     UNION ALL SELECT 'digest_days',             7,        'Results layer: CAPR_WEEKLY_DIGEST compares the latest run with the latest run whose as_of_day is at least this many days earlier.' FROM dual
+    UNION ALL SELECT 'results_retention_days', 400,       'Results layer: cap_results.purge (nightly PURGE step) deletes refresh runs older than this many days, their fits and events, and states resolved before then. 0 = keep all.' FROM dual
     UNION ALL SELECT 'accuracy_horizon_days',  30,        'Track record (CAPR_FIT_TRACK): a stored forecast is checked against the stored value this many days later (the nearest within 2 days). The band test uses the +30 band.' FROM dual
     UNION ALL SELECT 'accuracy_window_days',  180,        'Track record: only forecasts whose outcome day lies within this many days of the newest refresh run count.' FROM dual
     UNION ALL SELECT 'calib_quantile_pct',     90,        'Track record: band_factor is the factor that makes the issued +30 band contain this percent of the checked forecast errors (never below 1).' FROM dual
@@ -278,6 +279,7 @@ SELECT MAX(CASE WHEN cfg_name = 'train_days'             THEN cfg_value END) AS 
        MAX(CASE WHEN cfg_name = 'resolve_grace_runs'     THEN cfg_value END) AS resolve_grace_runs,
        MAX(CASE WHEN cfg_name = 'refresh_stale_hours'    THEN cfg_value END) AS refresh_stale_hours,
        MAX(CASE WHEN cfg_name = 'digest_days'            THEN cfg_value END) AS digest_days,
+       MAX(CASE WHEN cfg_name = 'results_retention_days' THEN cfg_value END) AS results_retention_days,
        MAX(CASE WHEN cfg_name = 'accuracy_horizon_days'  THEN cfg_value END) AS accuracy_horizon_days,
        MAX(CASE WHEN cfg_name = 'accuracy_window_days'   THEN cfg_value END) AS accuracy_window_days,
        MAX(CASE WHEN cfg_name = 'calib_quantile_pct'     THEN cfg_value END) AS calib_quantile_pct,
@@ -374,7 +376,7 @@ WITH u AS (
                noise_episodes, noise_flag_pct, noise_min_days,
                stale_hours,
                data_stale_max_days, resolve_grace_runs, refresh_stale_hours,
-               digest_days, accuracy_horizon_days, accuracy_window_days,
+               digest_days, results_retention_days, accuracy_horizon_days, accuracy_window_days,
                calib_quantile_pct, calib_min_forecasts, calib_wide_factor,
                calib_bias_pct, seg_window_days, anomaly_hour_grain,
                repo_retention_days, mem_window_days, mem_min_days,
@@ -457,6 +459,13 @@ WITH u AS (
                         THEN 'must be > 0'
                    WHEN u.knob = 'digest_days'         AND (u.value <> TRUNC(u.value) OR u.value < 1)
                         THEN 'must be a whole number >= 1'
+                   WHEN u.knob = 'results_retention_days'
+                        AND (u.value <> TRUNC(u.value)
+                             OR (u.value <> 0 AND u.value < GREATEST(c.accuracy_window_days + c.accuracy_horizon_days + 2,
+                                                                     c.digest_days)))
+                        THEN 'must be 0 (keep everything) or a whole number >= '
+                             || GREATEST(c.accuracy_window_days + c.accuracy_horizon_days + 2, c.digest_days)
+                             || ': the track record pairs fits accuracy_horizon_days (+ 2) apart inside accuracy_window_days'
                    WHEN u.knob = 'accuracy_horizon_days' AND (u.value <> TRUNC(u.value) OR u.value NOT BETWEEN 7 AND 90)
                         THEN 'must be a whole number between 7 and 90'
                    WHEN u.knob = 'accuracy_window_days' AND (u.value <> TRUNC(u.value) OR u.value < 1)

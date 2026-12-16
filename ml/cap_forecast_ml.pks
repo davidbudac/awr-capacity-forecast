@@ -7,8 +7,10 @@
 --
 -- 19c has no multi-series / partitioned ESM (that is 21c+), so this trains ONE
 -- model per series and registers it in CAP_ML_MODEL. Model names are a stable
--- hash of the series identity. A retrain builds under <name>_N and swaps it in
--- only after it succeeded, so a failed retrain keeps the last good model.
+-- hash of the series identity. A retrain builds under <name>_N<sid> and swaps
+-- it in only after it succeeded (the serving model is renamed aside, not
+-- dropped, until the new one has its name), so a failed retrain keeps the
+-- last good model, also when two sessions train the same series at once.
 --
 -- Failure reporting: a failed build sets the registry row to status 'FAILED'
 -- with last_error and failed_at (CAPF_ESM_HEALTH shows them). Every public
@@ -101,7 +103,7 @@ CREATE OR REPLACE PACKAGE cap_forecast_ml AS
                           p_purpose      IN VARCHAR2 DEFAULT 'FORECAST');
 
     -- Drop every OML model this package created (both purposes, and any
-    -- leftover <name>_N build) and clear CAP_ML_MODEL.
+    -- leftover <name>_N<sid> / <name>_O<sid> work model) and clear CAP_ML_MODEL.
     PROCEDURE drop_all;
 
     -- Pipe the per-day fit+forecast for one registered model out of its dynamic

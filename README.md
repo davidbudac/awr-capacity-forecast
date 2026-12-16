@@ -258,7 +258,7 @@ Alert kinds: [Usage → Alerts](https://davidbudac.github.io/awr-capacity-foreca
 
 ## Scheduling
 
-![One night: CAP_NIGHTLY_JOB at 01:00 runs PURGE (repository only), RETRAIN, REFRESH and SPOOL one after another; a repository also runs CAP_COLLECT_JOB hourly at :05](docs/diagrams/readme/nightly.svg)
+![One night: CAP_NIGHTLY_JOB at 01:00 runs PURGE (old copies and refresh runs), RETRAIN, REFRESH and SPOOL one after another; a repository also runs CAP_COLLECT_JOB hourly at :05](docs/diagrams/readme/nightly.svg)
 
 ```sql
 @install_jobs.sql                         -- jobs are created disabled
