@@ -4,7 +4,7 @@
 
 Capacity forecasts and anomaly detection for Oracle Database 19c,
 computed inside the database from AWR history. Views, PL/SQL and SQL\*Plus
-reports; no agent, no external ML service. Release 27.0
+reports; no agent, no external ML service. Release 27.1
 ([changes](CHANGELOG.md)).
 
 > [!IMPORTANT]

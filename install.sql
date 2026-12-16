@@ -116,6 +116,11 @@ BEGIN
         DBMS_OUTPUT.PUT_LINE('  Every CAP* object will be owned by ' || v_schema || ' in this container.');
         DBMS_OUTPUT.PUT_LINE('  ############################################################');
     END IF;
+    IF SYS_CONTEXT('USERENV', 'CON_ID') = '1' THEN
+        DBMS_OUTPUT.PUT_LINE('  NOTE: this is CDB$ROOT. The suite is tested in a PDB (the default home of');
+        DBMS_OUTPUT.PUT_LINE('  install.sh and quickstart): a repository in the root works, but a PDB keeps');
+        DBMS_OUTPUT.PUT_LINE('  it out of the root and needs no common owner.');
+    END IF;
 END;
 /
 
