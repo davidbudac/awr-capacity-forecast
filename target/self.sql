@@ -217,6 +217,8 @@ BEGIN
     END IF;
 END;
 /
+-- DBMS_OUTPUT is per container: enable it again where the session is now.
+SET SERVEROUTPUT ON SIZE UNLIMITED FORMAT WRAPPED
 DECLARE
     v_owner VARCHAR2(128) := UPPER(NVL(TRIM('&owner'), 'AWRCAP'));
     v_name  VARCHAR2(26)  := '&cap_self_name';
@@ -258,12 +260,21 @@ BEGIN
         || ' Or name another reader: DEFINE reader (install.sh READER, quickstart.sh CAP_READER).');
 END;
 /
-BEGIN
-    IF :cap_self_keep = 'Y' AND '&cap_container' IS NOT NULL THEN
-        EXECUTE IMMEDIATE 'ALTER SESSION SET CONTAINER = CDB$ROOT';
-    END IF;
-END;
-/
+-- Back to the root, as a plain statement: from inside a PDB, PL/SQL may not
+-- switch the container (ORA-01031 on EXECUTE IMMEDIATE, verified 19.27).
+-- SQL*Plus has no IF, so the statement's SET clause is a variable: the
+-- switch, or the current schema set to itself when the session never left.
+SET TERMOUT OFF
+COLUMN cap_bk NEW_VALUE cap_self_back NOPRINT
+SELECT CASE WHEN :cap_self_keep = 'Y' AND '&cap_container' IS NOT NULL
+            THEN 'CONTAINER = CDB$ROOT'
+            ELSE 'CURRENT_SCHEMA = ' || SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+       END AS cap_bk
+FROM   dual;
+COLUMN cap_bk CLEAR
+SET TERMOUT ON
+ALTER SESSION SET &cap_self_back;
+UNDEFINE cap_self_back
 
 DEFINE reader_pw      = ''
 DEFINE reader_pw_bind = ':cap_self_pw'
