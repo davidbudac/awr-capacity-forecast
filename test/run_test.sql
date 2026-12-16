@@ -17,6 +17,44 @@ SET SERVEROUTPUT ON SIZE UNLIMITED
 SET FEEDBACK OFF VERIFY OFF LINES 200 PAGES 0
 WHENEVER SQLERROR EXIT FAILURE
 
+-- Guards, before anything writes. The script runs only in a fixture install
+-- (it drops every Tier 2 model below, and creates a table of its own), and
+-- only on the day its fixture was loaded: every series is anchored to
+-- TRUNC(SYSDATE) at load, so a fixture from another day fails date
+-- assertions all over the run instead of in one place.
+DECLARE
+    v_mode VARCHAR2(16);
+    v_last DATE;
+BEGIN
+    BEGIN
+        EXECUTE IMMEDIATE 'SELECT cap_results.deploy_mode FROM dual' INTO v_mode;
+    EXCEPTION
+        WHEN OTHERS THEN v_mode := NULL;
+    END;
+    IF v_mode IS NULL OR v_mode <> 'fixture' THEN
+        RAISE_APPLICATION_ERROR(-20001, 'run_test.sql: schema '
+            || SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') || ' is not a fixture install (deploy mode '
+            || NVL(v_mode, 'unknown') || '). Nothing was changed. Run it in a throwaway schema after '
+            || 'test/fixture_install.sql and install.sql with deploy_mode = fixture.');
+    END IF;
+    BEGIN
+        EXECUTE IMMEDIATE 'SELECT dval FROM cap_fixture_meta WHERE mkey = ''LAST_DAY''' INTO v_last;
+    EXCEPTION
+        WHEN OTHERS THEN v_last := NULL;
+    END;
+    IF v_last IS NULL THEN
+        RAISE_APPLICATION_ERROR(-20002, 'run_test.sql: no LAST_DAY row in CAP_FIXTURE_META. '
+            || 'Run test/fixture_install.sql, then install.sql with deploy_mode = fixture.');
+    END IF;
+    IF v_last <> TRUNC(SYSDATE) THEN
+        RAISE_APPLICATION_ERROR(-20003, 'run_test.sql: the fixture was loaded for '
+            || TO_CHAR(v_last, 'YYYY-MM-DD') || ', today is ' || TO_CHAR(SYSDATE, 'YYYY-MM-DD')
+            || '. Its dates are anchored to the load day: reload it (test/fixture_install.sql, '
+            || 'then install.sql with deploy_mode = fixture) and run again.');
+    END IF;
+END;
+/
+
 -- CAP_FIXTURE_ALERTS_SNAP: CAPR_ALERTS copied once per stretch of reads with
 -- no knob, data or block boundary between them (snap_alerts), so those reads
 -- scan a table instead of evaluating the whole view chain each time. A
@@ -381,8 +419,15 @@ BEGIN
 
     -- Section 6: the Tier 2 report views compile and answer even with no
     -- ESM models trained (REGR backtest is pure SQL, so it always scores).
-    SELECT COUNT(*) INTO v_n FROM capr_esm_compare;
-    chk_true('CAPR_ESM_COMPARE queryable (' || v_n || ' rows)', v_n >= 0);
+    -- drop_all above left no model: one REGR row per fitted series and
+    -- horizon (4 per tablespace, 2 per CPU metric), no ESM value.
+    SELECT COUNT(*), COUNT(esm) INTO v_n, v_num FROM capr_esm_compare;
+    SELECT 4 * (SELECT COUNT(*) FROM capf_tbspc_forecast WHERE quality <> 'INSUFFICIENT_HISTORY')
+         + 2 * (SELECT COUNT(*) FROM capf_cpu_trend      WHERE quality <> 'INSUFFICIENT_HISTORY')
+      INTO v_num2 FROM dual;
+    chk_true('CAPR_ESM_COMPARE rows = 4 x TBSPC fits + 2 x CPU fits (got ' || v_n || ' of ' || v_num2 || ')',
+             v_n = v_num2 AND v_n > 0);
+    chk_int('CAPR_ESM_COMPARE ESM values without models', v_num, 0);
     SELECT COUNT(*) INTO v_n FROM capr_backtest WHERE regr_mape IS NOT NULL;
     chk_true('CAPR_BACKTEST scores REGR (' || v_n || ' series)', v_n >= 1);
 

@@ -1106,8 +1106,17 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   alone, dbmint 2026-12; M24.13: every refresh also fills the snapshot
   tables, and run_test compares them).
 - **dbmint lever:** `test/dbmint_harness.sh <SCHEMA> [--ml] [--no-fixture]
-  [--pga] [--parity] [--sql FILE]` lints, rsyncs to `~/awr_cap_<schema>/` and runs the steps as
+  [--pga] [--parity] [--smoke] [--sql FILE]` lints, rsyncs to `~/awr_cap_<schema>/` and runs the steps as
   SYSDBA + `CURRENT_SCHEMA` in PDB1; log `/tmp/dbmint_harness_<SCHEMA>.log`.
+  Every lever takes the host from `AWRCAP_TEST_SSH` / `AWRCAP_TEST_PDB` /
+  `AWRCAP_TEST_SID` (`test/lever_env.sh`; defaults dbmint, PDB1, cdb1).
+  `--smoke` ends the run with doctor.sql, the three drill scripts and
+  report/alert_events.sql (fail on ORA- / SP2- or a missing end line).
+  `test/dbmint_upgrade.sh <SCHEMA> [--from TAG]` wipes the schema's fixture
+  install, installs v27.0, sets a knob and an ack, installs this tree over
+  it and checks they survive. run_test.sql refuses (first block, before
+  `drop_all`) a schema that is not a fixture install and a fixture not
+  loaded today.
   `--pga` ends each step with `test/pga_probe.sql` (the session's peak PGA).
   The run is detached: the steps run on the VM from
   `~/awr_cap_<schema>.harness/run.sh` (setsid + nohup; `harness.log`,

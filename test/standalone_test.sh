@@ -36,7 +36,8 @@ while [ $# -gt 0 ]; do
   esac; shift
 done
 REMOTE=awr_cap_$(echo "$SCHEMA" | tr 'A-Z' 'a-z')
-SSH="ssh -p 2200 oracle@dbmint"
+. "$HERE/test/lever_env.sh"
+SSH=$TEST_SSH
 LOG=/tmp/standalone_test_${SCHEMA}.log
 CAP=standalone/tbspc_capacity.sql
 MON=standalone/tbspc_monitor.sql
@@ -110,13 +111,13 @@ SQL
 [ "$(grep -c '^CREATE OR REPLACE VIEW ' "$GEN/views.sql")" = 6 ] || { echo "standalone_test: views.sql incomplete"; exit 4; }
 
 # ---- 3. sync and run ----
-rsync -az --delete -e 'ssh -p 2200' \
+rsync -az --delete -e "$TEST_RSH" \
   --exclude .git --exclude .claude --exclude reports --exclude '__pycache__' \
   --exclude grafana/.ords.env --exclude grafana/ords/config --exclude grafana/.env \
-  "$HERE"/ oracle@dbmint:~/"$REMOTE"/ || exit 3
-rsync -az -e 'ssh -p 2200' "$GEN"/ oracle@dbmint:~/"$REMOTE"/test/standalone_gen/ || exit 3
+  "$HERE"/ "$TEST_DEST":~/"$REMOTE"/ || exit 3
+rsync -az -e "$TEST_RSH" "$GEN"/ "$TEST_DEST":~/"$REMOTE"/test/standalone_gen/ || exit 3
 
-PRE="ALTER SESSION SET CONTAINER = PDB1;
+PRE="ALTER SESSION SET CONTAINER = $TEST_PDB;
 ALTER SESSION SET CURRENT_SCHEMA = $SCHEMA;"
 SMOKE="### the files as they are, world W3"
 STEPS=()
@@ -136,7 +137,7 @@ for step in "${STEPS[@]}"; do
   echo "### $step" | head -1 | tee -a "$LOG"
   t0=$(date +%s)
   $SSH 'bash -s' <<REMOTE_EOF >> "$LOG" 2>&1
-export ORACLE_SID=cdb1; export ORAENV_ASK=NO; . oraenv >/dev/null 2>&1
+$TEST_ORAENV
 cd ~/$REMOTE && sqlplus -S -L / as sysdba <<'SQL'
 WHENEVER SQLERROR EXIT FAILURE
 $PRE

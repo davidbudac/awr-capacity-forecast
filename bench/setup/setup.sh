@@ -34,6 +34,19 @@ if [[ $do_redo -eq 1 ]]; then
 fi
 
 if [[ $do_awr -eq 1 ]]; then
+    # Save the settings first, once: a second setup must not record its own
+    # 15 minutes / 35 days as the ones to restore.
+    if [[ -f "$AWR_SAVED" ]]; then
+        log "AWR: keeping the settings saved before the first setup ($AWR_SAVED)"
+    else
+        now=$(awr_settings_now) || { echo "bench: could not read the AWR settings" >&2; exit 1; }
+        read -r _ int ret dbid <<<"$now"
+        [[ "$int" =~ ^[0-9]+$ && "$ret" =~ ^[0-9]+$ && "$dbid" =~ ^[0-9]+$ ]] \
+            || { echo "bench: unexpected AWR settings line: $now" >&2; exit 1; }
+        printf '# Written by bench/setup/setup.sh on %s, before it changed AWR. Read by teardown.sh.\nAWR_HOST=%q\nAWR_DBID=%s\nAWR_INTERVAL_MIN=%s\nAWR_RETENTION_MIN=%s\n' \
+            "$(date '+%Y-%m-%d %H:%M')" "$DBMINT_SSH_HOST" "$dbid" "$int" "$ret" > "$AWR_SAVED"
+        log "AWR: saved interval ${int} min, retention ${ret} min (dbid $dbid) to $AWR_SAVED"
+    fi
     log "AWR: 15-minute snapshots, 35-day retention (CDB\$ROOT)"
     run_sql_root "$BENCH_DIR/setup/01_awr_settings.sql"
 fi

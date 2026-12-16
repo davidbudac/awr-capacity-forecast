@@ -75,7 +75,7 @@
           <div class="meta">
             <span><b>Where:</b> PDB1 · captest/&lt;password&gt;</span>
             <span><b>Proves:</b> forecasts, intervals, robust slope, resets, overrides, CPU peaks/gaps/shifts, fixed-ceiling series, alerts, ESM</span>
-            <span><b>Time:</b> ~30 minutes</span>
+            <span><b>Time:</b> about 80 minutes for <span class="inline">run_test.sql</span> on a 2 vCPU VM, plus the fixture load and the install</span>
           </div>
         </div>
         <div class="track-card b">
@@ -118,6 +118,7 @@
             <tr><td class="def"><code>CREATE PROCEDURE</code></td><td>the <span class="inline">cap_forecast_ml</span> and <span class="inline">cap_results</span> packages</td></tr>
             <tr><td class="def"><code>CREATE TYPE</code></td><td>the pipelined forecast row type used by <span class="inline">get_forecast</span></td></tr>
             <tr><td class="def"><code>CREATE MINING MODEL</code></td><td>Tier 2 only (<span class="inline">test/run_test_ml.sql</span>). Free in all editions since Dec 2019.</td></tr>
+            <tr><td class="def"><code>QUOTA</code> on its default tablespace</td><td>every table above. Without it the first <code>CREATE TABLE</code> of <span class="inline">test/fixture_install.sql</span> raises ORA-01950.</td></tr>
           </tbody>
         </table>
       </div>
@@ -137,6 +138,35 @@
         <span class="inline">install.sql</span> and <span class="inline">report/report.sql</span>
         from <span class="inline">~/awr-capacity-forecast/</span>. Step&nbsp;1 syncs the tree there.</p>
       </div>
+
+      <h3 id="own-db">On your own 19c database</h3>
+      <p>Track A needs no AWR history and no lab VM. In a PDB of any 19c database you can reach as
+        SYSDBA, from the repo root on the database host:</p>
+      <ul>
+        <li><b>With the installer.</b> <span class="inline">./install.sh --profile fixture-test --set CONTAINER=&lt;pdb&gt; --set OWNER=&lt;schema&gt; --set OWNER_CREATE=Y</span>
+          creates the owner with <span class="inline">create_owner.sql</span> (the privileges above and a
+          quota, <span class="inline">OWNER_QUOTA</span>, default 1G), loads the fixture, installs, trains the
+          ESM models and runs both self-checks.</li>
+        <li><b>By hand.</b> Create a user with the privileges in the table above, including the quota
+          (<span class="inline">ALTER USER &lt;schema&gt; QUOTA UNLIMITED ON &lt;its default tablespace&gt;</span>).
+          Connect as that user, or as SYSDBA with <span class="inline">ALTER SESSION SET CONTAINER</span> and
+          <span class="inline">CURRENT_SCHEMA</span>, and run steps 3 to 6 below:
+          <span class="inline">@test/fixture_install.sql</span>, <span class="inline">DEFINE deploy_mode = fixture</span>,
+          <span class="inline">@install.sql</span>, <span class="inline">@test/run_test.sql</span>.</li>
+        <li><b>Time.</b> <span class="inline">run_test.sql</span> takes about 80 minutes on a 2 vCPU VM. Run it
+          on the day the fixture was loaded: the fixture is dated from that day, and
+          <span class="inline">run_test.sql</span> stops in its first block, before it writes anything, when
+          the fixture is from another day or the schema is not a fixture install.</li>
+        <li><b>The levers.</b> The <span class="inline">test/dbmint_*.sh</span> scripts,
+          <span class="inline">test/standalone_test.sh</span> and <span class="inline">test/snapshot_parity.sh</span>
+          take the host from the environment (<span class="inline">test/lever_env.sh</span>):
+          <span class="inline">AWRCAP_TEST_SSH</span>, the ssh command that reaches the host as the Oracle
+          software owner with the destination last (default <span class="inline">ssh -p 2200 oracle@dbmint</span>,
+          rsync uses the same command), <span class="inline">AWRCAP_TEST_PDB</span> (default PDB1) and
+          <span class="inline">AWRCAP_TEST_SID</span> (default cdb1). They run SQL*Plus there as
+          <span class="inline">/ as sysdba</span>. For example
+          <span class="inline">AWRCAP_TEST_SSH='ssh oracle@db1' AWRCAP_TEST_PDB=TESTPDB AWRCAP_TEST_SID=orcl test/dbmint_harness.sh CAPT1</span>.</li>
+      </ul>
 
       <!-- ===================== WHAT THE FIXTURE CONTAINS ===================== -->
       <div class="section-head" id="fixture">
@@ -732,7 +762,7 @@
 <text class="lgt" x="524" y="329">harness exit status when that step fails</text>
 </svg>
         </div>
-        <figcaption>Steps 1 to 6 below in one script, <span class="inline">test/dbmint_harness.sh &lt;SCHEMA&gt; [--ml] [--no-fixture] [--pga] [--parity] [--sql FILE]</span>, as a detached run on dbmint that <span class="inline">--attach</span> takes up again. The local checks are <span class="inline">test/check.sh</span>: the generated-file checks, the lints, the docs lint and the offline tests. After a passing run <span class="inline">--parity</span> then runs <span class="inline">test/snapshot_parity.sh</span>. Log: <span class="inline">/tmp/dbmint_harness_&lt;SCHEMA&gt;.log</span>.</figcaption>
+        <figcaption>Steps 1 to 6 below in one script, <span class="inline">test/dbmint_harness.sh &lt;SCHEMA&gt; [--ml] [--no-fixture] [--pga] [--parity] [--smoke] [--sql FILE]</span>, as a detached run on dbmint that <span class="inline">--attach</span> takes up again. The local checks are <span class="inline">test/check.sh</span>: the generated-file checks, the lints, the docs lint and the offline tests. After a passing run <span class="inline">--parity</span> then runs <span class="inline">test/snapshot_parity.sh</span>. Log: <span class="inline">/tmp/dbmint_harness_&lt;SCHEMA&gt;.log</span>.</figcaption>
       </figure>
 
       <div class="steps">
@@ -974,7 +1004,7 @@ All fixture assertions passed.</pre>
             <div class="callout">
               <span class="ico">i</span>
               <p><strong>Steps 1 to 6 on dbmint in one script.</strong>
-              <span class="inline">test/dbmint_harness.sh &lt;SCHEMA&gt; [--ml] [--no-fixture] [--pga] [--parity] [--sql FILE]</span>
+              <span class="inline">test/dbmint_harness.sh &lt;SCHEMA&gt; [--ml] [--no-fixture] [--pga] [--parity] [--smoke] [--sql FILE]</span>
               runs <span class="inline">test/check.sh</span> (below) first and stops on a failure (exit 4),
               rsyncs the checkout to <span class="inline">~/awr_cap_&lt;schema&gt;/</span>, runs the fixture
               install, the install, <span class="inline">run_test.sql</span> and, with
@@ -1011,7 +1041,23 @@ All fixture assertions passed.</pre>
               The fixture is anchored to its load day, so <span class="inline">run_test.sql</span> fails
               date assertions when a run crosses the VM's midnight, or when a partial run uses a fixture
               loaded the day before. The lever prints a warning when the VM clock is within 100 minutes
-              of midnight.</p>
+              of midnight, and <span class="inline">run_test.sql</span> itself refuses a fixture loaded
+              another day.</p>
+              <p><strong>Smoke of the scripts no assertion reads.</strong> <span class="inline">--smoke</span>
+              ends the run with <span class="inline">doctor.sql</span>, <span class="inline">report/drill_tbspc.sql</span>,
+              <span class="inline">report/drill_cpu.sql</span>, <span class="inline">report/drill_mem.sql</span> and
+              <span class="inline">report/alert_events.sql</span> against the fixture, one SQL*Plus session each. A
+              script fails on a non-zero exit, on a line starting ORA- or SP2-, or when the line that shows it
+              reached its end is missing. With <span class="inline">--sql-only</span> it smokes the schema as it is.</p>
+              <p><strong>Upgrade.</strong> <span class="inline">test/dbmint_upgrade.sh &lt;SCHEMA&gt; [--from TAG] [--check-only]</span>
+              wipes the schema's fixture install, installs the release <span class="inline">TAG</span> (default
+              v27.0, from <span class="inline">git archive</span>) with its fixture, sets the knob
+              <span class="inline">dtf_warn</span> to 75, refreshes and acknowledges an alert, then loads this
+              tree's fixture and installs this tree over it. It fails when a <code>CAP%</code> object is INVALID,
+              the knob or the ack is lost, <span class="inline">CAP_CFG_CHECK</span> has a BAD or MISSING row,
+              <span class="inline">suite_version</span> is not this tree's, or a refresh over the old run history
+              fails. About 15 minutes on dbmint. <span class="inline">--check-only</span> repeats the last
+              step on the schema as the run left it. Log: <span class="inline">/tmp/dbmint_upgrade_&lt;SCHEMA&gt;.log</span>.</p>
               <p><strong>Throwaway schema by hand.</strong> Create a user with the privileges above (no
               password needed if only SYSDBA uses it), then in one SQL*Plus session as SYSDBA:
               <span class="inline">ALTER SESSION SET CONTAINER = PDB1;</span>
@@ -1028,7 +1074,15 @@ All fixture assertions passed.</pre>
               <span class="inline">repository/build.py --check</span>, <span class="inline">report/html/build.py --check</span>
               and <span class="inline">apex/build.py --check</span> (the generated files are current),
               <span class="inline">apex/test/export_check.py</span> (the APEX export parsed against its builder), every <span class="inline">test/lint_*.sh</span> (found by name, so a
-              new lint joins by existing), <span class="inline">test/docs_lint.sh</span> and the four offline
+              new lint joins by existing; <span class="inline">test/lint_scripts.sh</span> parses every shell
+              and Python script with <span class="inline">bash -n</span> and <span class="inline">compile</span>, and
+              runs <span class="inline">shellcheck -S error</span> where it is installed, printing a SKIP line
+              where not; <span class="inline">test/lint_19c_floor.sh</span> fails on syntax past 19c: the
+              <code>WINDOW</code> clause, <code>IF [NOT] EXISTS</code>, a <code>SELECT</code> without
+              <code>FROM</code>, <code>BOOLEAN</code> / <code>VECTOR</code> / <code>JSON</code> column types,
+              <code>EXCEPT</code> and other 21c / 23ai syntax; <span class="inline">test/lint_selftest.sh</span>
+              plants one offending file per known hole in a scratch repository and checks each lint's
+              verdict), <span class="inline">test/docs_lint.sh</span> and the four offline
               tests (<span class="inline">test/run_report_sh_test.sh</span>: the exit rules of
               <span class="inline">report/run_report.sh</span> under a mock sqlplus;
               <span class="inline">test/report_html_test.sh</span>: the generated HTML report files, rendered under a
@@ -1111,11 +1165,13 @@ All fixture assertions passed.</pre>
             <div class="callout tip">
               <span class="ico">▸</span>
               <p><strong>AWR-read lint.</strong>
-              <span class="inline">test/lint_dba_hist.sh</span> fails when SQL, shell or Python code outside
+              <span class="inline">test/lint_dba_hist.sh</span> fails when SQL, PL/SQL, shell or Python code outside
               <span class="inline">repository/</span>, <span class="inline">target/</span>,
               <span class="inline">standalone/</span>, <span class="inline">test/</span>,
               <span class="inline">bench/</span> and the generated
               <span class="inline">ddl/13_seam_repository.sql</span> names a <code>DBA_HIST_*</code> view
+              or one of its 19c aliases (<code>CDB_HIST_*</code>, <code>AWR_PDB_*</code>,
+              <code>AWR_ROOT_*</code>, <code>AWR_CDB_*</code>), also split over concatenated literals
               (comments aside). Everything else reads the <code>CAPV_*</code> seam. Standalone:
               <span class="inline">test/lint_dba_hist.sh</span> from the repo root.</p>
             </div>
@@ -1127,8 +1183,8 @@ All fixture assertions passed.</pre>
               and on a literal password in these places: after curl's <code>-u user:</code>, as the
               shell default of a password variable (<code>${X_PASSWORD:-...}</code>), after
               <code>IDENTIFIED BY</code>, in a <code>connect</code> or <code>sqlplus</code> login, in a
-              <code>user/...@host</code> address, and in a password assignment
-              (<code>X_PASSWORD=</code>, <code>DEFINE x_pw =</code>, <code>password:</code> in a YAML,
+              <code>user/...@host</code> address (quoted or not), and in a password assignment
+              (<code>X_PASSWORD=</code>, <code>x_password = "..."</code>, <code>DEFINE x_pw =</code>, <code>password:</code> in a YAML,
               JSON or <code>.env</code> file). Write a placeholder (<code>&lt;password&gt;</code>,
               <code>...</code>), a variable (<code>$VAR</code>, <code>&amp;var</code>) or one of the words
               <code>pw</code>, <code>pwd</code>, <code>pass</code>, <code>passwd</code>,
@@ -1538,9 +1594,10 @@ test/dbmint_copy_check.sh CAPM5 --plant OSSTAT</pre>
       <div class="section-head" id="bench">
         <span class="eyebrow">Track C, optional</span>
         <h2>Workload (<span class="inline">bench/</span>)</h2>
-        <p><span class="inline">bench/</span> is a swingbench harness that generates shaped daily load,
-          so an idle test instance gets AWR history. The suite does not depend on it;
-          <span class="inline">install.sql</span> installs nothing from it.</p>
+        <p><span class="inline">bench/</span> is the author's lab load generator, a swingbench harness
+          that generates shaped daily load, so an idle test instance gets AWR history. It is not part
+          of the suite: the suite does not depend on it, <span class="inline">install.sql</span>
+          installs nothing from it, and no test runs it beyond a parse check.</p>
       </div>
 
       <div class="tablewrap">
@@ -1584,8 +1641,11 @@ crontab bench/cron/bench.crontab      <span class="c-cmt"># daily shape from her
         <span class="inline">bench/setup/01_awr_settings.sql</span> switches the CDB to 15-minute
         snapshots with 35-day retention, and <span class="inline">02_bench_objects.sql</span> creates
         <span class="inline">SOETBS</span> / <span class="inline">SHTBS</span> (capped autoextend) plus
-        a PDB-local wizard DBA. Test boxes only; <span class="inline">teardown.sh</span> reverses
-        it.</p>
+        a PDB-local wizard DBA. Test boxes only. <span class="inline">setup.sh</span> first saves
+        the AWR settings it finds (<span class="inline">bench/logs/awr_settings.saved</span>, once), and
+        <span class="inline">teardown.sh</span> restores exactly those, after a prompt that lists every
+        change. Without that file it refuses to touch AWR rather than guess a retention. The redo
+        change of <span class="inline">setup.sh --redo</span> is not reversed.</p>
       </div>
 
       <div class="callout tip">

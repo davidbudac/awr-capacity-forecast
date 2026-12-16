@@ -10,6 +10,16 @@ if [[ ! -f "$BENCH_DIR/env.sh" ]]; then
 fi
 # shellcheck disable=SC1091
 source "$BENCH_DIR/env.sh"
+for v in SWINGBENCH_HOME DB_HOST DB_SERVICE DBMINT_SSH_HOST DBMINT_ORACLE_SID DBMINT_PDB; do
+    case "${!v:-}" in
+        ''|*'<'*) echo "bench: $v in $BENCH_DIR/env.sh is not set (still a placeholder?)" >&2; exit 2 ;;
+    esac
+done
+
+# The AWR snapshot settings setup.sh found before it changed them, for
+# teardown.sh to restore. Under logs/ (gitignored): lose it, and teardown
+# refuses to guess.
+AWR_SAVED="$BENCH_DIR/logs/awr_settings.saved"
 
 mkdir -p "$BENCH_DIR/results" "$BENCH_DIR/logs"
 
@@ -38,6 +48,24 @@ run_sql_pdb() {
     { printf 'WHENEVER SQLERROR EXIT FAILURE\nSET DEFINE ON\nALTER SESSION SET CONTAINER=%s;\n%s' \
         "$DBMINT_PDB" "$defines"; cat "$file"; } \
         | _ssh "${ORAENV} sqlplus -S -L / as sysdba"
+}
+
+# sql_root_inline -- ad-hoc SQL in CDB$ROOT, read from stdin.
+sql_root_inline() {
+    { printf 'WHENEVER SQLERROR EXIT FAILURE\nSET HEADING OFF PAGESIZE 0 FEEDBACK OFF SERVEROUTPUT ON\n'; cat; } \
+        | _ssh "${ORAENV} sqlplus -S -L / as sysdba"
+}
+
+# awr_settings_now -- one line: interval and retention in minutes, and the dbid.
+awr_settings_now() {
+    sql_root_inline <<'SQL' | grep '^AWR_NOW '
+SELECT 'AWR_NOW ' || (EXTRACT(DAY FROM c.snap_interval) * 1440 + EXTRACT(HOUR FROM c.snap_interval) * 60
+                      + EXTRACT(MINUTE FROM c.snap_interval))
+       || ' ' || (EXTRACT(DAY FROM c.retention) * 1440 + EXTRACT(HOUR FROM c.retention) * 60
+                  + EXTRACT(MINUTE FROM c.retention))
+       || ' ' || c.dbid
+FROM   dba_hist_wr_control c JOIN v$database d ON d.dbid = c.dbid;
+SQL
 }
 
 # sql_pdb_inline -- ad-hoc SQL in the PDB, read from stdin.

@@ -1,5 +1,5 @@
 -- bench/teardown.sql -- drop the bench tablespaces and the wizard account.
--- Run inside PDB1 as SYSDBA (bench/teardown.sh does this). Expects: admin_user
+-- Run inside the bench PDB as SYSDBA (bench/teardown.sh does this). Expects: admin_user
 SET APPINFO OFF
 SET APPINFO "AWRCAP/bench/teardown.sql"
 SET SERVEROUTPUT ON

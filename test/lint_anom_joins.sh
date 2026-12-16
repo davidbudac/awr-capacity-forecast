@@ -4,7 +4,8 @@
 # Observation-grain consumers join CAPA_ANOM_DAY (one row per observation by
 # construction) instead. This lint keeps CAPA_ANOM readers where they are
 # reviewed against that rule:
-#   * tracked SQL / Python code (comments aside) outside ddl/00 (the drop list),
+#   * tracked SQL, PL/SQL (*.pkb, *.pks) and Python code (comments aside)
+#     outside ddl/00 (the drop list),
 #     ddl/40, ddl/45, test/, bench/ and report/drill_*.sql must not name
 #     capa_anom at all (capa_anom_day is fine);
 #   * in a drill script every capa_anom reference needs a "baseline_mode ="
@@ -27,7 +28,7 @@ while IFS= read -r f; do
     echo "lint_anom_joins: $f reads CAPA_ANOM (join CAPA_ANOM_DAY, or move the read into ddl/45)"
     rc=1
   fi
-done < <(repo_files '*.sql' '*.py')
+done < <(repo_files '*.sql' '*.pkb' '*.pks' '*.py')
 for f in $(repo_only report/drill_*.sql); do
   awk -v f="$f" '
     { line[NR] = tolower($0) }

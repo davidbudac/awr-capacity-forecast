@@ -29,18 +29,19 @@ while [ $# -gt 0 ]; do
 done
 REMOTE=awr_cap_copycheck
 LOG=/tmp/dbmint_copy_check.$REPO.log
+. "$HERE/test/lever_env.sh"
 
 python3 "$HERE"/repository/build.py --check || exit 4
 "$HERE"/test/lint_dba_hist.sh >/dev/null || exit 4
 
-rsync -az --delete -e 'ssh -p 2200' \
+rsync -az --delete -e "$TEST_RSH" \
   --exclude .git --exclude .claude --exclude reports --exclude '__pycache__' \
   --exclude grafana/.ords.env --exclude grafana/ords/config --exclude grafana/.env \
-  "$HERE"/ oracle@dbmint:~/"$REMOTE"/ || exit 3
+  "$HERE"/ "$TEST_DEST":~/"$REMOTE"/ || exit 3
 
 {
   echo "WHENEVER SQLERROR EXIT FAILURE ROLLBACK"
-  echo "ALTER SESSION SET CONTAINER = PDB1;"
+  echo "ALTER SESSION SET CONTAINER = $TEST_PDB;"
   echo "ALTER SESSION SET CURRENT_SCHEMA = $REPO;"
   if [ $COLLECT = 1 ]; then
     echo "SET SERVEROUTPUT ON SIZE UNLIMITED FORMAT WRAPPED"
@@ -48,7 +49,7 @@ rsync -az --delete -e 'ssh -p 2200' \
   fi
   echo "@test/repo_copy_check.sql $TARGET $PLANT"
   echo "EXIT"
-} | ssh -p 2200 oracle@dbmint "export ORACLE_SID=cdb1 ORAENV_ASK=NO; . oraenv >/dev/null 2>&1; cd ~/$REMOTE && sqlplus -S -L / as sysdba" > "$LOG" 2>&1
+} | $TEST_SSH "$TEST_ORAENV; cd ~/$REMOTE && sqlplus -S -L / as sysdba" > "$LOG" 2>&1
 
 grep -E '^COPYCHECK' "$LOG"
 RESULT=$(sed -n 's/^COPYCHECK-RESULT \([A-Z]*\).*/\1/p' "$LOG")
