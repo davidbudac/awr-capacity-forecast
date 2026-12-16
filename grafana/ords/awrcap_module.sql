@@ -4,7 +4,7 @@
 --
 --   As the schema owner:      SQL> @grafana/ords/awrcap_module.sql
 --   As a DBA (e.g. SYSDBA):   SQL> ALTER SESSION SET CONTAINER = PDB1;
---                             SQL> @grafana/ords/awrcap_module.sql CAPDEMO
+--                             SQL> @grafana/ords/awrcap_module.sql AWRCAP
 -- &2 = URL alias (default: lower-case schema name), so the base URL is
 -- http://<ords>/ords/<alias>/awrcap/. &3 = access: PROTECTED (default) or
 -- PUBLIC. `-` skips an argument.

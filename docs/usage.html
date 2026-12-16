@@ -705,6 +705,12 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
       <p>A script on the database host writes NDJSON, Filebeat tails it, Logstash indexes it. Nothing
         on the database host talks to Elasticsearch, and nothing writes to Oracle.</p>
 
+      <p><strong>A reference integration.</strong> It runs on the author's stack (Elasticsearch,
+        Kibana and Logstash 9.4, Filebeat with the <code>filestream</code> input).
+        <a href="https://github.com/davidbudac/awr-capacity-forecast/blob/main/elk/README.md">elk/README.md</a>
+        lists what your stack must provide: the Beats input, the variables the Logstash file reads,
+        the labels the strict mapping accepts.</p>
+
       <figure class="dd-fig">
 <div class="dd-scroll">
 <svg class="dd" viewBox="0 0 760 316" role="img" aria-labelledby="dd-dash-title dd-dash-desc">
@@ -824,19 +830,21 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <figure class="figure">
         <img src="assets/kibana-fleet-anomalies.png" alt="The fleet anomalies dashboard: target, database, kind, baseline mode and severity filters, anomaly counts per day by kind, the most anomalous series, a database-by-day heatmap, the newest anomalies with their explanations, the alert volume per series and the fleet alerts" loading="lazy">
-        <figcaption>Fleet anomalies board, two demo databases.</figcaption>
+        <figcaption>Fleet anomalies board, two demo databases (taken 2026-11, before the alerts table
+          kept one row per alert).</figcaption>
       </figure>
 
       <div class="term in">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">shell</span><span class="term__tag in">install</span></div>
-<pre><span class="c-cmt"># stack side, once (index template, data view, dashboards)</span>
-<span class="c-prompt">$</span> ES_PASSWORD=... KIBANA_PASSWORD=... elk/setup.sh
-<span class="c-prompt">$</span> cp elk/logstash/oracle_capacity.conf &lt;logstash pipeline dir&gt;/   <span class="c-cmt"># beside the Oracle pipeline</span>
+<pre><span class="c-cmt"># stack side, once (index template, data view, dashboards; --set-utc also sets the</span>
+<span class="c-cmt"># Kibana space's time zone to UTC, which the boards need to show the DB clock)</span>
+<span class="c-prompt">$</span> ES_PASSWORD=... KIBANA_PASSWORD=... elk/setup.sh --set-utc
+<span class="c-prompt">$</span> cp elk/logstash/awrcap_input.conf elk/logstash/oracle_capacity.conf &lt;pipeline dir&gt;/   <span class="c-cmt"># a pipeline of its own</span>
 
 <span class="c-cmt"># database host, as the Oracle owner, with Filebeat deployed</span>
-<span class="c-prompt">$</span> cp elk/filebeat/awrcap.yml /u01/app/oracle/filebeat/inputs.d/
-<span class="c-prompt">$</span> elk/export.sh --sid cdb1 --container PDB1 --schema AWRCAP   <span class="c-cmt"># daily; validates against the mapping, appends NDJSON</span></pre>
+<span class="c-prompt">$</span> cp elk/filebeat/awrcap.yml &lt;filebeat inputs dir&gt;/
+<span class="c-prompt">$</span> elk/export.sh --sid &lt;SID&gt; --container &lt;PDB&gt; --schema AWRCAP   <span class="c-cmt"># daily; validates against the mapping, appends NDJSON</span></pre>
       </div>
 
       <p>Documents carry deterministic ids, so a re-export overwrites rather than duplicates. The
@@ -889,13 +897,13 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <figure class="figure">
         <img src="assets/grafana-tablespaces.png" alt="The Grafana tablespaces dashboard: days-to-full table, used space with dashed forecasts and red anomaly markers, daily growth, the anomaly table, the shared disk and the tablespaces on it, the tablespace family with its members, and the alert table" loading="lazy">
-        <figcaption>Grafana tablespaces board, demo database.</figcaption>
+        <figcaption>Grafana tablespaces board, demo database (2026-11).</figcaption>
       </figure>
 
       <div class="term in">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">shell</span><span class="term__tag in">install</span></div>
-<pre><span class="c-cmt"># 1. ORDS against the database (lab recipe: grafana/ords/README.md)</span>
+<pre><span class="c-cmt"># 1. ORDS against the database (a Docker recipe: grafana/ords/README.md)</span>
 <span class="c-cmt"># 2. publish the module, as the schema owner (or a DBA with ORDS_ADMIN). It is protected:</span>
 <span class="c-cmt">#    every endpoint answers 401 without a bearer token</span>
 <span class="c-prompt">SQL&gt;</span> @grafana/ords/awrcap_module.sql
@@ -903,14 +911,16 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 <span class="c-cmt">#    send them to the gitignored grafana/.env, not to the screen</span>
 <span class="c-prompt">$</span> (umask 077; sqlplus -S -L / @grafana/ords/awrcap_client.sql | grep '^ORDS_CLIENT_' &gt;&gt; grafana/.env)
 <span class="c-cmt"># 4. Grafana with the Infinity plugin, data source and dashboards provisioned</span>
-<span class="c-cmt">#    (set GF_ADMIN_PASSWORD in grafana/.env first: the admin password, no default)</span>
-<span class="c-prompt">$</span> docker compose -f grafana/docker-compose.yml up -d     <span class="c-cmt"># http://&lt;host&gt;:3001</span></pre>
+<span class="c-cmt">#    (set GF_ADMIN_PASSWORD in grafana/.env first: the admin password, no default;</span>
+<span class="c-cmt">#    ORDS_ALIAS when the schema's URL alias is not awrcap)</span>
+<span class="c-prompt">$</span> docker compose -f grafana/docker-compose.yml up -d     <span class="c-cmt"># http://127.0.0.1:3001, no anonymous access</span></pre>
       </div>
 
       <div class="callout">
         <span class="ico">i</span>
         <p><strong>Live queries.</strong> Every refresh runs the forecast and anomaly views (seconds at
-        fixture size), and one module serves one schema. For a daily history of the fits, or a fleet
+        fixture size, growing with the number of targets; the two memory endpoints read the last
+        refresh's snapshot tables instead), and one module serves one schema. For a daily history of the fits, or a fleet
         already in Elastic, use <a href="#kibana">ELK</a>. Contract, limits and security notes:
         <a href="https://github.com/davidbudac/awr-capacity-forecast/blob/main/grafana/README.md">grafana/README.md</a>.</p>
       </div>
@@ -940,6 +950,16 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
           <span class="inline">CAPR_TBSPC_FAMILY_MEMBERS</span>).</p>
       </div>
 
+      <div class="callout">
+        <span class="ico">i</span>
+        <p><strong>Experimental.</strong> The application is generated and probe-tested
+        (<span class="inline">apex/test/apex_probe.sql</span> runs every query of it against the suite),
+        but its import into APEX has not been run since 2026-11: no APEX instance was available. The
+        Targets and Memory sizing pages and the shared-disk, family, track-record and I/O regions
+        have never been rendered. The screenshots below show the October 2026 build, without
+        them.</p>
+      </div>
+
       <div class="tablewrap">
         <table>
           <caption>Pages and filters</caption>
@@ -961,10 +981,10 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <figure class="figure">
         <img src="assets/apex-tablespaces.png" alt="The APEX Tablespaces page: filter bar and data-freshness badges, days-to-full ranking with severity badges, used space with the dashed projection, band, ceiling and red anomaly days, daily growth bars, growth anomalies and tablespace alerts" loading="lazy">
-        <figcaption>APEX Tablespaces page, demo database.</figcaption>
+        <figcaption>APEX Tablespaces page, demo database (October 2026 build).</figcaption>
       </figure>
 
-      <p><strong>Prerequisites.</strong> APEX 26.2 or later with ORDS, the suite installed in a schema
+      <p><strong>Prerequisites.</strong> APEX 26.2 (the import API the export is written for) with ORDS, the suite installed in a schema
         (any deploy mode), and a workspace whose parsing schema is that schema. No plug-ins, static files
         or grants beyond the suite's own. Users sign in with APEX accounts; the viewer account has no
         App Builder or SQL Workshop access.</p>
@@ -991,7 +1011,7 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <figure class="figure">
         <img src="assets/apex-overview.png" alt="The APEX Overview page: alert counts by severity, worst days to full, recent anomalies and database size as badges, the live alert list with severity badges, the worst-days-to-full table and a used-percent bar chart" loading="lazy">
-        <figcaption>APEX Overview page.</figcaption>
+        <figcaption>APEX Overview page (October 2026 build).</figcaption>
       </figure>
 
       <div class="callout">

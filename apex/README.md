@@ -1,5 +1,12 @@
 # apex/ — the capacity dashboards as an Oracle APEX application
 
+**Experimental.** The application is generated and probe-tested
+(`apex/test/apex_probe.sql` runs every query of it against an install of
+the suite), but its import has not been verified since 2026-11: no APEX
+instance was available. The Targets and Memory sizing pages and the
+shared-disk, family, track-record and I/O regions have never been imported
+or rendered. Expect to fix something on the first import.
+
 The third optional way to look at the suite's numbers, and the only one
 that needs nothing outside the database: no Elastic stack, no Grafana, no
 REST module. The application is imported into an APEX workspace whose
@@ -75,8 +82,11 @@ loaded, so an empty alert list is never mistaken for missing data.
 
 ## Install
 
-Built and tested on APEX 26.2 (Oracle Database 23ai Free). The export uses
-the 26.2 import API, so the target instance must run APEX 26.2 or later.
+Written for APEX 26.2. An earlier build of the application (October 2026,
+before the Targets and Memory sizing pages) was imported and used on APEX
+26.2 with Oracle Database 23ai Free; the current export was not (see the
+top of this file). The export uses the 26.2 import API, so the target
+instance must run APEX 26.2 or later.
 
 1. **Suite.** Install the suite (`install.sql`, any deploy mode) in the schema
    that will be the application's parsing schema. The app needs the
@@ -209,11 +219,15 @@ already have for the suite. Put ORDS behind TLS outside a lab.
 - **Collections hold the whole view.** Fine for one database or a small
   fleet (the demo schema: 3,500 series points). For hundreds of tablespaces
   times a year of history the first page load of a session grows with the
-  data; if that matters, materialize the `CAPR_*` views by a job and point
-  the app's parsing schema at the copies. The suite's results layer (ddl/60)
-  now keeps such copies for the fits and alerts: `CAPR_FIT_HISTORY` and
-  `CAPR_ALERTS_LATEST`, refreshed by `cap_results.refresh`; the app does not
-  read them yet.
+  data, and every session's loader evaluates the live views again: on a
+  repository with many targets that is minutes and the PGA of a report
+  driver per session (`docs/reference.html#fleet-size`). The suite already
+  keeps copies: `cap_results.refresh` stores most of the views the loader
+  reads as `<view>_S` tables (`cap_results.snap_views`; the latest
+  `snap_run_id`), and the results layer keeps `CAPR_FIT_HISTORY` and
+  `CAPR_ALERTS_LATEST`. Loading from those, with the live view only when no
+  refresh has run (as the Grafana memory handlers do), is the scaling path;
+  the app does not do that yet.
 - **Horizon 0 is the anchor**: the current value (for CPU the smoothed
   `anchor_value`), and since M18.1 every REGR horizon in
   `CAPR_FORECAST_POINTS` is `anchor + slope x h`, so the dashed projection

@@ -9,7 +9,9 @@ where the suite keeps it.
 
 ```
 Oracle   CAPR_SERIES_POINTS / CAPR_HOURLY_POINTS / CAPR_FORECAST_POINTS / CAPR_FIT /
-         CAPR_ANOMALIES / CAPR_ALERTS / CAPR_CONTAINER / CAPR_TARGETS /
+         CAPR_FIT_TRACK / CAPR_ANOMALIES / CAPR_ALERTS / CAPR_ALERT_VOLUME /
+         CAPR_CONTAINER / CAPR_TARGETS / CAPR_FRESHNESS / CAPR_TBSPC_SHARED /
+         CAPR_DISK / CAPR_TBSPC_FAMILY / CAPR_TBSPC_FAMILY_MEMBERS /
          CAPR_MEM_VERDICT / CAPR_MEM_EVIDENCE / CAPR_MEM_COMPONENTS /
          CAPR_MEM_COMP_POINTS   (suite views, read-only)
    │
@@ -46,8 +48,8 @@ day; this path shows the current fit only), or when ORDS is not an option.
 
 1. **Suite views.** Already part of `install.sql` (`ddl/45_report_views.sql`,
    `ddl/55_report_views_ml.sql`). Reinstall the suite if it predates them.
-2. **ORDS.** Install and run ORDS against the database. The lab recipe, with
-   a dedicated installer user instead of SYS and ORDS in Docker, is in
+2. **ORDS.** Install and run ORDS against the database. A recipe with a
+   dedicated installer user instead of SYS and ORDS in Docker is in
    [`ords/README.md`](ords/README.md).
 3. **REST module.** As the schema owner (or as a DBA with `ORDS_ADMIN`):
    ```
@@ -56,7 +58,10 @@ day; this path shows the current fit only), or when ORDS is not an option.
    This ORDS-enables the schema and defines the `awrcap` module, protected
    by the ORDS privilege `awrcap.read`. Re-run to update;
    `awrcap_module_drop.sql` removes the module, the privilege, the role and
-   the client. `install.sh` with `ORDS=Y` runs the same script, protected.
+   the clients `awrcap_grafana` and `awrcap_prometheus` (name another as its
+   second argument). `install.sh` with `ORDS=Y` runs
+   the same script, protected. The schema's URL alias is its lower-case
+   name unless you enabled it with another (`awrcap` for `AWRCAP`).
 4. **Client.** Create the OAuth2 client Grafana signs in with and put its id
    and secret into the gitignored `grafana/.env`. The script prints them
    once, so send its output to the file, not to the screen:
@@ -67,14 +72,23 @@ day; this path shows the current fit only), or when ORDS is not an option.
    it again to replace the client (remove the two old lines first).
 5. **Grafana.** Set `GF_ADMIN_PASSWORD` in the gitignored `grafana/.env`
    first: the compose file stops without it, and Grafana applies it when it
-   initialises an empty data volume. `docker compose -f
-   grafana/docker-compose.yml up -d` starts Grafana (port 3001, Infinity
-   plugin preinstalled, data source and dashboards provisioned from this
-   directory, user `admin` with that password, anonymous read-only viewing
-   on) and ORDS (host port 8181, `ORDS_HOST_PORT` overrides). Point an existing Grafana at the same files instead if you
+   initialises an empty data volume. Set `ORDS_ALIAS` there to the schema's
+   URL alias when it is not `awrcap`; the compose file builds `ORDS_URL` and
+   `ORDS_TOKEN_URL` from it. `docker compose -f grafana/docker-compose.yml
+   up -d` starts Grafana (port 3001, Infinity plugin preinstalled, data
+   source and dashboards provisioned from this directory, user `admin` with
+   that password) and ORDS (host port 8181, `ORDS_HOST_PORT` overrides),
+   both on `127.0.0.1` only (`BIND_ADDR` publishes them on another
+   interface). Point an existing Grafana at the same files instead if you
    have one: copy `provisioning/` and `dashboards/`, install the Infinity
    plugin, and set `ORDS_URL` to your module's base URL, `ORDS_TOKEN_URL` to
    `<ords>/ords/<alias>/oauth/token` and the two client variables.
+
+Versions: the compose file pins Grafana OSS 13.0.2, ORDS 26.3.0 and the
+Infinity plugin 4.1.8, the versions current when the boards were last
+checked on the lab (2026-11). The provisioning keys of the data source
+(`jsonData.oauth2.*`) and the dashboard JSON follow those versions; read
+the release notes of a newer Infinity or Grafana before you raise them.
 
 Open `http://<grafana>:3001/d/awrcap-tablespaces`, `/d/awrcap-cpu-series`,
 `/d/awrcap-fleet-anomalies`, `/d/awrcap-memory`. The four boards link to
@@ -137,9 +151,12 @@ Infinity and Prometheus speak it.
   tracked file holds them.
 - Over plain HTTP the secret and the token travel unencrypted. Outside a
   lab put ORDS behind TLS.
-- The compose file keeps Grafana's anonymous viewer access. Whoever reaches
-  Grafana reads the boards without the ORDS client. Turn
-  `GF_AUTH_ANONYMOUS_ENABLED` off where that matters.
+- Grafana's anonymous viewer access is off. The Infinity data source holds
+  the client secret and runs any query a viewer sends it, so an anonymous
+  viewer reads every handler through Grafana without a token: the module's
+  protection would then hold only against callers that bypass Grafana.
+  `GF_ANONYMOUS=true` in `grafana/.env` turns it on for a lab on a private
+  address. The ports bind to `127.0.0.1` by default for the same reason.
 - Opt-out for a closed lab: `@grafana/ords/awrcap_module.sql <schema> - PUBLIC`
   removes the privilege, and `ORDS_AUTH_METHOD=none` in `grafana/.env` tells
   the data source to send no token. Anyone who reaches the ORDS port then
@@ -155,11 +172,19 @@ The views expose capacity numbers and object names, never row data.
   a standalone install, which is its own target). For several repositories,
   define the module in each and add one Infinity data source per
   repository, or register the databases in one repository.
-- **Live queries.** Every refresh runs the CAPF_/CAPA_ views, whose
-  self-joins and ESM lookups take seconds at fixture size (forecast and
-  anomalies endpoints: 5 to 7 s here; a full board fills in 10 to 20 s).
-  That is the price of having no copy; put a result cache or materialized
-  views under `CAPR_*_POINTS` if it matters, or use `elk/` which snapshots.
+- **Live queries.** Every handler but `mem_verdicts` and `mem_evidence`
+  runs its live `CAPR_*` view, which evaluates the CAPF_/CAPA_ stack under
+  it in that ORDS session: seconds at fixture size (forecast and anomalies
+  endpoints: 5 to 7 s on the lab; a full board fills in 10 to 20 s). The
+  cost grows with the number of targets, and each session holds the PGA of
+  a report driver (`docs/reference.html#fleet-size`, `#memory`), so many
+  viewers on a large repository add up. The scaling path is the one the
+  two memory handlers take: `cap_results.refresh` already stores most of
+  these views as `<view>_S` tables (`cap_results.snap_views`), and a
+  handler that reads the newest `snap_run_id` there, with the live view only
+  when no refresh has run, costs a table read at any fleet size. The other
+  handlers do not do that yet; `alert_volume` (two passes of the anomaly
+  engine) has no snapshot to read.
 - **ORDS concurrency.** The default pool refuses bursts (HTTP 429/555 beyond
   roughly ten in-flight requests). Raise `jdbc.MaxLimit` in the pool config
   for many simultaneous viewers.
@@ -175,8 +200,6 @@ The views expose capacity numbers and object names, never row data.
   back to the live views; the data source waits up to five minutes
   (`timeoutInSeconds`). `alert_volume` is the slowest handler now: it runs
   the anomaly engine twice.
-- **Lab only.** Anonymous viewer access is convenient on a workstation and
-  wrong anywhere else; see Security above.
 
 ## Regenerating the dashboards
 

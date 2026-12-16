@@ -4,7 +4,7 @@
 -- role awrcap_reader), and print its id and secret.
 --
 --   As the schema owner:  SQL> @grafana/ords/awrcap_client.sql
---   As a DBA:             SQL> @grafana/ords/awrcap_client.sql CAPDEMO
+--   As a DBA:             SQL> @grafana/ords/awrcap_client.sql AWRCAP
 -- &2 = client name (default awrcap_grafana), &3 = the support e-mail ORDS
 -- stores with a client (default awrcap@example.com). `-` skips an argument.
 -- Run grafana/ords/awrcap_module.sql first: it creates the role.

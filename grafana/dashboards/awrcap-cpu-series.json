@@ -1,7 +1,7 @@
 {
   "uid": "awrcap-cpu-series",
   "title": "AWR Capacity - CPU and workload series",
-  "description": "Host CPU against the 80 % saturation line, DB CPU per container with level shifts, and sessions / processes / size / redo / I/O against their limits, each with its forecast.",
+  "description": "Host CPU against the saturation line (cpu_sat_pct), DB CPU per container with level shifts, and sessions / processes / size / redo / I/O against their limits, each with its forecast.",
   "tags": [
     "awrcap"
   ],
@@ -408,7 +408,7 @@
       },
       "type": "timeseries",
       "title": "Host CPU busy %: observed, p95 forecast (dashed), anomalies (red)",
-      "description": "Daily host busy % (average and busy-hour p95) from OSSTAT. Right of today: the REGR forecast of p95 with its band. Red dashed line: the 80 % saturation line. Red dots: days any baseline mode flagged (trailing, same weekday, or an hour of the day against its hour of the week); red markers: each flagged day or hour, with its message on hover.",
+      "description": "Daily host busy % (average and busy-hour p95) from OSSTAT. Right of today: the REGR forecast of p95 with its band. Red dashed line: the saturation line, the knob cpu_sat_pct (80 % by default) as each day carries it. Red dots: days any baseline mode flagged (trailing, same weekday, or an hour of the day against its hour of the week); red markers: each flagged day or hour, with its message on hover.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "awrcap-ords"
@@ -449,6 +449,11 @@
             {
               "selector": "busy_p95",
               "text": "busy p95",
+              "type": "number"
+            },
+            {
+              "selector": "limit_value",
+              "text": "saturation line",
               "type": "number"
             }
           ],
@@ -580,25 +585,9 @@
             "showPoints": "never",
             "spanNulls": true,
             "axisSoftMin": 0,
-            "axisSoftMax": 100,
-            "thresholdsStyle": {
-              "mode": "dashed"
-            }
+            "axisSoftMax": 100
           },
-          "decimals": 1,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "transparent",
-                "value": null
-              },
-              {
-                "color": "#e7664c",
-                "value": 80
-              }
-            ]
-          }
+          "decimals": 1
         },
         "overrides": [
           {
@@ -681,6 +670,35 @@
                   "tooltip": false,
                   "viz": false
                 }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/saturation/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e7664c"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 1
               }
             ]
           }
@@ -1016,7 +1034,7 @@
       },
       "type": "table",
       "title": "CPU trend (latest fit per metric, soonest saturation first)",
-      "description": "Linear fit per CPU metric; days until it crosses the 80 % line.",
+      "description": "Linear fit per CPU metric; days until it crosses the saturation line (cpu_sat_pct, 80 % by default).",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "awrcap-ords"
@@ -1153,7 +1171,7 @@
               "sev": "Sev",
               "value": "Current",
               "slope_per_day": "Slope / day",
-              "days_to_full": "Days to 80 %",
+              "days_to_full": "Days to saturation line",
               "days_to_full_lo": "low",
               "days_to_full_hi": "high",
               "r2": "R\u00b2",
@@ -1284,7 +1302,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Days to 80 %"
+              "options": "Days to saturation line"
             },
             "properties": [
               {

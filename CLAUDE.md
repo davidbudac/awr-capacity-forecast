@@ -370,7 +370,8 @@ report drivers.
 `elk/` is the Kibana integration (opt-in, outside install.sql):
 `export_capacity.sql` emits one JSON doc per line from the CAPD_/CAPF_/CAPA_/
 CAPR_ views; `export.sh` runs it ON THE DB HOST into Filebeat's `generated/`
-dir, `filebeat/awrcap.yml` + `logstash/oracle_capacity.conf` carry it into the
+dir, `filebeat/awrcap.yml` + `logstash/oracle_capacity.conf` (with
+`logstash/awrcap_input.conf` in a pipeline of its own) carry it into the
 ES index `awrcap-capacity` (mapping = `elk/elasticsearch/index-template.json`,
 `dynamic: strict`, so add a field there FIRST and re-run `elk/setup.sh`).
 `elk/kibana/build_*.py` generate the four dashboards (edit the builder, never
@@ -381,8 +382,14 @@ the DB host talks to Elasticsearch directly. `elk/setup.sh` requires
 its FROM with the define `tgt` (the dbid's target from `CAPR_CONTAINER`),
 which the shared `ident` define names. The memory records (`mem_verdict`,
 `mem_evidence`, `mem_component`, `cap.kind` MEM, fields under `cap.mem.*`)
-come from the CAPR_MEM_ views; verdicts and evidence are stamped with the
-export day, like fits. So are the U20 records: `tbspc_shared` (`cap.shared.*`,
+come from the CAPR_MEM_ views; verdicts and evidence carry one id per key
+and export day and are stamped with the export instant (`exported_at`), like
+fits and alerts, and the boards' "latest" panels read the last 25 hours
+(`LATEST_HOURS` in `lens_lib.py`) and count / group on `cap.key` (an alert's
+state_key, `dbid|con_dbid|kind|series` for a fit or an anomaly,
+`dbid|instance|area` for a verdict), never on `cap.series` alone. A
+CPU_SHIFT anomaly document is keyed on container and metric only. So are
+the U20 records: `tbspc_shared` (`cap.shared.*`,
 CAPR_TBSPC_SHARED), `disk` (`cap.kind` DISK, `cap.disk.*`, CAPR_DISK),
 `family` / `family_member` (`cap.family.*`) and `alert_volume`
 (`cap.volume.*`, CAPR_ALERT_VOLUME). A fit document carries `restart_reason`
@@ -391,7 +398,8 @@ CAPR_TBSPC_SHARED), `disk` (`cap.kind` DISK, `cap.disk.*`, CAPR_DISK),
 CAPR_FIT joined to CAPR_TBSPC_SHARED parses for minutes ("Shared disk"
 below). A DISK_FULL alert document has `cap.kind` DISK: the tablespaces
 board lists `cap.kind:(TBSPC or DISK)`. Kibana 9.4 answers the settings call of `setup.sh`
-only with the header `x-elastic-internal-origin`.
+only with the header `x-elastic-internal-origin`; `setup.sh` makes that call
+(dateFormat:tz = UTC, a setting of the whole space) only with `--set-utc`.
 See `elk/README.md`.
 `LAB.md` is the workstation runbook (Tailscale URLs, start order, VM facts)
 for the visual paths; read it before touching the lab. It is local only:
@@ -427,7 +435,12 @@ the Infinity data source. `install.sh` `ORDS=Y` always publishes protected;
 `SELECT ords.<function>` raises ORA-06598: read the ORDS dictionary views
 instead. ORDS install
 state and passwords under `grafana/` are gitignored. The compose file
-requires `GF_ADMIN_PASSWORD` (from `grafana/.env`). No tracked file holds a
+requires `GF_ADMIN_PASSWORD` (from `grafana/.env`), binds `127.0.0.1` and
+keeps anonymous viewing off unless `BIND_ADDR` / `GF_ANONYMOUS` say
+otherwise (the Infinity data source holds the client secret, so an
+anonymous viewer would read every handler), builds the ORDS URLs from
+`ORDS_ALIAS` (default `awrcap`) and pins the Grafana, ORDS and Infinity
+versions. No tracked file holds a
 login literal (the repository is public): a placeholder, a variable or a
 pointer to the gitignored file instead. `test/lint_secrets.sh` enforces it
 (default image logins, and a literal password after curl `-u user:`, as a

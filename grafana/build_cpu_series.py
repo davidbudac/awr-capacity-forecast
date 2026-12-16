@@ -3,7 +3,7 @@
 from dash_lib import (
     AMBER, DASHED, DB, DOTTED, GREEN, GREY, NO_LEGEND, PAST_120D, RANGE, RED,
     SOONEST, TARGET_COL, Board, alerts_table, keep, named, annotation, cell_bg, db_var, fixed,
-    override, prop, q, red_points, sev_cell, steps, table, target_var, timeseries, where, width,
+    override, prop, q, red_points, sev_cell, table, target_var, timeseries, where, width,
 )
 
 REGR = where("method == 'REGR'", DB)
@@ -11,7 +11,7 @@ LABEL = "${__field.labels.db} ${__field.name}"
 DTF_STEPS = ((RED, None), (AMBER, 31), (GREEN, 91))
 
 b = Board("awrcap-cpu-series", "AWR Capacity - CPU and workload series",
-          "Host CPU against the 80 % saturation line, DB CPU per container with "
+          "Host CPU against the saturation line (cpu_sat_pct), DB CPU per container with "
           "level shifts, and sessions / processes / size / redo / I/O against "
           "their limits, each with its forecast.",
           "now-120d", "now+120d")
@@ -26,7 +26,8 @@ FORECAST_STYLE = [
 host = b.add(timeseries(
     "Host CPU busy %: observed, p95 forecast (dashed), anomalies (red)",
     [q("A", f"series?kind=CPU&series=BUSY_PCT&{RANGE}",
-       ["ts", "db", ("busy_pct", "busy %"), ("busy_p95", "busy p95")],
+       ["ts", "db", ("busy_pct", "busy %"), ("busy_p95", "busy p95"),
+        ("limit_value", "saturation line")],
        filt=DB)]
     + [q("B", "forecast?kind=CPU&series=BUSY_P95",
          ["ts", "db", "method", ("value", "forecast"), ("lo", "low"), ("hi", "high")], filt=REGR),
@@ -34,12 +35,13 @@ host = b.add(timeseries(
          ["ts", "db", ("anomaly", "anomaly", "string"), ("value", "anomaly day")],
          filt=where("anomaly == '1'", DB))],
     unit="percent", display=LABEL, decimals=1, partition=("db",),
-    thresholds=steps(("transparent", None), (RED, 80)),
     custom={"axisSoftMax": 100},
-    overrides=FORECAST_STYLE + red_points("anomaly day"),
+    overrides=FORECAST_STYLE + red_points("anomaly day") + [
+        override("byRegexp", named("saturation"), fixed(RED), DASHED,
+                 prop("custom.lineWidth", 1))],
     description="Daily host busy % (average and busy-hour p95) from OSSTAT. Right of today: "
-                "the REGR forecast of p95 with its band. Red dashed line: the 80 % saturation "
-                "line. Red dots: days any baseline mode flagged (trailing, same weekday, or an "
+                "the REGR forecast of p95 with its band. Red dashed line: the saturation line, "
+                "the knob cpu_sat_pct (80 % by default) as each day carries it. Red dots: days any baseline mode flagged (trailing, same weekday, or an "
                 "hour of the day against its hour of the week); red markers: each flagged day "
                 "or hour, with its message on hover."),
     0, 0, 14, 10)
@@ -100,8 +102,9 @@ def trend_table(title, kind, value_label, dtf_label, with_limit, description="")
 
 
 b.add(trend_table("CPU trend (latest fit per metric, soonest saturation first)",
-                  "CPU", "Current", "Days to 80 %", False,
-                  "Linear fit per CPU metric; days until it crosses the 80 % line."),
+                  "CPU", "Current", "Days to saturation line", False,
+                  "Linear fit per CPU metric; days until it crosses the saturation line "
+                  "(cpu_sat_pct, 80 % by default)."),
       0, 18, 24, 7)
 
 WORKLOAD = [

@@ -3,8 +3,8 @@
 from lens_lib import (
     AMBER, DASH_CPU, GREEN, PAST, RED, TARGET, DashboardBuilder, add_alerts_table,
     add_nav_panel, cell_colors, col_avg, col_date_histogram, col_last_value,
-    col_max, col_palette_steps, col_static, col_target, col_terms, fmt_number,
-    table_state, xy_annotation_layer, xy_data_layer, xy_multi_state, xy_ref_layer,
+    col_max, col_palette_steps, col_target, col_terms, fmt_number,
+    table_state, xy_annotation_layer, xy_data_layer, xy_multi_state,
 )
 
 OBS_HOST = "cap.record:observation and cap.kind:CPU and cap.series:BUSY_PCT"
@@ -22,7 +22,7 @@ PCT = fmt_number(1, suffix=" %")
 
 b = DashboardBuilder(
     "awrcap-cpu-series", DASH_CPU, "AWR Capacity - CPU and workload series",
-    "Host CPU against the 80 % saturation line, DB CPU per container with "
+    "Host CPU against the saturation line (cpu_sat_pct), DB CPU per container with "
     "level shifts, and sessions / processes / size / redo / I/O against "
     "their limits, each with its forecast.")
 add_nav_panel(b)
@@ -35,8 +35,9 @@ b.add_markdown("header", 0, 0, 48, 4, (
     "a host-CPU day far outside its normal range, or the day a container's "
     "DB CPU shifted to a new level. **Red markers** are the flagged days and "
     "hours of either chart (hover for the baseline mode and the message). "
-    "The red dashed line is the 80 % "
-    "saturation line; grey dashed lines are SESSIONS / PROCESSES limits. "
+    "The red line is the saturation line: the knob `cpu_sat_pct` (80 % by "
+    "default) that each exported day carries. Grey dashed lines are "
+    "SESSIONS / PROCESSES limits. "
     "Pick one database with the control above to read a single host."))
 
 
@@ -44,9 +45,10 @@ def c(panel, name):
     return b.uid(f"col:{panel}-{name}")
 
 
-# Host CPU: busy avg + p95, p95 forecast, anomaly days, 80 % line.
+# Host CPU: busy avg + p95, p95 forecast, anomaly days, and the saturation
+# line drawn from the documents' cap.limit (cpu_sat_pct), not a constant.
 p = "host"
-x_obs, x_fc, x_an = c(p, "x-obs"), c(p, "x-fc"), c(p, "x-an")
+x_obs, x_fc, x_an, x_sat = c(p, "x-obs"), c(p, "x-fc"), c(p, "x-an"), c(p, "x-sat")
 s_obs, s_fc = c(p, "s-obs"), c(p, "s-fc")
 busy, p95, an = c(p, "busy"), c(p, "p95"), c(p, "anom")
 fc, lo, hi, sat = c(p, "fc"), c(p, "lo"), c(p, "hi"), c(p, "sat")
@@ -68,14 +70,18 @@ layers = {
         hi: col_avg("cap.hi", "p95 forecast high", kql=FC_HOST, fmt=PCT),
         s_fc: col_terms("cap.db", "Database", fc, size=10),
     }, [s_fc, x_fc, fc, lo, hi]),
-    "sat": ({sat: col_static(80, "Saturation 80 %")}, [sat]),
+    "sat": ({
+        x_sat: col_date_histogram(),
+        sat: col_max("cap.limit", "Saturation line",
+                     kql=f"({OBS_HOST}) or ({FC_HOST})", fmt=PCT),
+    }, [x_sat, sat]),
 }
 b.add_lens("host-xy", "Host CPU busy %: observed, p95 forecast, anomalies in red",
            0, 4, 28, 15, "lnsXY", xy_multi_state([
                xy_data_layer("bar", x_an, [an], colors={an: RED}, key="anom"),
                xy_data_layer("line", x_obs, [busy, p95], split=s_obs, key="obs"),
                xy_data_layer("line", x_fc, [fc, lo, hi], split=s_fc, key="fc"),
-               xy_ref_layer(sat, RED, key="sat", icon="alert"),
+               xy_data_layer("line", x_sat, [sat], colors={sat: RED}, key="sat"),
                xy_annotation_layer("anom-marker", "Anomaly", EV_HOST,
                                    tooltip_fields=["cap.baseline_mode",
                                                    "cap.message.keyword"]),
@@ -152,7 +158,7 @@ def trend_table(p, title, y, h, kind, value_label, value_fmt, dtf_label,
 
 
 trend_table("cputrend", "CPU trend (latest fit per metric, soonest saturation first)",
-            19, 11, "CPU", "Current", fmt_number(1), "Days to 80 %", False)
+            19, 11, "CPU", "Current", fmt_number(1), "Days to saturation line", False)
 
 
 def workload_xy(p, title, x, y, series, num):

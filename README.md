@@ -153,9 +153,11 @@ Report arguments: `[top_n] [anomaly_days] [show_esm] [dbid] [con_dbid] [LIVE|SNA
 `-` skips one. `SNAPSHOT` reads the tables of the last `cap_results.refresh`
 and takes about a second at any fleet size.
 
-Optional dashboards read the same views: [Kibana](elk/README.md),
+Optional dashboards read the same views: [Kibana](elk/README.md) (a
+reference integration from the author's Elastic stack),
 [Grafana over ORDS](grafana/README.md) (the ORDS module needs an OAuth2
-bearer token), [Oracle APEX](apex/README.md)
+bearer token), [Oracle APEX](apex/README.md) (experimental: probe-tested,
+import unverified since 2026-11)
 ([screenshots](https://davidbudac.github.io/awr-capacity-forecast/usage.html#kibana)).
 For Oracle Enterprise Manager, [oem/](oem/README.md) raises the alerts as
 incidents through a metric extension and registers targets from the EM

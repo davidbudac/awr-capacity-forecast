@@ -14,6 +14,9 @@
 --
 -- CAP_FIXTURE_* test tables are not the suite's; test/fixture_remove.sql
 -- drops them. The closing count lists them separately.
+-- The integrations live outside the schema's objects and stay: the ORDS
+-- module (grafana/ords/awrcap_module_drop.sql), an imported APEX
+-- application, an EM metric extension. The closing lines name them.
 --
 -- Before it drops anything it writes the operator's config to a replay file,
 -- reports/cap_config_replay_<schema>_<YYYYMMDD_HH24MISS>.sql (path printed):
@@ -382,5 +385,9 @@ BEGIN
 END;
 /
 
+PROMPT -- left outside the schema's objects (remove them by hand where you made them):
+PROMPT --   the ORDS module awrcap, its privilege, role and OAuth2 clients: @grafana/ords/awrcap_module_drop.sql <schema>
+PROMPT --   an APEX application imported by apex/install.sql: delete it in App Builder or with APEX_INSTANCE_ADMIN.REMOVE_APPLICATION
+PROMPT --   an EM metric extension over oem/awrcap_alerts.sql and the dashboards of elk/ and grafana/
 PROMPT -- uninstall complete.
 SET FEEDBACK ON
