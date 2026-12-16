@@ -88,7 +88,8 @@
 --                  level + 0.9 s sits above 80% on weekdays. The weekday /
 --                  weekend deseasoning, slope-significance gate and hot_now
 --                  fixture.
---   SERIES (M11) : SESSIONS max_utilization = 200 + 2*i against a limit of 500
+--   SERIES (M11) : SESSIONS current_utilization = max_utilization = 200 + 2*i
+--                  against a limit of 500
 --                  -> exactly 2/day growth, days_to_limit (90% of 500) = 5, a
 --                  SERIES_LIMIT CRIT. PROCESSES constant 150 of 300 -> FLAT,
 --                  no alert. 'redo size' cumulative counter +1 GiB per 12 h
@@ -1686,7 +1687,8 @@ END;
 -- therefore reads 1 GiB over 12 h (is_complete = 'N').
 --
 -- Closed forms (assume the shipped knobs train_days = 90, series_sat_pct = 90):
---   SESSIONS   max_utilization = 200 + 2*i, limit 500 -> slope exactly 2/day,
+--   SESSIONS   current_utilization (= max_utilization) = 200 + 2*i, limit
+--              500 -> slope exactly 2/day,
 --              R2 = 1 (quality OK), cur = 440 on the last day (88% of limit,
 --              deliberately just UNDER nearfull_warn_pct so only the
 --              days-to-limit branch fires), and
@@ -1739,12 +1741,15 @@ DECLARE
         INSERT INTO cap_fixture_sysstat
         VALUES (c_dbid, c_con, c_inst, p_snap, p_name, p_val);
     END;
-    -- Both resource rows for one snapshot. max_utilization is the number the
-    -- daily view takes the MAX of, so it is what the forecast fits.
+    -- Both resource rows for one snapshot. current_utilization is the number
+    -- the daily view takes the MAX of, so it is what the forecast fits;
+    -- max_utilization (the high-water mark) equals it here, so the
+    -- near-limit percent reads the same number. run_test.sql moves them
+    -- apart in a savepoint (a burst: the level returns, the mark stays).
     PROCEDURE res_day(p_snap NUMBER, p_i PLS_INTEGER) IS
     BEGIN
-        rlim(p_snap, 'sessions',  180 + 2 * p_i, 200 + 2 * p_i, c_sesslim);
-        rlim(p_snap, 'processes', 120,           150,           c_proclim);
+        rlim(p_snap, 'sessions',  200 + 2 * p_i, 200 + 2 * p_i, c_sesslim);
+        rlim(p_snap, 'processes', 150,           150,           c_proclim);
     END;
     -- One interval of I/O at the given per-second rates, then the four
     -- counters at the snapshot that ends it.

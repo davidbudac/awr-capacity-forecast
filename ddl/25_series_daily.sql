@@ -8,9 +8,12 @@
 -- (ddl/35_series_forecast.sql), the report and CAPR_ALERTS handle all of them
 -- -- and any future one -- with no extra code:
 --
---   PROCESSES    (M11.1) peak sessions/processes vs the instance's `processes`
---   SESSIONS     (M11.1) / `sessions` init parameter (CAPV_RESOURCE_LIMIT).
---                unit COUNT. limit = the parameter value.
+--   PROCESSES    (M11.1) sessions/processes in use vs the instance's
+--   SESSIONS     (M11.1) `processes` / `sessions` limit (CAPV_RESOURCE_LIMIT):
+--                the day's highest sampled CURRENT_UTILIZATION (a level),
+--                MAX_UTILIZATION where the sample has none. unit COUNT.
+--                limit = the parameter value. The high-water mark since
+--                startup rides along as hwm_value / worst_inst_pct.
 --   REDO_GB_DAY  (M11.2) redo generated per day in GiB (CAPV_SYSSTAT
 --                'redo size' counter deltas). unit GIB_PER_DAY. NO limit --
 --                FRA / archive-destination sizing is an operator decision, so
@@ -45,7 +48,8 @@
 --   TEMP_PEAK:<tablespace>  the day's PEAK used space of a TEMPORARY or
 --   UNDO_PEAK:<tablespace>  UNDO tablespace: MAX(used blocks) over the day's
 --                samples * block size, in GiB, against the day's MAX of
---                (maxsize when autoextend, else allocated size). unit GIB.
+--                (GREATEST(maxsize, allocated size) when autoextend, else
+--                allocated size), as in CAPD_TBSPC_DAILY. unit GIB.
 --                CAPD_TBSPC_DAILY leaves these tablespaces out because their
 --                level is not growth, but running out of them is an outage
 --                (ORA-01652 / ORA-30036), so here they are read as peaks.
@@ -55,7 +59,7 @@
 -- Column contract:
 --   (dbid, con_dbid, series, day_dt, value, limit_value, unit, n_samples,
 --    covered_sec, is_complete, day_gap, max_interval_hours, gap_flag,
---    worst_inst_pct, worst_inst)
+--    worst_inst_pct, worst_inst, hwm_value)
 -- limit_value is NULL when the series has no ceiling (REDO_GB_DAY, IOPS,
 -- IO_MBPS, and PGA_ALLOC_GB under pga_aggregate_limit 0) or when it could
 -- not be resolved (an UNLIMITED / non-numeric resource limit).
@@ -66,7 +70,8 @@
 -- SESSIONS, PGA_ALLOC_GB, DB_SIZE_GB, ASM_DG, TEMP_PEAK, UNDO_PEAK) read
 -- samples of a level, so they carry covered_sec NULL and is_complete 'Y'.
 -- n_samples on IOPS / IO_MBPS is the number of snapshots whose rate entered
--- the percentile.
+-- the percentile, and their covered_sec counts only those snapshots'
+-- intervals: an interval with no rate (a gap, a restart) covers nothing.
 -- M15 gap columns, read by the anomaly layer (a gap day is neither scored
 -- nor used as baseline):
 --   day_gap            = days since the series' previous row.
@@ -86,13 +91,17 @@
 --
 -- worst_inst_pct / worst_inst (RAC) are filled on PROCESSES / SESSIONS /
 -- PGA_ALLOC_GB only, NULL on every other series: the day's highest
--- per-instance 100 * value / limit, and the instance_number that had it (the
--- highest number on a tie). The series value / limit_value stay the summed
--- fleet figures, so a node at 990 of 1000 beside one at 10 of 1000 reads 50%
--- there and 99% here; SERIES_NEARLIMIT judges the larger (ddl/45
--- CAPR_SEVERITY). On a single instance worst_inst_pct is the plain
--- percent of limit and worst_inst is that instance. NULL when no instance
--- has a numeric limit.
+-- per-instance 100 * peak / limit, and the instance_number that had it (the
+-- highest number on a tie). The peak is the high-water mark on PROCESSES /
+-- SESSIONS and the sample on PGA_ALLOC_GB. The series value / limit_value
+-- stay the summed fleet figures, so a node at 990 of 1000 beside one at 10
+-- of 1000 reads 50% there and 99% here; SERIES_NEARLIMIT judges the larger
+-- (ddl/45 CAPR_SEVERITY), so a burst that reached the limit between two
+-- samples still raises it. On a single instance worst_inst_pct is the
+-- high-water mark's percent of limit and worst_inst is that instance. NULL
+-- when no instance has a numeric limit.
+-- hwm_value (PROCESSES / SESSIONS only, NULL elsewhere) = the day's
+-- MAX_UTILIZATION, summed across instances like value.
 --
 -- Seam-agnostic: only CAPV_* (+ CAPD_TBSPC_DAILY and CAPD_COUNTER_DELTA,
 -- both seam-agnostic). The ASM_DG and TEMP/UNDO branches give each series a
@@ -103,11 +112,11 @@
 --
 -- Facts worth knowing before changing this file:
 --   * DBA_HIST_RESOURCE_LIMIT.MAX_UTILIZATION is a HIGH-WATER MARK since
---     instance startup, so within one startup epoch it is monotonically
---     non-decreasing and the daily MAX is simply the day's end-of-day HWM.
---     That is exactly the number a DBA compares against `processes` -- but it
---     means an instance restart RESETS the series, which shows up as a step
---     down (and, like any level shift, degrades R^2 rather than lying).
+--     instance startup: within one startup it only rises, so one connection
+--     storm would hold the series at its peak for the rest of the startup,
+--     read as growth by the fit and as a level shift by the anomaly
+--     baseline. The value is therefore the sampled CURRENT_UTILIZATION; the
+--     mark is kept for the near-limit test (worst_inst_pct, hwm_value).
 --   * RAC: limits are PER INSTANCE, so both the utilization and the limit are
 --     SUMMED across instances -- the fleet-wide ceiling is the sum of the
 --     instance ceilings. If ANY instance's limit is non-numeric (UNLIMITED)
@@ -130,7 +139,10 @@
 --     reads 0. The interval in which a counter first appears has no delta
 --     for it (CAPD_COUNTER_DELTA needs a predecessor) and reads without it.
 --     RAC: a snapshot's rate is the sum of its instances' rates, NULL when
---     one of them spans more than cpu_gap_hours.
+--     one of them spans more than cpu_gap_hours, restarted inside the
+--     interval, or took the previous snapshot of the database but not this
+--     one (its I/O since then is not in any counter row): a partial sum
+--     would understate the database.
 --   * PROCESSES / SESSIONS are CDB-wide: DBA_HIST_RESOURCE_LIMIT is root-only
 --     in CDB$ROOT. So is PGA_ALLOC_GB: DBA_HIST_PGASTAT and the
 --     pga_aggregate_limit row CAPV_PARAMETER keeps are the root's.
@@ -153,13 +165,14 @@ WITH snap AS (
                TRUNC(s.end_interval_time)  AS day_dt,
                UPPER(r.resource_name)      AS series,
                'COUNT'                     AS unit,
-               r.max_utilization           AS util,
+               NVL(r.current_utilization, r.max_utilization) AS util,
+               r.max_utilization           AS hwm,
                r.limit_value               AS lim
         FROM   capv_resource_limit r
         JOIN   snap s
           ON   s.dbid = r.dbid AND s.snap_id = r.snap_id
          AND   s.instance_number = r.instance_number
-        WHERE  r.max_utilization IS NOT NULL
+        WHERE  NVL(r.current_utilization, r.max_utilization) IS NOT NULL
         UNION ALL
         -- pga_aggregate_limit 0 means no limit: NULL, not a zero ceiling.
         SELECT p.dbid, p.con_dbid, p.instance_number,
@@ -167,6 +180,7 @@ WITH snap AS (
                'PGA_ALLOC_GB',
                'GIB',
                p.value / 1073741824,
+               CAST(NULL AS NUMBER),
                NULLIF(l.value_num, 0) / 1073741824
         FROM   capv_pgastat p
         JOIN   snap s
@@ -183,15 +197,17 @@ WITH snap AS (
      rl_inst AS (
         SELECT dbid, con_dbid, series, unit, day_dt, instance_number,
                MAX(util) AS util,
+               MAX(hwm)  AS hwm,
                MAX(lim)  AS lim,
                COUNT(*)  AS n_samples,
-               100 * MAX(util) / NULLIF(MAX(lim), 0) AS pct
+               100 * GREATEST(MAX(util), NVL(MAX(hwm), MAX(util))) / NULLIF(MAX(lim), 0) AS pct
         FROM   rl
         GROUP  BY dbid, con_dbid, series, unit, day_dt, instance_number
      ),
      rl_day AS (
         SELECT dbid, con_dbid, series, unit, day_dt,
                SUM(util)      AS val,
+               SUM(hwm)       AS hwm,
                -- NULL (not an understated sum) if any instance is UNLIMITED.
                CASE WHEN COUNT(*) = COUNT(lim) THEN SUM(lim) END AS lim,
                SUM(n_samples) AS n_samples,
@@ -234,13 +250,15 @@ WITH snap AS (
      -- Read + write deltas of one interval side by side, per instance. The
      -- GROUP BY carries prev_end_time, so two counters pair up only when
      -- they difference the same pair of snapshots (as CAPD_CPU_INTERVAL
-     -- does). No restart on either side. One present side is enough: see
-     -- the header on statistics AWR does not write while they are zero.
+     -- does). One present side is enough: see the header on statistics AWR
+     -- does not write while they are zero. A restart interval is kept,
+     -- flagged, so that io_snap voids its snapshot instead of summing the
+     -- other instances alone.
      -- series is projected in the inline view and grouped as a column, for
      -- the ORA-00979 reason given at redo_day.
      io_inst AS (
         SELECT dbid, con_dbid, series, instance_number, snap_id, end_time, ivl_sec,
-               SUM(delta) AS d
+               SUM(delta) AS d, MAX(is_restart) AS is_restart
         FROM  ( SELECT dbid, con_dbid, instance_number, snap_id, end_time,
                        prev_end_time, ivl_sec, delta, is_restart,
                        CASE WHEN stat_name IN ('physical read total IO requests',
@@ -254,33 +272,58 @@ WITH snap AS (
                                      'physical write total bytes') )
         GROUP  BY dbid, con_dbid, series, instance_number, snap_id, end_time,
                   prev_end_time, ivl_sec
-        HAVING MAX(is_restart) = 'N' AND COUNT(delta) > 0 AND ivl_sec > 0
+        HAVING COUNT(delta) > 0 AND ivl_sec > 0
+     ),
+     -- RAC: the snapshots that lost an instance, i.e. one that took the
+     -- database's previous snapshot and not this one. Never true on a
+     -- single instance: when it is down the database takes no snapshot.
+     io_lost AS (
+        SELECT DISTINCT p.dbid, p.next_snap AS snap_id
+        FROM  ( SELECT dbid, instance_number, snap_id,
+                       LEAD(snap_id) OVER (PARTITION BY dbid, instance_number
+                                           ORDER BY snap_id) AS inst_next
+                FROM   capv_snapshot ) i
+        JOIN  ( SELECT dbid, snap_id,
+                       LEAD(snap_id) OVER (PARTITION BY dbid ORDER BY snap_id) AS next_snap
+                FROM  ( SELECT DISTINCT dbid, snap_id FROM capv_snapshot ) ) p
+          ON   p.dbid = i.dbid AND p.snap_id = i.snap_id
+        WHERE  p.next_snap IS NOT NULL
+          AND  (i.inst_next IS NULL OR i.inst_next > p.next_snap)
      ),
      -- One rate per snapshot: the instances' rates summed. An interval
      -- longer than cpu_gap_hours has no rate (an average across an outage
-     -- would dilute the day's percentile), and then neither has the snapshot.
+     -- would dilute the day's percentile), nor has a restart interval, and
+     -- then neither has the snapshot; nor has a snapshot that lost an
+     -- instance (io_lost). Restart intervals stay out of ivl_sec and
+     -- max_ivl_sec, as CAPD_CPU_DAILY drops them before its gap test.
      io_snap AS (
         SELECT dbid, con_dbid, series, snap_id,
                TRUNC(MIN(end_time))                              AS day_dt,
-               CASE WHEN COUNT(*) = COUNT(rate) THEN SUM(rate) END AS rate,
-               SUM(ivl_sec)                                      AS ivl_sec,
-               COUNT(DISTINCT instance_number)                   AS n_inst,
-               MAX(ivl_sec)                                      AS max_ivl_sec
+               CASE WHEN COUNT(*) = COUNT(rate) AND MAX(lost) IS NULL
+                    THEN SUM(rate) END                           AS rate,
+               SUM(CASE WHEN is_restart = 'N' THEN ivl_sec END)  AS ivl_sec,
+               COUNT(DISTINCT CASE WHEN is_restart = 'N' THEN instance_number END) AS n_inst,
+               MAX(CASE WHEN is_restart = 'N' THEN ivl_sec END)  AS max_ivl_sec
         FROM  ( SELECT i.dbid, i.con_dbid, i.series, i.instance_number, i.snap_id,
-                       i.end_time, i.ivl_sec,
-                       CASE WHEN i.ivl_sec <= cfg.cpu_gap_hours * 3600
+                       i.end_time, i.ivl_sec, i.is_restart,
+                       CASE WHEN i.ivl_sec <= cfg.cpu_gap_hours * 3600 AND i.is_restart = 'N'
                             THEN i.d / i.ivl_sec
                                  / CASE i.series WHEN 'IO_MBPS' THEN 1048576 ELSE 1 END
-                       END AS rate
+                       END AS rate,
+                       l.snap_id AS lost
                 FROM   io_inst i
+                LEFT   JOIN io_lost l ON l.dbid = i.dbid AND l.snap_id = i.snap_id
                 CROSS  JOIN cap_cfg cfg )
         GROUP  BY dbid, con_dbid, series, snap_id
      ),
+     -- covered_sec counts the snapshots with a rate only: a day of one
+     -- short interval after a long outage is not a complete day.
      io_day AS (
         SELECT dbid, con_dbid, series, day_dt,
                PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY rate) AS val,
                COUNT(rate)                                        AS n_samples,
-               SUM(ivl_sec) / MAX(n_inst)                         AS covered_sec,
+               SUM(CASE WHEN rate IS NOT NULL THEN ivl_sec END)
+                   / MAX(CASE WHEN rate IS NOT NULL THEN n_inst END) AS covered_sec,
                MAX(max_ivl_sec) / 3600                            AS max_ivl
         FROM   io_snap
         GROUP  BY dbid, con_dbid, series, day_dt
@@ -340,7 +383,8 @@ WITH snap AS (
                  || t.tablespace_name                                         AS series,
                TRUNC(st.eit)                                                  AS day_dt,
                u.tablespace_usedsize * COALESCE(t.block_size, b.block_size)   AS used_bytes,
-               CASE WHEN u.tablespace_maxsize > 0 THEN u.tablespace_maxsize
+               CASE WHEN u.tablespace_maxsize > 0
+                    THEN GREATEST(u.tablespace_maxsize, u.tablespace_size)
                     ELSE u.tablespace_size END
                  * COALESCE(t.block_size, b.block_size)                       AS limit_bytes
         FROM   capv_tbspc_usage u
@@ -368,7 +412,7 @@ WITH snap AS (
                unit, n_samples,
                CAST(NULL AS NUMBER) AS covered_sec, 'Y' AS is_complete,
                CAST(NULL AS NUMBER) AS max_ivl,
-               worst_pct, worst_inst
+               worst_pct, worst_inst, hwm
         FROM   rl_day
         UNION ALL
         SELECT r.dbid, r.con_dbid, r.series, r.day_dt, r.val, r.lim,
@@ -377,7 +421,7 @@ WITH snap AS (
                CASE WHEN r.covered_sec >= cfg.complete_day_pct / 100 * 86400
                     THEN 'Y' ELSE 'N' END,
                r.max_ivl,
-               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
+               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
         FROM   redo_day r
         CROSS  JOIN cap_cfg cfg
         UNION ALL
@@ -390,7 +434,7 @@ WITH snap AS (
                CASE WHEN i.covered_sec >= cfg.complete_day_pct / 100 * 86400
                     THEN 'Y' ELSE 'N' END,
                i.max_ivl,
-               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
+               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
         FROM   io_day i
         CROSS  JOIN cap_cfg cfg
         WHERE  i.val IS NOT NULL
@@ -398,17 +442,17 @@ WITH snap AS (
         SELECT dbid, con_dbid, series, day_dt, val, lim,
                'GIB'         AS unit, n_samples,
                CAST(NULL AS NUMBER), 'Y', CAST(NULL AS NUMBER),
-               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
+               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
         FROM   size_day
         UNION ALL
         SELECT dbid, con_dbid, series, day_dt, val, lim,
                'GIB', n_samples, CAST(NULL AS NUMBER), 'Y', CAST(NULL AS NUMBER),
-               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
+               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
         FROM   asm_day
         UNION ALL
         SELECT dbid, con_dbid, series, day_dt, val, lim,
                'GIB', n_samples, CAST(NULL AS NUMBER), 'Y', CAST(NULL AS NUMBER),
-               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
+               CAST(NULL AS NUMBER), CAST(NULL AS NUMBER), CAST(NULL AS NUMBER)
         FROM   tu_day
      )
 SELECT u.dbid, u.con_dbid, u.series, u.day_dt, u.val AS value, u.lim AS limit_value,
@@ -424,5 +468,6 @@ SELECT u.dbid, u.con_dbid, u.series, u.day_dt, u.val AS value, u.lim AS limit_va
            ELSE 'N'
        END                                                                    AS gap_flag,
        u.worst_pct                                                            AS worst_inst_pct,
-       u.worst_inst
+       u.worst_inst,
+       u.hwm                                                                  AS hwm_value
 FROM   u CROSS JOIN cap_cfg cfg;

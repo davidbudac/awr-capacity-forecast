@@ -98,7 +98,7 @@ USING (
     UNION ALL SELECT 'esm_select_by_backtest',1,        '1 = AUTO trains both candidate backtest twins per tablespace and keeps the lower-MAPE one; 0 = AUTO falls back to EXSM_HOLT.' FROM dual
     UNION ALL SELECT 'nearfull_warn_pct',    90,        'Percent-used at/above which a tablespace raises a near-full-now WARN (any forecast quality).'          FROM dual
     UNION ALL SELECT 'nearfull_crit_pct',    97,        'Percent-used at/above which a tablespace raises a near-full-now CRIT (any forecast quality).'          FROM dual
-    UNION ALL SELECT 'peak_hour_from',        8,         'Peak window start (hour of day, exclusive). A snapshot interval is "peak" when its end time falls in (from, to].' FROM dual
+    UNION ALL SELECT 'peak_hour_from',        8,         'Peak window start (whole hour, exclusive). A snapshot interval is "peak" when its hour bucket (end hour, 5 min flush grace, 00:00 = 24) is in (from, to].' FROM dual
     UNION ALL SELECT 'peak_hour_to',          18,        'Peak window end (hour of day, inclusive). See peak_hour_from.'                                          FROM dual
     UNION ALL SELECT 'cpu_sat_on_p95',        1,         '1 = CPU_SAT alerts key off the BUSY_P95 (per-snapshot p95) trend; 0 = off the daily-average BUSY_PCT trend.' FROM dual
     UNION ALL SELECT 'backtest_holdout_days',28,        'Holdout window (days) CAPF_BACKTEST fits before and scores against; <=30 lets ESM cover it on 19c.'    FROM dual
@@ -396,6 +396,14 @@ WITH u AS (
                         THEN 'must be <= dow_weeks (' || c.dow_weeks || '): the weekly baselines hold at most that many observations'
                    WHEN u.knob = 'hour_gap_ratio'      AND u.value <= 0
                         THEN 'must be > 0'
+                   WHEN u.knob = 'cpu_gap_hours'       AND u.value < 1.5
+                        THEN 'must be >= 1.5: hourly snapshots end a few seconds late, so a smaller value makes most hourly intervals gaps (no anomaly scoring, no I/O rate)'
+                   WHEN u.knob = 'peak_hour_from'      AND (u.value <> TRUNC(u.value) OR u.value < 0
+                                                             OR u.value >= c.peak_hour_to)
+                        THEN 'must be a whole hour >= 0 and below peak_hour_to (' || c.peak_hour_to || '), or every *_peak_pct is NULL'
+                   WHEN u.knob = 'peak_hour_to'        AND (u.value <> TRUNC(u.value) OR u.value > 24
+                                                             OR u.value <= c.peak_hour_from)
+                        THEN 'must be a whole hour <= 24 and above peak_hour_from (' || c.peak_hour_from || '), or every *_peak_pct is NULL'
                    WHEN u.knob = 'mad_k'               AND u.value <= 0
                         THEN 'must be > 0: the anomaly threshold is mad_k x sigma'
                    WHEN u.knob = 'accel_slope_floor_bpd' AND u.value < 0
@@ -569,11 +577,39 @@ EXCEPTION
 END;
 /
 
+-- Two checks added after the table shipped: the name must be upper case
+-- (a lower-case row matches no tablespace, the dictionary stores names upper
+-- case; a quoted mixed-case name cannot be overridden) and limit_bytes > 0
+-- (0 forced limit_below_used and a CRIT). An existing table that already
+-- holds a violating row gets the check ENABLE NOVALIDATE, so the install
+-- goes on and new rows are checked; doctor.sql section 9 lists the row.
+-- ORA-02264 = the constraint exists, ORA-02293 = an existing row violates it.
+DECLARE
+    PROCEDURE add_ck(p_name VARCHAR2, p_cond VARCHAR2) IS
+        e_exists EXCEPTION;
+        e_viol   EXCEPTION;
+        PRAGMA EXCEPTION_INIT(e_exists, -2264);
+        PRAGMA EXCEPTION_INIT(e_viol,   -2293);
+    BEGIN
+        EXECUTE IMMEDIATE 'ALTER TABLE cap_tbspc_override ADD CONSTRAINT '
+                          || p_name || ' CHECK (' || p_cond || ')';
+    EXCEPTION
+        WHEN e_exists THEN NULL;
+        WHEN e_viol THEN
+            EXECUTE IMMEDIATE 'ALTER TABLE cap_tbspc_override ADD CONSTRAINT '
+                              || p_name || ' CHECK (' || p_cond || ') ENABLE NOVALIDATE';
+    END;
+BEGIN
+    add_ck('cap_tbspc_override_uc', 'tablespace_name = UPPER(tablespace_name)');
+    add_ck('cap_tbspc_override_lim', 'limit_bytes > 0');
+END;
+/
+
 COMMENT ON TABLE  cap_tbspc_override                 IS 'M9.5: per-tablespace limit overrides / exclusions / alert thresholds. Applied by CAPD_TBSPC_DAILY; dbid/con_dbid = 0 mean "any".';
 COMMENT ON COLUMN cap_tbspc_override.dbid            IS 'DBID this rule applies to, or 0 = any database.';
 COMMENT ON COLUMN cap_tbspc_override.con_dbid        IS 'CON_DBID this rule applies to, or 0 = any container.';
-COMMENT ON COLUMN cap_tbspc_override.tablespace_name IS 'Tablespace name, matched exactly (no patterns).';
-COMMENT ON COLUMN cap_tbspc_override.limit_bytes     IS 'Real ceiling in bytes, replacing the AWR-derived autoextend maxsize / allocated size. NULL = keep the computed limit.';
+COMMENT ON COLUMN cap_tbspc_override.tablespace_name IS 'Tablespace name, upper case, matched exactly (no patterns).';
+COMMENT ON COLUMN cap_tbspc_override.limit_bytes     IS 'Real ceiling in bytes (> 0), replacing the AWR-derived autoextend maxsize / allocated size. NULL = keep the computed limit.';
 COMMENT ON COLUMN cap_tbspc_override.exclude_flag    IS 'Y = drop this tablespace from CAPD_TBSPC_DAILY and everything downstream (forecasts, anomalies, alerts). N (default) = keep it.';
 COMMENT ON COLUMN cap_tbspc_override.note            IS 'Free-text reason, for whoever reads the table in six months.';
 

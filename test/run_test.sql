@@ -416,6 +416,48 @@ BEGIN
       WHERE dbid = v_dbid AND metric = 'DB_CPU_SEC' AND days_to_sat IS NOT NULL;
     chk_int('DB_CPU_SEC has no days_to_sat (no ceiling)', v_n, 0);
 
+    -- U2: in_peak is judged on the hour_ts bucket (5 minutes of flush grace,
+    -- labelled by its end), not on the raw end hour. The probe day's 18:00
+    -- snapshot moved to 17:58 is still the 18:00 bucket, inside (8,18] (the
+    -- raw hour, 17, was outside). Moved to 18:20, with its 06:00 snapshot at
+    -- 06:30 so the interval stays under cpu_gap_hours (11.83 h), it is the
+    -- 19:00 bucket, outside (the raw hour, 18, was inside).
+    DECLARE
+        n_p  CONSTANT NUMBER := meta_n('PROBE_DAY');
+        d_h  DATE;
+    BEGIN
+        SAVEPOINT u2_peak;
+        UPDATE cap_fixture_snapshot SET end_interval_time = end_interval_time - INTERVAL '2' MINUTE
+         WHERE dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        SELECT in_peak, hour_ts INTO v_n, d_h FROM capd_cpu_interval
+         WHERE dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        chk_int('U2 interval ending 17:58: hour_ts 18:00', ROUND((d_h - d_probe) * 24), 18);
+        chk_int('U2 interval ending 17:58: in_peak', v_n, 1);
+        SELECT in_peak INTO v_n FROM capd_dbtime_interval
+         WHERE dbid = v_dbid AND con_dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        chk_int('U2 interval ending 17:58: DBTIME in_peak', v_n, 1);
+        SELECT peak_intervals INTO v_n FROM capd_cpu_daily WHERE dbid = v_dbid AND day_dt = d_probe;
+        chk_int('U2 probe day peak_intervals, 17:58', v_n, 1);
+        UPDATE cap_fixture_snapshot SET end_interval_time = end_interval_time + INTERVAL '22' MINUTE
+         WHERE dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        UPDATE cap_fixture_snapshot SET end_interval_time = end_interval_time + INTERVAL '30' MINUTE
+         WHERE dbid = v_dbid AND snap_id = 2000 + 2 * n_p;
+        SELECT in_peak, hour_ts INTO v_n, d_h FROM capd_cpu_interval
+         WHERE dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        chk_int('U2 interval ending 18:20: hour_ts 19:00', ROUND((d_h - d_probe) * 24), 19);
+        chk_int('U2 interval ending 18:20: in_peak', v_n, 0);
+        SELECT in_peak INTO v_n FROM capd_dbtime_interval
+         WHERE dbid = v_dbid AND con_dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        chk_int('U2 interval ending 18:20: DBTIME in_peak', v_n, 0);
+        SELECT peak_intervals, busy_peak_pct INTO v_n, v_num FROM capd_cpu_daily
+         WHERE dbid = v_dbid AND day_dt = d_probe;
+        chk_int ('U2 probe day peak_intervals, 18:20', v_n, 0);
+        chk_true('U2 probe day busy_peak_pct NULL, 18:20', v_num IS NULL);
+        ROLLBACK TO SAVEPOINT u2_peak;
+    EXCEPTION
+        WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u2_peak; RAISE;
+    END;
+
     DBMS_OUTPUT.PUT_LINE('=== M10.2 DB CPU as % of logical-CPU capacity ===');
     SELECT db_cpu_sec, db_cpu_pct, db_cpu_peak_pct, host_share_pct
       INTO v_num, v_num2, v_num3, v_r2
@@ -461,6 +503,27 @@ BEGIN
     chk_int('EXCLUDED absent from CAPF_TBSPC_FORECAST', v_n, 0);
     SELECT COUNT(*) INTO v_n FROM cap_fixture_alerts_snap WHERE series_key = 'FIX_EXCLUDED';
     chk_int('EXCLUDED raises no CAPR_ALERTS', v_n, 0);
+    -- U2: the checks ddl/05 adds to CAP_TBSPC_OVERRIDE reject a lower-case
+    -- name (it would match no tablespace) and a limit of 0 (a forced CRIT).
+    SAVEPOINT u2_ovr;
+    BEGIN
+        INSERT INTO cap_tbspc_override (dbid, con_dbid, tablespace_name, exclude_flag)
+        VALUES (0, 0, 'fix_linear', 'Y');
+        v_n := 0;
+    EXCEPTION
+        WHEN OTHERS THEN v_n := SQLCODE;
+    END;
+    ROLLBACK TO SAVEPOINT u2_ovr;
+    chk_int('U2 CAP_TBSPC_OVERRIDE rejects a lower-case name (ORA-02290)', v_n, -2290);
+    BEGIN
+        INSERT INTO cap_tbspc_override (dbid, con_dbid, tablespace_name, limit_bytes)
+        VALUES (0, 0, 'FIX_U2_NONE', 0);
+        v_n := 0;
+    EXCEPTION
+        WHEN OTHERS THEN v_n := SQLCODE;
+    END;
+    ROLLBACK TO SAVEPOINT u2_ovr;
+    chk_int('U2 CAP_TBSPC_OVERRIDE rejects limit_bytes 0 (ORA-02290)', v_n, -2290);
 
     DBMS_OUTPUT.PUT_LINE('=== M7.4 report bound / M7.7 accel floor ===');
     -- M7.7: accel_ratio is meaningless when the baseline slope is ~0, so it is
@@ -2088,10 +2151,10 @@ BEGIN
                         CAST(d_last - 40 AS TIMESTAMP));
                 INSERT INTO cap_fixture_resource_limit
                 VALUES (c_rac, c_rac, i, 9000000 + k, 'sessions',
-                        DECODE(i, 1, 8, 980), DECODE(i, 1, 10, 990), 1000);
+                        DECODE(i, 1, 10, 990), DECODE(i, 1, 10, 990), 1000);
                 INSERT INTO cap_fixture_resource_limit
                 VALUES (c_rac, c_rac, i, 9000000 + k, 'processes',
-                        DECODE(i, 1, 500, 300), DECODE(i, 1, 600, 400), 1000);
+                        DECODE(i, 1, 600, 400), DECODE(i, 1, 600, 400), 1000);
             END LOOP;
         END LOOP;
 
@@ -2146,6 +2209,66 @@ BEGIN
         DELETE FROM cap_fixture_snapshot       WHERE dbid = c_rac;
         SELECT COUNT(*) INTO v_n FROM capf_series_forecast WHERE dbid = c_rac;
         chk_int('RAC fixture rows removed again', v_n, 0);
+    END;
+
+    -- U2 (forecast F4, anomaly 1): PROCESSES / SESSIONS read the sampled
+    -- level (current_utilization), not the high-water mark since startup.
+    -- The fixture keeps the two equal. A burst to 480 sessions at 18:00 of
+    -- day 115 (after the day-60 restart): the mark stays at 480 for the rest
+    -- of the startup, the level is back on the line 200 + 2i the next day.
+    -- One TRAILING anomaly day (expected = the 28-day median 200 + 2 x
+    -- (115 - 14.5) = 401, MAD sigma 1.4826 x 14, threshold 3 x 20.76), not a
+    -- run of them, and SERIES_NEARLIMIT still sees the mark (96% of 500).
+    DECLARE
+        k      CONSTANT PLS_INTEGER := 115;
+        d_k    DATE := meta_d('BASE_DAY') + 115;
+        d_last DATE := meta_d('LAST_DAY');
+    BEGIN
+        DBMS_OUTPUT.PUT_LINE('=== U2 PROCESSES / SESSIONS: level, high-water mark ===');
+        SELECT value, hwm_value, worst_inst_pct INTO v_num, v_num2, v_num3
+          FROM capd_series_daily WHERE dbid = v_dbid AND series = 'SESSIONS' AND day_dt = d_last;
+        chk_int  ('U2 SESSIONS last day value = hwm_value = 440', v_num, meta_n('SESS_CUR'));
+        chk_int  ('U2 SESSIONS last day hwm_value', v_num2, meta_n('SESS_CUR'));
+        chk_close('U2 SESSIONS last day worst_inst_pct 88', v_num3, 88, 0.000001);
+        SELECT COUNT(*) INTO v_n FROM capd_series_daily
+          WHERE dbid = v_dbid AND hwm_value IS NOT NULL AND series NOT IN ('PROCESSES', 'SESSIONS');
+        chk_int('U2 hwm_value NULL off PROCESSES / SESSIONS', v_n, 0);
+        SAVEPOINT u2_burst;
+        BEGIN
+            UPDATE cap_fixture_resource_limit SET current_utilization = 480, max_utilization = 480
+             WHERE dbid = v_dbid AND resource_name = 'sessions' AND snap_id = 2001 + 2 * k;
+            UPDATE cap_fixture_resource_limit SET max_utilization = 480
+             WHERE dbid = v_dbid AND resource_name = 'sessions' AND snap_id > 2001 + 2 * k;
+            SELECT value, hwm_value INTO v_num, v_num2
+              FROM capd_series_daily WHERE dbid = v_dbid AND series = 'SESSIONS' AND day_dt = d_k;
+            chk_int('U2 burst day value 480', v_num, 480);
+            chk_int('U2 burst day hwm_value 480', v_num2, 480);
+            SELECT value, hwm_value, worst_inst_pct INTO v_num, v_num2, v_num3
+              FROM capd_series_daily WHERE dbid = v_dbid AND series = 'SESSIONS' AND day_dt = d_k + 1;
+            chk_int  ('U2 day after the burst: value back on the line 200 + 2 x 116', v_num, 200 + 2 * (k + 1));
+            chk_int  ('U2 day after the burst: hwm_value stays 480', v_num2, 480);
+            chk_close('U2 day after the burst: worst_inst_pct 96 (the mark)', v_num3, 96, 0.000001);
+            SELECT value INTO v_num FROM capd_series_daily
+              WHERE dbid = v_dbid AND series = 'SESSIONS' AND day_dt = d_last;
+            chk_int('U2 burst: last day value stays 440', v_num, meta_n('SESS_CUR'));
+            chk_str('U2 burst day TRAILING flag HIGH',
+                    anom_flag('SERIES', 'SESSIONS', 'TRAILING', d_k, v_dbid), 'HIGH');
+            SELECT expected INTO v_num FROM capa_anom
+              WHERE dbid = v_dbid AND con_dbid = v_dbid AND kind = 'SERIES' AND series = 'SESSIONS'
+                AND baseline_mode = 'TRAILING' AND ts = d_k;
+            chk_close('U2 burst day TRAILING expected 401', v_num, 200 + 2 * (k - 14.5), 0.000001);
+            chk_int('U2 burst: one TRAILING HIGH day, not a run',
+                    anom_n('SERIES', 'SESSIONS', 'TRAILING', 'HIGH', v_dbid), 1);
+            SELECT sev, value, SUBSTR(sev_reason, 1, 14) INTO v_str, v_num, v_str2
+              FROM capr_severity
+             WHERE dbid = v_dbid AND kind = 'SERIES_NEARLIMIT' AND series_key = 'SESSIONS';
+            chk_str  ('U2 burst: SESSIONS SERIES_NEARLIMIT WARN (mark 96%, level 88%)', v_str, 'WARN');
+            chk_close('U2 burst: SERIES_NEARLIMIT value 96', v_num, 96, 0.000001);
+            chk_str  ('U2 burst: SERIES_NEARLIMIT judged on worst_inst_pct', v_str2, 'worst_inst_pct');
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u2_burst; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u2_burst;
     END;
 
     -- Seam extensions: CAPV_PARAMETER and the cpu_count ceiling, FRA days on
@@ -2253,6 +2376,46 @@ BEGIN
             WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u8_cage; RAISE;
         END;
         ROLLBACK TO SAVEPOINT u8_cage;
+        -- U2: a PDB's own cpu_count (the 19c PDB CPU limit) is its ceiling.
+        -- FIXPDB1 gets cpu_count 4 on the probe day's two snapshots: its
+        -- percentages double, the root and FIXPDB2 keep the root's 8.
+        -- cpu_count is the one CAPV_PARAMETER name kept under a PDB's
+        -- con_dbid.
+        SAVEPOINT u2_pdbcage;
+        BEGIN
+            INSERT INTO cap_fixture_parameter
+            SELECT dbid, n_pdbc, instance_number, snap_id, parameter_name, n_caged
+            FROM   cap_fixture_parameter
+            WHERE  parameter_name = 'cpu_count' AND con_dbid = dbid
+              AND  snap_id IN (2000 + 2 * n_probe, 2001 + 2 * n_probe);
+            SELECT COUNT(*) INTO v_n FROM capv_parameter
+              WHERE parameter_name = 'cpu_count' AND con_dbid = n_pdbc;
+            chk_int('U2 CAPV_PARAMETER keeps the PDB cpu_count rows', v_n, 2);
+            SELECT cpu_count, cpu_ceiling, db_cpu_pct INTO v_num, v_num2, v_num3
+              FROM capd_dbtime_daily
+              WHERE dbid = v_dbid AND con_dbid = n_pdbc AND day_dt = d_probe;
+            chk_int  ('U2 PDB cpu_count 4: PDB cpu_count', v_num, n_caged);
+            chk_int  ('U2 PDB cpu_count 4: PDB cpu_ceiling', v_num2, n_caged);
+            chk_close('U2 PDB cpu_count 4: PDB db_cpu_pct = 2 x pdb_pct(probe)',
+                      v_num3, 2 * meta_n('PDB_PROBE_PCT'), 0.000001);
+            SELECT value INTO v_num FROM capd_cpu_hourly
+              WHERE dbid = v_dbid AND con_dbid = n_pdbc AND metric = 'DB_CPU_PCT' AND hour_ts = d_probe + 18/24;
+            chk_close('U2 PDB cpu_count 4: PDB hourly DB_CPU_PCT 18:00 = 2 x pdb_pct(probe)',
+                      v_num, 2 * meta_n('PDB_PROBE_PCT'), 0.000001);
+            SELECT cpu_count, db_cpu_pct INTO v_num, v_num2
+              FROM capd_dbtime_daily
+              WHERE dbid = v_dbid AND con_dbid = v_dbid AND day_dt = d_probe;
+            chk_int  ('U2 PDB cpu_count 4: root cpu_count stays', v_num, meta_n('CPU_COUNT'));
+            chk_close('U2 PDB cpu_count 4: root db_cpu_pct unchanged', v_num2, meta_n('DBCPU_PROBE_PCT'), 0.000001);
+            v_num := meta_n('CPU_COUNT');
+            SELECT COUNT(*) INTO v_n FROM capd_dbtime_daily
+              WHERE dbid = v_dbid AND con_dbid <> n_pdbc AND day_dt = d_probe
+                AND cpu_count = v_num;
+            chk_int('U2 PDB cpu_count 4: root and FIXPDB2 keep cpu_count 8', v_n, 2);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u2_pdbcage; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u2_pdbcage;
 
         DBMS_OUTPUT.PUT_LINE('=== FRA days on REDO_GB_DAY ===');
         SELECT fra_size_gb, fra_days_at_cur INTO v_num, v_num2
@@ -4032,6 +4195,31 @@ BEGIN
         chk_int('knob shift_min_pct', v_num, 15);
         SELECT cfg_value INTO v_num FROM cap_config WHERE cfg_name = 'cpu_gap_hours';
         chk_int('knob cpu_gap_hours', v_num, 12);
+        -- U2: CAP_CFG_CHECK rules for the knobs that decide which intervals
+        -- count: cpu_gap_hours >= 1.5, whole peak hours 0 <= from < to <= 24.
+        SAVEPOINT u2_cfg;
+        BEGIN
+            SELECT COUNT(*) INTO v_n FROM cap_cfg_check
+              WHERE knob IN ('cpu_gap_hours', 'peak_hour_from', 'peak_hour_to') AND status = 'OK';
+            chk_int('U2 CAP_CFG_CHECK cpu_gap_hours / peak hours OK by default', v_n, 3);
+            knob('cpu_gap_hours', 1);
+            knob('peak_hour_from', 18);
+            SELECT COUNT(*) INTO v_n FROM cap_cfg_check
+              WHERE knob IN ('cpu_gap_hours', 'peak_hour_from', 'peak_hour_to') AND status = 'BAD';
+            chk_int('U2 CAP_CFG_CHECK cpu_gap_hours 1, peak 18..18: all three BAD', v_n, 3);
+            knob('cpu_gap_hours', 1.5);
+            knob('peak_hour_from', 0);
+            knob('peak_hour_to', 24);
+            SELECT COUNT(*) INTO v_n FROM cap_cfg_check
+              WHERE knob IN ('cpu_gap_hours', 'peak_hour_from', 'peak_hour_to') AND status = 'OK';
+            chk_int('U2 CAP_CFG_CHECK cpu_gap_hours 1.5, peak 0..24: OK', v_n, 3);
+            knob('peak_hour_to', 18.5);
+            SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'peak_hour_to';
+            chk_str('U2 CAP_CFG_CHECK peak_hour_to 18.5 BAD (whole hours)', v_str, 'BAD');
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u2_cfg; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u2_cfg;
 
         -- One row per (container, metric): root has BUSY_PCT / BUSY_P95 /
         -- DB_CPU_PCT, FIXPDB1 and FIXPDB2 (time-model only) DB_CPU_PCT alone.
@@ -5308,7 +5496,11 @@ BEGIN
             UPDATE cap_fixture_sysstat SET value = value + 100 * 1048576 * 43200
              WHERE dbid = v_dbid AND con_dbid = v_dbid AND stat_name = 'physical read total bytes'
                AND snap_id >= 2001 + 2 * c_day;
-            UPDATE cap_fixture_resource_limit SET max_utilization = max_utilization + 100
+            -- The sampled level (current_utilization, the series value since
+            -- U2) and the mark move together: the fixture keeps them equal.
+            UPDATE cap_fixture_resource_limit
+               SET current_utilization = current_utilization + 100,
+                   max_utilization     = max_utilization + 100
              WHERE dbid = v_dbid AND resource_name = 'processes' AND snap_id = 2001 + 2 * c_day;
             UPDATE cap_fixture_pgastat SET value = value + 1073741824
              WHERE dbid = v_dbid AND stat_name = 'total PGA allocated' AND snap_id = 2001 + 2 * c_day;

@@ -33,7 +33,11 @@
 -- FALSE, the default):
 --   * Per container: DBA_HIST_TBSPC_SPACE_USAGE, DBA_HIST_CON_SYS_TIME_MODEL,
 --     DBA_HIST_CON_SYSSTAT. CAPV_TBSPC_USAGE / CAPV_TIME_MODEL / CAPV_SYSSTAT
---     read these, minus PDB$SEED.
+--     read these. The two CON_ views also hold PDB$SEED rows, which
+--     CAPV_TIME_MODEL / CAPV_SYSSTAT drop. DBA_HIST_TBSPC_SPACE_USAGE and
+--     DBA_HIST_TABLESPACE hold none (verified 19.27: the root and PDB1 only,
+--     while DBA_HIST_PDB_INSTANCE names the seed), so CAPV_TBSPC_USAGE
+--     needs no filter.
 --   * Root only, CDB-wide: DBA_HIST_SYS_TIME_MODEL and DBA_HIST_SYSSTAT hold
 --     one row per snapshot under the CDB's con_dbid, and that row is the
 --     CDB total. They are used only as the non-CDB fallback below.
@@ -42,7 +46,7 @@
 --     DBA_HIST_SGASTAT (instance level) and
 --     DBA_HIST_ASM_DISKGROUP_STAT (host level). DBA_HIST_PARAMETER has root
 --     rows plus PDB rows for the parameters set at PDB level; CAPV_PARAMETER
---     keeps the root rows.
+--     keeps the root rows, and the PDB rows of cpu_count.
 --   * In the CON_ views the root row covers CDB$ROOT alone. The CDB total is
 --     the SUM over containers.
 --
@@ -50,7 +54,9 @@
 --   * DBA_HIST_TBSPC_SPACE_USAGE sizes are in DB BLOCKS (multiply by the
 --     tablespace block size to get bytes). Passed through as-is here.
 --   * TABLESPACE_MAXSIZE = 0 means the tablespace has NO autoextend (its
---     current size is its ceiling).
+--     current size is its ceiling). A positive maxsize can be below the
+--     current size (a datafile resized past its autoextend maximum), so the
+--     daily layer takes GREATEST(maxsize, size) as the ceiling.
 --   * DBA_HIST_OSSTAT *_TIME values are in CENTISECONDS and are cumulative
 --     counters since instance startup.
 --   * DBA_HIST_CON_SYS_TIME_MODEL values are in MICROSECONDS, cumulative
@@ -152,10 +158,15 @@ WHERE  stat_name IN ('BUSY_TIME','IDLE_TIME','IOWAIT_TIME',
 --     DB CPU series and the root's series was really the whole CDB.
 --   * PDB$SEED is dropped by CON_ID <> 2 (CON_ID 2 is always the seed in a
 --     CDB). It runs no workload and would only add a zero series.
---   * Fallback: a snapshot with no CON_ row for the statistic (a non-CDB, or
---     AWR data imported from one) reads DBA_HIST_SYS_TIME_MODEL, where
---     con_dbid is the dbid. Matching on the statistic, not on any CON_ row,
---     keeps the repository's copies (only these three names) exact.
+--   * Fallback: a DBID with no CON_ row for the statistic at all (a non-CDB,
+--     or AWR data imported from one) reads DBA_HIST_SYS_TIME_MODEL, where
+--     con_dbid is the dbid. Decided per DBID and statistic, never per
+--     snapshot: in a CDB the SYS_ row is the CDB total, so a snapshot whose
+--     CON_ rows are missing (a partial flush, CON_ rows purged first) would
+--     put every PDB's time since startup into one root interval. Such a
+--     snapshot has no row here and its neighbours' interval is longer.
+--     Matching on the statistic, not on any CON_ row, keeps the
+--     repository's copies (only these three names) exact.
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capv_time_model AS
 SELECT c.dbid                   AS dbid,
@@ -175,9 +186,8 @@ WHERE  s.stat_name IN ('DB CPU','DB time','background cpu time')
   AND  s.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), s.dbid)
   AND  NOT EXISTS (SELECT 1
                    FROM   dba_hist_con_sys_time_model c
-                   WHERE  c.dbid = s.dbid AND c.snap_id = s.snap_id
+                   WHERE  c.dbid = s.dbid
                      AND  c.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), c.dbid)
-                     AND  c.instance_number = s.instance_number
                      AND  c.stat_name = s.stat_name);
 
 -- --------------------------------------------------------------------
@@ -334,9 +344,8 @@ WHERE  s.stat_name IN ('redo size',
   AND  s.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), s.dbid)
   AND  NOT EXISTS (SELECT 1
                    FROM   dba_hist_con_sysstat c
-                   WHERE  c.dbid = s.dbid AND c.snap_id = s.snap_id
+                   WHERE  c.dbid = s.dbid
                      AND  c.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), c.dbid)
-                     AND  c.instance_number = s.instance_number
                      AND  c.stat_name = s.stat_name);
 
 -- --------------------------------------------------------------------
@@ -345,11 +354,15 @@ WHERE  s.stat_name IN ('redo size',
 --   * DBA_HIST_PARAMETER.VALUE is a VARCHAR2(512). A numeric string becomes
 --     a NUMBER (the CAPV_RESOURCE_LIMIT guard), anything else NULL. Size
 --     parameters are stored in bytes.
---   * Instance level, so con_dbid := dbid. In CDB$ROOT the source also
+--   * Instance level, so con_dbid = dbid. In CDB$ROOT the source also
 --     holds rows under a PDB's con_dbid for parameters set at PDB level
 --     (verified on 19c: one snapshot carried sga_target for the root, the
 --     seed and PDB1). Only the root row (con_dbid = dbid, or a non-CDB) is
 --     kept, so a parameter has one value per snapshot and instance.
+--     The exception is cpu_count: its PDB rows are kept under the PDB's
+--     con_dbid, because a PDB-level cpu_count is that container's CPU limit
+--     (CAPD_DBTIME_INTERVAL reads it before the root's). A reader of
+--     cpu_count picks its row by con_dbid; every other name has one row.
 --   * Filtered to the parameters a downstream view reads or may read:
 --     cpu_count (the CPU ceiling in CAPD_DBTIME_DAILY) and
 --     db_recovery_file_dest_size (FRA days in CAPF_SERIES_FORECAST), plus
@@ -357,7 +370,7 @@ WHERE  s.stat_name IN ('redo size',
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capv_parameter AS
 SELECT dbid                     AS dbid,
-       dbid                     AS con_dbid,
+       NVL(con_dbid, dbid)      AS con_dbid,
        instance_number          AS instance_number,
        snap_id                  AS snap_id,
        LOWER(parameter_name)    AS parameter_name,
@@ -370,7 +383,7 @@ WHERE  parameter_name IN ('cpu_count','processes','sessions',
                           'sga_target','sga_max_size',
                           'pga_aggregate_target','pga_aggregate_limit',
                           'memory_target')
-  AND  NVL(con_dbid, dbid) = dbid
+  AND  (NVL(con_dbid, dbid) = dbid OR parameter_name = 'cpu_count')
   AND  dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), dbid);
 
 -- --------------------------------------------------------------------
@@ -611,6 +624,14 @@ WHERE  event_name IN ('free buffer waits','write complete waits','buffer busy wa
 --   * DBA_HIST_ASM_DISKGROUP_STAT carries TOTAL_MB / FREE_MB per snapshot
 --     and group number. DBA_HIST_ASM_DISKGROUP is the name dimension, joined
 --     on (dbid, group_number, con_dbid). NAME has no leading '+'.
+--   * A group number is assigned at mount time, so a group dropped and
+--     another created, or groups mounted in another order, can reuse one.
+--     The dimension has no time column, and the repository keeps every
+--     (group_number, name) pair it has seen. A group number with one name
+--     is named by it. A number seen under several names cannot be told
+--     apart per snapshot: it reads 'GROUP_<n>', one series over both
+--     groups' numbers, rather than give every snapshot the newest name or
+--     count each snapshot once per name.
 --   * TOTAL_MB / FREE_MB are raw MB, before mirroring. The 19c view has no
 --     USABLE_FILE_MB (verified on 19.27), so usable_file_mb is NULL here.
 --   * Host level: no instance_number, con_dbid := dbid. A database without
@@ -625,11 +646,15 @@ SELECT s.dbid                   AS dbid,
        s.free_mb                AS free_mb,
        CAST(NULL AS NUMBER)     AS usable_file_mb
 FROM   dba_hist_asm_diskgroup_stat s
-JOIN   dba_hist_asm_diskgroup g
+JOIN  (SELECT dbid, con_dbid, group_number,
+              CASE WHEN COUNT(DISTINCT name) = 1 THEN MAX(name)
+                   ELSE 'GROUP_' || group_number END AS name
+       FROM   dba_hist_asm_diskgroup
+       WHERE  dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), dbid)
+       GROUP  BY dbid, con_dbid, group_number) g
   ON   g.dbid = s.dbid AND g.group_number = s.group_number
  AND   g.con_dbid = s.con_dbid
-WHERE  s.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), s.dbid)
-  AND  g.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), g.dbid);
+WHERE  s.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), s.dbid);
 
 -- --------------------------------------------------------------------
 -- CAPV_SEG_STAT -- per-snapshot segment space deltas, named.

@@ -625,21 +625,32 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   `DBA_HIST_SYS_TIME_MODEL` and `DBA_HIST_SYSSTAT` hold one row per snapshot
   under the root's `con_dbid`, and it is the CDB total. Per-container rows
   live in `DBA_HIST_CON_SYS_TIME_MODEL` / `DBA_HIST_CON_SYSSTAT`, which
-  `CAPV_TIME_MODEL` / `CAPV_SYSSTAT` read (PDB$SEED dropped; a snapshot with no
-  CON_ row, i.e. a non-CDB, falls back to the SYS_ views). So the root row is
+  `CAPV_TIME_MODEL` / `CAPV_SYSSTAT` read (PDB$SEED dropped; a DBID and
+  statistic with no CON_ row at all, i.e. a non-CDB, falls back to the SYS_
+  views; until U2 the test was per snapshot, and a snapshot missing its
+  CON_ rows put the CDB total under the root). So the root row is
   CDB$ROOT alone and the CDB total is the sum. Host CPU (OSSTAT) records
-  under the CDB `con_dbid`.
+  under the CDB `con_dbid`. `CAPV_ASM_DISKGROUP` names a group number by
+  the one name it had in the copied history, else `GROUP_<number>` (a
+  number reused after a drop); the copy keys on every column.
 - **CPU denominators.** `db_cpu_pct` and its p95 / max / peak twins divide by
   logical-CPU seconds per interval, `LEAST(NUM_CPUS, cpu_count) x ivl_sec`
   (`NUM_CPUS`, else `NUM_CPU_CORES`; AWR's %Total CPU uses NUM_CPUS, and
   cores read 2x on SMT). `db_cpu_per_core` stays on summed OSSTAT core counts.
+  A PDB's own `cpu_count` (its CPU limit; `CAPV_PARAMETER` keeps that one
+  name under the PDB's con_dbid, every other name root only) replaces the
+  root's for that container in `CAPD_DBTIME_INTERVAL` (U2; dbmint 19.27 has
+  no PDB row: no limit set).
 - `DBA_HIST_RESOURCE_LIMIT` has a `CON_DBID` column on 19c, but in CDB$ROOT
   its rows are **root-only**: the limits are CDB-wide, so PROCESSES /
   SESSIONS are CDB-wide series under the root's `con_dbid`. Its
   `LIMIT_VALUE` is a `VARCHAR2(10)` ('UNLIMITED' possible) — convert with the
   `REGEXP_LIKE(TRIM(..),'^[0-9]+$')` guard, never a bare `TO_NUMBER`. And
   `MAX_UTILIZATION` is a high-water mark **since instance startup**, so it
-  resets on a restart (a level shift, not a lie).
+  resets on a restart. The series value is `CURRENT_UTILIZATION` (U2: the
+  mark stayed up for weeks after one burst and drove a run of anomalies);
+  the mark is `hwm_value` and feeds `worst_inst_pct`, so SERIES_NEARLIMIT
+  still sees the burst. The fixture keeps current = max.
 - `DBA_HIST_PDB_INSTANCE` (19c) carries `CON_DBID` + `PDB_NAME` and includes a
   `CDB$ROOT` row whose `con_dbid` equals the CDB dbid — `CAPV_CONTAINER` leans
   on that; the `DBA_HIST_DATABASE_INSTANCE` branch only matters for non-CDBs.
@@ -647,7 +658,8 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   ~1% for df>=10, and min_train_days guarantees df>=12). The FIXTURE INSTALLER
   computes expected bands with the same formula — it is part of the contract;
   change both together or FIX_ZIGZAG assertions break.
-- Peak-window membership (M10.1) is by the interval's END hour in
+- Peak-window membership (M10.1) is by the interval's `hour_ts` bucket (END
+  hour, 5 minutes of flush grace, 00:00 read as 24) in
   `(peak_hour_from, peak_hour_to]`, so with hourly AWR the default (8,18] is
   exactly the snapshots ending 09:00..18:00. The fixture has TWO snapshots per
   day (ids `2000+2i` ending 06:00, `2001+2i` ending 18:00); tablespace usage
@@ -675,7 +687,9 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   level, floors `series_floor_iops` 100 / `series_floor_mbps` 10. AWR writes
   no row for a container's statistic that is still zero since startup
   (19.27: a PDB had 1265 write rows beside 1572 read rows), so an interval
-  counts with one side present. The counters join the copies at the first
+  counts with one side present. RAC (U2): an interval across an instance
+  restart, or after which an instance that took the previous snapshot has
+  none, gives the snapshot no rate; `covered_sec` is per instance. The counters join the copies at the first
   collect after the upgrade (no backfill). Fixture, root only: night
   interval 1000 requests/s and 20 MB/s, day interval 2000 + 10i and 50, so
   `IOPS = 1950 + 9.5i` (OK, slope 9.5, cur 3090) and `IO_MBPS = 48.5`

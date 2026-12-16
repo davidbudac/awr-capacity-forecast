@@ -560,6 +560,50 @@ BEGIN
             WHEN OTHERS THEN
                 emit('WARN', 'CAP_CFG_CHECK', 'cannot read: ' || err || ' (re-run install.sql)');
         END;
+        -- Operator rows that do nothing: an override or family row that
+        -- matches no tablespace AWR has seen (a lower-case name, a typo),
+        -- or an override row older than ddl/05's checks that breaks one.
+        DECLARE
+            v_cur  SYS_REFCURSOR;
+            v_row  VARCHAR2(300);
+            v_list VARCHAR2(4000);
+            v_n    PLS_INTEGER := 0;
+        BEGIN
+            OPEN v_cur FOR
+                'SELECT ''override '' || o.dbid || ''/'' || o.con_dbid || ''/'' || o.tablespace_name'
+                || '       || CASE WHEN o.limit_bytes <= 0 THEN '' (limit_bytes <= 0)'' END'
+                || ' FROM cap_tbspc_override o'
+                || ' WHERE o.limit_bytes <= 0'
+                || '    OR NOT EXISTS (SELECT 1 FROM capv_tablespace t'
+                || '                   WHERE t.tablespace_name = o.tablespace_name'
+                || '                     AND o.dbid IN (0, t.dbid) AND o.con_dbid IN (0, t.con_dbid))'
+                || ' UNION ALL'
+                || ' SELECT ''family '' || f.dbid || ''/'' || f.con_dbid || ''/'' || f.name_regex'
+                || ' FROM cap_tbspc_family f'
+                || ' WHERE NOT EXISTS (SELECT 1 FROM capv_tablespace t'
+                || '                   WHERE REGEXP_LIKE(t.tablespace_name, f.name_regex)'
+                || '                     AND f.dbid IN (0, t.dbid) AND f.con_dbid IN (0, t.con_dbid))'
+                || ' ORDER BY 1';
+            LOOP
+                FETCH v_cur INTO v_row;
+                EXIT WHEN v_cur%NOTFOUND;
+                v_n := v_n + 1;
+                IF v_n <= 5 THEN
+                    v_list := v_list || CASE WHEN v_n > 1 THEN '; ' END || SUBSTR(v_row, 1, 300);
+                END IF;
+            END LOOP;
+            CLOSE v_cur;
+            IF v_n = 0 THEN
+                emit('PASS', 'override / family rows', 'every row matches a tablespace');
+            ELSE
+                emit('WARN', 'override / family rows', v_n || ' match no tablespace or break a check'
+                     || ' (dbid/con_dbid/name): ' || v_list || CASE WHEN v_n > 5 THEN '; ...' END);
+            END IF;
+        EXCEPTION
+            WHEN OTHERS THEN
+                IF v_cur%ISOPEN THEN CLOSE v_cur; END IF;
+                emit('WARN', 'override / family rows', 'cannot read: ' || err);
+        END;
     END IF;
 
     -- =================================================================

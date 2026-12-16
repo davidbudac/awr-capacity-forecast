@@ -197,9 +197,12 @@ SOURCES = [
     Source("DATABASE_INSTANCE", "D", [("dbid", N), ("instance_number", N), ("startup_time", TS),
                                       ("db_name", v(9)), ("host_name", v(64))],
            key=["dbid", "instance_number", "startup_time"]),
+    # Keyed on every column: a group number reused under another name (a
+    # group dropped and created, another mount order) keeps both rows, so the
+    # MERGE never meets two source rows for one key (ORA-30926) and history
+    # is not renamed. seam.sql names such a number 'GROUP_<n>'.
     Source("ASM_DISKGROUP", "D", [("dbid", N), ("con_dbid", N), ("group_number", N),
-                                  ("name", v(128))],
-           key=["dbid", "con_dbid", "group_number"]),
+                                  ("name", v(128))]),
     Source("SEG_STAT_OBJ", "D", [("dbid", N), ("con_dbid", N), ("ts#", N), ("obj#", N),
                                  ("dataobj#", N), ("owner", v(128)), ("object_name", v(128)),
                                  ("subobject_name", v(128)), ("object_type", v(18)),
