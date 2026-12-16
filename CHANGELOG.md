@@ -16,8 +16,9 @@ This release fixes them. `suite_version` reads 27.1.
   table is added in place.
 - Some numbers change on purpose (see "Changed results"). To compare with
   27.0, set `worst_case_model` to 0 for the old tablespace worst case.
-- An install that still has the former default `alert_modes_series` = 1
-  moves to the new default 2. A value you set yourself stays.
+- An install whose `alert_modes_series` is 1, the former default, moves to
+  the new default 2 (any other value stays). To keep the TRAILING mode, set
+  it to 1 again after the upgrade, or to 3 for both.
 - ELK: the index template gained the field `cap.key`. Run `elk/setup.sh`
   (with `--purge-anomaly-docs`) before the next export, or Elasticsearch
   rejects the new documents.

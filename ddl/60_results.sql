@@ -484,6 +484,8 @@ WHERE  r.status = 'OK';
 --              the alert events of the runs after the older run up to the
 --              latest one, for this series' alert kinds; events lists the
 --              counts per kind, e.g. 'TBSPC_FULL NEW 1, TBSPC_ANOM NEW 1'
+--   n_recurred (last column)  RECURRED events: an open anomaly alert that
+--              flagged a new episode
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capr_weekly_digest AS
 WITH runs AS (
@@ -532,6 +534,7 @@ WITH runs AS (
                SUM(CASE WHEN event = 'RESOLVED' THEN n ELSE 0 END)                    AS n_resolved,
                SUM(CASE WHEN event = 'REOPENED' THEN n ELSE 0 END)                    AS n_reopened,
                SUM(CASE WHEN event IN ('ESCALATED', 'DEESCALATED') THEN n ELSE 0 END) AS n_sev_changes,
+               SUM(CASE WHEN event = 'RECURRED' THEN n ELSE 0 END)                    AS n_recurred,
                LISTAGG(alert_kind || ' ' || event || ' ' || n, ', ')
                    WITHIN GROUP (ORDER BY alert_kind, event)                          AS events
         FROM   evk
@@ -575,7 +578,8 @@ SELECT p.run_then,
        NVL(e.n_resolved, 0)                   AS n_resolved,
        NVL(e.n_reopened, 0)                   AS n_reopened,
        NVL(e.n_sev_changes, 0)                AS n_sev_changes,
-       e.events
+       e.events,
+       NVL(e.n_recurred, 0)                   AS n_recurred
 FROM   k
 CROSS  JOIN pair p
 LEFT   JOIN fnow n
