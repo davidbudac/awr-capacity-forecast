@@ -17,7 +17,7 @@
 # A quoted password counts as well (user/"literal"@host), and so does an
 # assignment with blanks around "=" when the value is a quoted literal
 # (ords_password = "literal").
-# Not judged: plans/ (a plan is a work order and may quote the literal it
+# Not judged: dev/plans/ (a plan is a work order and may quote the literal it
 # tells its executor to remove, as "before" text or a grep), this file (it
 # names the patterns) and test/lint_selftest.sh (it plants them).
 # Exit 1 and list file:line:match per offender on a violation.
@@ -27,7 +27,7 @@ cd "$(dirname "$0")/.." || exit 2
 rc=0
 list=$(mktemp)
 trap 'rm -f "$list"' EXIT
-repo_files '*' | grep -vE '^(plans/|test/lint_secrets\.sh$|test/lint_selftest\.sh$)' > "$list"
+repo_files '*' | grep -vE '^(dev/plans/|test/lint_secrets\.sh$|test/lint_selftest\.sh$)' > "$list"
 
 TOK='[A-Za-z0-9][A-Za-z0-9_#$!%^*+-]*'
 WORDS='(pw|pwd|pass|passwd|password|secret|change-me)'

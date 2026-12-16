@@ -161,7 +161,7 @@
           <span class="inline">test/standalone_test.sh</span> and <span class="inline">test/snapshot_parity.sh</span>
           take the host from the environment (<span class="inline">test/lever_env.sh</span>):
           <span class="inline">AWRCAP_TEST_SSH</span>, the ssh command that reaches the host as the Oracle
-          software owner with the destination last (default <span class="inline">ssh -p 2200 oracle@dbmint</span>,
+          software owner with the destination last (default <span class="inline">ssh -p 2200 oracle@dbmint</span>, the author's test VM;
           rsync uses the same command), <span class="inline">AWRCAP_TEST_PDB</span> (default PDB1) and
           <span class="inline">AWRCAP_TEST_SID</span> (default cdb1). They run SQL*Plus there as
           <span class="inline">/ as sysdba</span>. For example
@@ -680,7 +680,7 @@
         <div class="dd-scroll">
 <svg class="dd" viewBox="0 0 760 338" role="img" aria-labelledby="dd-harness-title dd-harness-desc">
 <title id="dd-harness-title">What test/dbmint_harness.sh runs</title>
-<desc id="dd-harness-desc">The harness runs test/check.sh, the checks that need no database, on the workstation and stops with exit 4 if one fails, rsyncs the checkout to dbmint (exit 3 on failure), then starts a detached run there: the fixture load, the fixture-mode install, the Tier 1 self-check and, with --ml, the Tier 2 self-check as SYSDBA with CURRENT_SCHEMA set in PDB1, each in its own SQL*Plus session that stops the run on a non-zero exit. The run keeps its script, log, state and lock in ~/awr_cap_&lt;schema&gt;.harness/ on dbmint. The workstation follows that log and finally prints its RESULT, FAIL and ORA- lines.</desc>
+<desc id="dd-harness-desc">The harness runs test/check.sh, the checks that need no database, on the workstation and stops with exit 4 if one fails, rsyncs the checkout to the test host (exit 3 on failure), then starts a detached run there: the fixture load, the fixture-mode install, the Tier 1 self-check and, with --ml, the Tier 2 self-check as SYSDBA with CURRENT_SCHEMA set in PDB1, each in its own SQL*Plus session that stops the run on a non-zero exit. The run keeps its script, log, state and lock in ~/awr_cap_&lt;schema&gt;.harness/ on the test host. The workstation follows that log and finally prints its RESULT, FAIL and ORA- lines.</desc>
 <defs><marker id="dd-harness-mk" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon class="mk" points="0 0, 8 3, 0 6"/></marker></defs>
 <rect class="paper" width="760" height="338"/>
 <!-- zones -->
@@ -688,8 +688,8 @@
 <rect class="paper" x="20" y="8" width="80" height="10"/>
 <text class="eb" x="24" y="15">WORKSTATION</text>
 <rect class="zone" x="12" y="140" width="736" height="150" rx="8"/>
-<rect class="paper" x="120" y="136" width="236" height="10"/>
-<text class="eb" x="124" y="143">DBMINT · PDB1 · SYSDBA + CURRENT_SCHEMA</text>
+<rect class="paper" x="120" y="136" width="250" height="10"/>
+<text class="eb" x="124" y="143">TEST HOST · PDB · SYSDBA + CURRENT_SCHEMA</text>
 <!-- connectors -->
 <path class="e" d="M212 62 L260 62" marker-end="url(#dd-harness-mk)"/>
 <path class="e" d="M344 92 L344 118 A8 8 0 0 1 336 126 L114 126 A8 8 0 0 0 106 134 L106 168" marker-end="url(#dd-harness-mk)"/>
@@ -710,7 +710,7 @@
 <rect class="tag" x="268" y="38" width="28" height="12" rx="2"/>
 <text class="eb" x="282" y="47" text-anchor="middle" style="letter-spacing:.08em">SH</text>
 <text class="eb" x="420" y="47" text-anchor="end">EXIT 3</text>
-<text class="nm" x="344" y="66" text-anchor="middle">rsync to dbmint</text>
+<text class="nm" x="344" y="66" text-anchor="middle">rsync to the host</text>
 <text class="sub" x="344" y="80" text-anchor="middle">~/awr_cap_&lt;schema&gt;/</text>
 <rect class="paper" x="564" y="32" width="168" height="60" rx="6"/>
 <rect class="n" x="564" y="32" width="168" height="60" rx="6"/>
@@ -718,7 +718,7 @@
 <text class="eb" x="586" y="47" text-anchor="middle" style="letter-spacing:.08em">LOG</text>
 <text class="nm" x="648" y="66" text-anchor="middle">Summary</text>
 <text class="sub" x="648" y="80" text-anchor="middle">RESULT, FAIL, ORA- lines</text>
-<!-- dbmint nodes -->
+<!-- test host nodes -->
 <rect class="paper" x="28" y="168" width="156" height="68" rx="6"/>
 <rect class="n-opt" x="28" y="168" width="156" height="68" rx="6"/>
 <rect class="tag" x="36" y="174" width="28" height="12" rx="2"/>
@@ -762,7 +762,7 @@
 <text class="lgt" x="524" y="329">harness exit status when that step fails</text>
 </svg>
         </div>
-        <figcaption>Steps 1 to 6 below in one script, <span class="inline">test/dbmint_harness.sh &lt;SCHEMA&gt; [--ml] [--no-fixture] [--pga] [--parity] [--smoke] [--sql FILE]</span>, as a detached run on dbmint that <span class="inline">--attach</span> takes up again. The local checks are <span class="inline">test/check.sh</span>: the generated-file checks, the lints, the docs lint and the offline tests. After a passing run <span class="inline">--parity</span> then runs <span class="inline">test/snapshot_parity.sh</span>. Log: <span class="inline">/tmp/dbmint_harness_&lt;SCHEMA&gt;.log</span>.</figcaption>
+        <figcaption>Steps 1 to 6 below in one script, <span class="inline">test/dbmint_harness.sh &lt;SCHEMA&gt; [--ml] [--no-fixture] [--pga] [--parity] [--smoke] [--sql FILE]</span>, as a detached run on the test host that <span class="inline">--attach</span> takes up again. The local checks are <span class="inline">test/check.sh</span>: the generated-file checks, the lints, the docs lint and the offline tests. After a passing run <span class="inline">--parity</span> then runs <span class="inline">test/snapshot_parity.sh</span>. Log: <span class="inline">/tmp/dbmint_harness_&lt;SCHEMA&gt;.log</span>.</figcaption>
       </figure>
 
       <div class="steps">
@@ -777,7 +777,7 @@
             <div class="term in">
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">workstation · bash</span><span class="term__tag in">you run</span></div>
-<pre><span class="c-cmt"># from /home/db/github/awr-capacity-forecast</span>
+<pre><span class="c-cmt"># from the repo root</span>
 rsync -az --delete --exclude='.git/' --exclude='reports/' \
   ./ oracle@&lt;host&gt;:~/awr-capacity-forecast/ -e 'ssh -p &lt;port&gt;'</pre>
             </div>
@@ -1003,7 +1003,7 @@ All fixture assertions passed.</pre>
             </div>
             <div class="callout">
               <span class="ico">i</span>
-              <p><strong>Steps 1 to 6 on dbmint in one script.</strong>
+              <p><strong>Steps 1 to 6 on the test host in one script.</strong>
               <span class="inline">test/dbmint_harness.sh &lt;SCHEMA&gt; [--ml] [--no-fixture] [--pga] [--parity] [--smoke] [--sql FILE]</span>
               runs <span class="inline">test/check.sh</span> (below) first and stops on a failure (exit 4),
               rsyncs the checkout to <span class="inline">~/awr_cap_&lt;schema&gt;/</span>, runs the fixture
@@ -1018,14 +1018,14 @@ All fixture assertions passed.</pre>
               <a href="reference.html#memory">Memory (PGA)</a>).
               <span class="inline">--sql test/mem_timing.sql</span> times one read of each memory verdict
               view, to compare before and after a change to <span class="inline">ddl/42_memory_views.sql</span>.</p>
-              <p><strong>The run is detached.</strong> The steps run on dbmint under
+              <p><strong>The run is detached.</strong> The steps run on the test host under
               <span class="inline">setsid</span> and <span class="inline">nohup</span>, from
               <span class="inline">~/awr_cap_&lt;schema&gt;.harness/run.sh</span>. Beside it are
               <span class="inline">harness.log</span>, <span class="inline">state</span> (pid, start time,
               git SHA, step list, then exit status and end time) and <span class="inline">lock</span>, which
               the run and its SQL*Plus sessions hold. The workstation only follows the log into
               <span class="inline">/tmp/dbmint_harness_&lt;SCHEMA&gt;.log</span>. When the lever is killed or
-              the connection drops, the run finishes on dbmint.
+              the connection drops, the run finishes on the test host.
               <span class="inline">--attach</span> starts nothing: it follows the schema's run to its end,
               or prints the result of the last finished one, and exits with that run's status (5 when
               there is none). <span class="inline">--status</span> prints one line: running since,
@@ -1037,7 +1037,7 @@ All fixture assertions passed.</pre>
               and <span class="inline">run_test_ml.sql</span>. <span class="inline">--sql-only</span> runs
               only the <span class="inline">--sql FILE</span> scripts.
               <span class="inline">--wait-slot [N]</span> waits before the start while N (default 2) or
-              more SQL*Plus processes or harness runs are active on dbmint, polling every 15 seconds.
+              more SQL*Plus processes or harness runs are active on the test host, polling every 15 seconds.
               The fixture is anchored to its load day, so <span class="inline">run_test.sql</span> fails
               date assertions when a run crosses the VM's midnight, or when a partial run uses a fixture
               loaded the day before. The lever prints a warning when the VM clock is within 100 minutes
@@ -1056,15 +1056,15 @@ All fixture assertions passed.</pre>
               tree's fixture and installs this tree over it. It fails when a <code>CAP%</code> object is INVALID,
               the knob or the ack is lost, <span class="inline">CAP_CFG_CHECK</span> has a BAD or MISSING row,
               <span class="inline">suite_version</span> is not this tree's, or a refresh over the old run history
-              fails. About 15 minutes on dbmint. <span class="inline">--check-only</span> repeats the last
+              fails. About 15 minutes on a 2 vCPU test VM. <span class="inline">--check-only</span> repeats the last
               step on the schema as the run left it. Log: <span class="inline">/tmp/dbmint_upgrade_&lt;SCHEMA&gt;.log</span>.</p>
               <p><strong>Throwaway schema by hand.</strong> Create a user with the privileges above (no
               password needed if only SYSDBA uses it), then in one SQL*Plus session as SYSDBA:
               <span class="inline">ALTER SESSION SET CONTAINER = PDB1;</span>
-              <span class="inline">ALTER SESSION SET CURRENT_SCHEMA = CAPX1;</span>, then steps 3 to 6 as written.
+              <span class="inline">ALTER SESSION SET CURRENT_SCHEMA = CAPT1;</span>, then steps 3 to 6 as written.
               Every object, job and OML model lands in that schema. <span class="inline">USER_OBJECTS</span>
               follows the session user, so check validity with
-              <span class="inline">SELECT object_name, status FROM all_objects WHERE owner = 'CAPX1' AND status &lt;&gt; 'VALID'</span>.
+              <span class="inline">SELECT object_name, status FROM all_objects WHERE owner = 'CAPT1' AND status &lt;&gt; 'VALID'</span>.
               Drop the user when you are done.</p>
             </div>
             <div class="callout tip">
@@ -1189,8 +1189,20 @@ All fixture assertions passed.</pre>
               <code>...</code>), a variable (<code>$VAR</code>, <code>&amp;var</code>) or one of the words
               <code>pw</code>, <code>pwd</code>, <code>pass</code>, <code>passwd</code>,
               <code>password</code>, <code>secret</code>, <code>change-me</code>, which it reads as
-              placeholders. It does not judge <span class="inline">plans/</span>. Standalone:
+              placeholders. It does not judge <span class="inline">dev/plans/</span>. Standalone:
               <span class="inline">test/lint_secrets.sh</span> from the repo root.</p>
+            </div>
+            <div class="callout tip">
+              <span class="ico">▸</span>
+              <p><strong>Lab lint.</strong>
+              No tracked file names the author's lab. <span class="inline">test/lint_lab.sh</span> fails on
+              a workstation path (<code>/home/&lt;user&gt;/</code> or <code>/Users/&lt;user&gt;/</code>;
+              <code>/home/oracle/</code> passes), a private address (10/8, 172.16/12, 192.168/16) or one in
+              100.64/10 (carrier NAT and Tailscale), a <code>*.ts.net</code> name, and each pattern of the
+              gitignored <span class="inline">test/lab_patterns.local</span> (one regular expression per line:
+              the lab's host names and DBIDs, which no tracked file spells out). Examples use
+              <code>db-prod-01.example.com</code>, <code>&lt;host&gt;</code> and DBID
+              <code>1234567890</code>.</p>
             </div>
             <div class="callout tip">
               <span class="ico">▸</span>
@@ -1340,8 +1352,9 @@ training days; raise DBMS_WORKLOAD_REPOSITORY retention for real trends.
           <div class="step__body">
             <h4>Tear the fixtures down</h4>
             <p><span class="inline">@uninstall.sql</span> also removes the <span class="inline">CAP_*</span>
-              objects; it is the only script that drops the seven persisted tables
+              objects; it is the only script that drops the persisted tables
               <span class="inline">CAP_CONFIG</span>, <span class="inline">CAP_TBSPC_OVERRIDE</span>,
+              <span class="inline">CAP_TBSPC_FAMILY</span>, <span class="inline">CAP_DISK_OVERRIDE</span>,
               <span class="inline">CAP_ML_MODEL</span>, <span class="inline">CAP_RUN</span>,
               <span class="inline">CAP_FIT_HIST</span>, <span class="inline">CAP_ALERT_STATE</span> and
               <span class="inline">CAP_ALERT_EVENT</span>. Before it drops anything it spools the knobs
@@ -1417,7 +1430,7 @@ cd ~/awr-capacity-forecast</pre>
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">test box · bash</span><span class="term__tag in">you run</span></div>
 <pre>./quickstart.sh                                             <span class="c-cmt"># AWRCAP in the one open PDB, reader C##AWRRDR</span>
-CAP_OWNER=CAPM5 CAP_READER=C##AWRM25 ./quickstart.sh        <span class="c-cmt"># throwaway owner and reader</span></pre>
+CAP_OWNER=CAPT2 CAP_READER=C##AWRTST ./quickstart.sh       <span class="c-cmt"># throwaway owner and reader</span></pre>
             </div>
             <div class="term">
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
@@ -1464,8 +1477,8 @@ CAP_OWNER=CAPM5 CAP_READER=C##AWRM25 ./quickstart.sh        <span class="c-cmt">
             <div class="term in">
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">workstation · bash</span><span class="term__tag in">you run</span></div>
-<pre>test/dbmint_copy_check.sh CAPM5 --collect
-test/dbmint_copy_check.sh CAPM5 --plant OSSTAT</pre>
+<pre>test/dbmint_copy_check.sh CAPT2 --collect
+test/dbmint_copy_check.sh CAPT2 --plant OSSTAT</pre>
             </div>
           </div>
         </div>
@@ -1667,7 +1680,7 @@ crontab bench/cron/bench.crontab      <span class="c-cmt"># daily shape from her
       <nav class="pager" id="pager" aria-label="Previous and next page"></nav>
 
       <footer class="foot">
-        AWR Capacity Forecast · in-database capacity forecasting · Oracle 19c floor<br>
+        AWR Capacity Forecast · in-database capacity forecasting · Oracle Database 19c<br>
         Hand-maintained documentation. Design rationale lives in
         <span class="inline">docs/design.md</span>.
       </footer>

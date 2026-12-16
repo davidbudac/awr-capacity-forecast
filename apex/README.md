@@ -167,7 +167,8 @@ in `test/check.sh`.
   column fetched, and each collection is compared with its source view. A
   link column's `apex_page.get_url` call is replaced by plain text. It
   prints one line per statement, then `RESULT: apex probe <n> passed, <n>
-  failed`, and exits non-zero on a failure. On the dbmint VM:
+  failed`, and exits non-zero on a failure. Through the test lever
+  (docs/testing.html says how to point it at your host):
   `test/dbmint_harness.sh <SCHEMA> --no-fixture --sql apex/test/apex_probe.sql`.
 
 What these cannot show: that APEX imports the export, and what a page

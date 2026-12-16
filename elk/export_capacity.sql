@@ -5,7 +5,7 @@
 -- strict), so every key emitted here must exist there.
 --
 -- Run where the CAP* views resolve unqualified (CURRENT_SCHEMA), e.g.
---   SQL> DEFINE cap_source = 'cdb1/PDB1:CAPDEMO'
+--   SQL> DEFINE cap_source = 'cdb1/PDB1:AWRCAP'
 --   SQL> @elk/export_capacity.sql
 -- cap_source defaults to <db_name>/<con_name>:<current_schema>.
 --

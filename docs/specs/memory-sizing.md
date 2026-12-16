@@ -1,6 +1,6 @@
 # Spec: instance memory sizing (SGA / PGA)
 
-Status: ready for implementation. Milestone M26 in PLAN.md.
+Status: implemented in release 27.0 (milestone M26 in dev/PLAN.md). This is the design record; the code and docs/reference.html are the current behaviour.
 Decided in a design session on 2026-11-09. Facts marked "verified" were read
 from a 19.27 CDB (ASMM, one instance, three containers).
 

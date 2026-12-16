@@ -6,7 +6,8 @@
 -- and does every calculation itself (repository/cap_repo.sql). This script
 -- creates that user and changes nothing else on the database.
 --
--- Run as SYSDBA in CDB$ROOT (AWR lives at the CDB level) or in a non-CDB:
+-- Run as SYSDBA in CDB$ROOT (AWR lives at the CDB level) or in a non-CDB
+-- (untested: every run so far was on a 19.27 CDB):
 --   sqlplus / as sysdba
 --   SQL> DEFINE reader       = C##AWRRDR   -- optional; AWRRDR in a non-CDB
 --   SQL> DEFINE reader_pw    = secret      -- for a new reader (or a reset), no quotes

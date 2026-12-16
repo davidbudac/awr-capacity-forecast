@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Usage — AWR Capacity Forecast</title>
-<meta name="description" content="Run the read-only capacity report and read its eight sections, drill into one series, poll CAPR_ALERTS, set tablespace limit overrides, add the optional Tier 2 OML forecast, and tune through CAP_CONFIG.">
+<meta name="description" content="Run the read-only capacity report and read its sections, drill into one series, poll CAPR_ALERTS, set tablespace limit overrides, add the optional Tier 2 OML forecast, and tune through CAP_CONFIG.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23b06a0d'/><path d='M16 8L24 23L8 23Z' fill='%23fff'/></svg>">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="assets/style.css">
@@ -899,7 +899,7 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <figure class="figure">
         <img src="assets/grafana-tablespaces.png" alt="The Grafana tablespaces dashboard: days-to-full table, used space with dashed forecasts and red anomaly markers, daily growth, the anomaly table, the shared disk and the tablespaces on it, the tablespace family with its members, and the alert table" loading="lazy">
-        <figcaption>Grafana tablespaces board, demo database (2026-11).</figcaption>
+        <figcaption>Grafana tablespaces board, demo database (2026-11). The demo story is anchored to the day it is loaded, so its dates differ from the sample reports'.</figcaption>
       </figure>
 
       <div class="term in">
@@ -1353,7 +1353,7 @@ COMMIT;</pre>
       <div class="term in">
         <div class="term__bar"><span class="term__title">SQL*Plus · suite owner</span></div>
 <pre><span class="c-prompt">SQL&gt;</span> MERGE INTO cap_disk_override o
-  2  USING (SELECT 1214129087 AS dbid, '/u02' AS disk_name FROM dual) s
+  2  USING (SELECT 1234567890 AS dbid, '/u02' AS disk_name FROM dual) s
   3  ON (o.dbid = s.dbid AND o.disk_name = s.disk_name)
   4  WHEN MATCHED THEN UPDATE SET o.free_gb = 180, o.set_at = SYSDATE
   5  WHEN NOT MATCHED THEN INSERT (dbid, disk_name, free_gb, note)
@@ -1773,7 +1773,7 @@ COMMIT;</pre>
       <nav class="pager" id="pager" aria-label="Previous and next page"></nav>
 
       <footer class="foot">
-        AWR Capacity Forecast · in-database capacity forecasting · Oracle 19c floor<br>
+        AWR Capacity Forecast · in-database capacity forecasting · Oracle Database 19c<br>
         Hand-maintained documentation. Design rationale lives in
         <span class="inline">docs/design.md</span>.
       </footer>

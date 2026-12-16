@@ -111,6 +111,26 @@ sqlplus -s "system/<password>@//db:1521/pdb1"
 conn system/"password"@pdb1
 X
 
+# ---- lint_lab: workstation paths, private and tailnet addresses ----
+plant lint_lab catch docs/plant1.html <<'X'
+<pre># from /home/someone/github/awr-capacity-forecast</pre>
+X
+plant lint_lab catch bench/plant2.sh <<'X'
+DB_HOST=192.168.0.10
+X
+plant lint_lab catch grafana/plant3.md <<'X'
+Open http://100.101.12.7:3000/ on the tailnet.
+X
+plant lint_lab catch docs/plant4.md <<'X'
+Grafana: https://box.tail1a2b3c.ts.net/
+X
+plant lint_lab catch docs/plant5.json <<'X'
+{"path": "/Users/someone/projects/x.html"}
+X
+plant lint_lab pass docs/plant6.md <<'X'
+ORACLE_HOME under /home/oracle/product, release 19.27.0.0.250415, //127.0.0.1:1521/cdb1
+X
+
 # ---- lint_19c_floor: one case per rule, and what 19c allows ----
 plant lint_19c_floor catch ddl/plant_window.sql <<'X'
 SELECT a, ROW_NUMBER() OVER w AS rn FROM t WINDOW w AS (ORDER BY a);

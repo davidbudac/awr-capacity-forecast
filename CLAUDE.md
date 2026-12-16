@@ -246,6 +246,12 @@ paths, alerts, results layer), one inline `<svg class="dd">` per topic. A
 structural change (a layer, a writer, a seam source, a job, a persisted
 table) is mirrored there. A new docs page joins the `nav` block of every
 `docs/*.html` and `PAGES` in `docs/assets/site.js`.
+`CHANGELOG.md` lists the user-visible changes per release (a user-visible
+change adds a line under the unreleased heading); `SECURITY.md` says what
+the suite stores where, `CONTRIBUTING.md` the rules and levers for outside
+contributors. `dev/` holds the milestone log `dev/PLAN.md` and the work
+orders `dev/plans/`. The licensing and tested-on statements live once in
+README.md, `docs/index.html#licensing` and the start page.
 README.md shows diagrams as `docs/diagrams/readme/*.svg`, standalone copies
 of inline SVGs from the docs pages made by `docs/diagrams/readme_svgs.py`
 (its `DIAGRAMS` map names page and diagram): edit the page's SVG, rerun it.
@@ -256,7 +262,7 @@ the "Persisted tables" bullet above, every `profiles/*.env` in
 reference.html#installer and install.sh's `--profile` help, no token of
 the retired warehouse mode, none of the retired local mode (its
 deploy_mode value, create_owner's former mode define, ddl/10's old file
-name) outside PLAN.md, bench/ and the allow-listed lines that reject or
+name) outside dev/, bench/ and the allow-listed lines that reject or
 explain it, and README diagrams current).
 `install.sh` is the guided / silent installer for every role (one SQL*Plus
 driver per run, log in `reports/install_<ts>.log`); `profiles/*.env` are its
@@ -423,9 +429,10 @@ board lists `cap.kind:(TBSPC or DISK)`. Kibana 9.4 answers the settings call of 
 only with the header `x-elastic-internal-origin`; `setup.sh` makes that call
 (dateFormat:tz = UTC, a setting of the whole space) only with `--set-utc`.
 See `elk/README.md`.
-`LAB.md` is the workstation runbook (Tailscale URLs, start order, VM facts)
+`LAB.md` is the workstation runbook (lab URLs, start order, VM facts)
 for the visual paths; read it before touching the lab. It is local only:
-gitignored, never committed (the repository is public).
+gitignored, never committed (the repository is public). No tracked file
+names a lab address, path, host or DBID: `test/lint_lab.sh` enforces it.
 `grafana/` is the second optional path (no Elastic): the ORDS module
 `grafana/ords/awrcap_module.sql` publishes the CAPR point-feed views
 (`CAPR_SERIES_POINTS` / `CAPR_HOURLY_POINTS` / `CAPR_FIT` / `CAPR_ANOMALIES`
@@ -469,7 +476,7 @@ pointer to the gitignored file instead. `test/lint_secrets.sh` enforces it
 shell default of a password variable, after `IDENTIFIED BY`, in a `connect`
 / `sqlplus` login or a password assignment; it reads `pw`, `password`,
 `secret`, `change-me` and the like as placeholders and does not judge
-`plans/`).
+`dev/plans/`).
 `apex/` is the third optional path (nothing outside the database): `apex/build.py`
 generates `apex/awrcap_app.sql`, an APEX 26.2 application export (Oracle JET
 charts + Interactive Reports, no external JS) that reads the same CAPR point
@@ -494,7 +501,7 @@ instance exists in the lab since 2026-11: the import and the rendered pages
 of the Targets and Memory sizing pages and of the U20 regions are unverified. `apex/install.sql` imports it into
 a given workspace/schema/app id; `apex/workspace.sql` creates the workspace
 and accounts; `apex/publish.sh` is the lab wrapper for the `23cfree` docker
-instance (see `LAB.md`). Edit the builder, never the generated export.
+instance. Edit the builder, never the generated export.
 `oem/` is the Oracle Enterprise Manager hook (opt-in, outside install.sql):
 `oem/awrcap_alerts.sql` is the query of a SQL metric extension, one SELECT
 over the table `CAP_ALERT_STATE` and the view `CAPR_RUNS` (stored rows only):
@@ -1290,7 +1297,7 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   CLOSE_DATABASE_LINK and DROP. The loopback address: `//<HOST>:<PORT of
   the LOCAL LISTENER's TCP row in V$LISTENER_NETWORK, localhost when it names
   no host or a wildcard>/<the root's default service,
-  DB_UNIQUE_NAME[.DB_DOMAIN]>` (dbmint: `//ol9-19-dg1.localdomain:1521/cdb1.world`;
+  DB_UNIQUE_NAME[.DB_DOMAIN]>` (dbmint: the VM's host name, port 1521, `cdb1.world`;
   the CAPM schemas were registered at `//localhost:1521/cdb1.world`, which a
   re-run keeps while the link answers).
 - **Fleet identity (M24.6).** `CAPV_TARGET` (one row per target and dbid:
@@ -1342,7 +1349,7 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   on the next run (M25.4; named in the output and CAP_COLLECT_LOG). A single
   instance keeps exactly the old window.
 
-## Not yet built (see PLAN.md milestones)
+## Not yet built (see dev/PLAN.md milestones)
 
 - Memory forecasting (v2 scope; its sources are in the seam since M26:
   `CAPV_MEM_COMP`, `CAPV_PGASTAT`). Cross-DBID series stitching (v2).

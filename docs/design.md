@@ -115,7 +115,7 @@ made 2026-11-07:
   time: every source and the high-water mark move together, so a failure
   repeats only the failed chunk, and a collect killed mid-chunk converges on
   rerun. The DBID row is locked `FOR UPDATE NOWAIT`, so two collects never
-  copy one window twice. Measured on dbmint: the backfill of 1166 snapshots
+  copy one window twice. Measured on the 19.27 test VM: the backfill of 1166 snapshots
   copied 154k rows in under 2 s; a grant revoked mid-collect rolled back the
   first chunk whole and the rerun converged to identical fingerprints.
 - **A DBID belongs to one target.** A second target that shows an owned DBID
@@ -134,7 +134,8 @@ made 2026-11-07:
   directly. A private link resolves only for its owner, so `doctor.sql`
   (SYSDBA) tests one through `cap_repo.ping`, and `uninstall.sql` drops them
   through a throwaway definer's-rights procedure in the owner's schema.
-- **Parity was the ship gate (M24.5).** `test/dbmint_parity.sh` installed
+- **Parity was the ship gate (M24.5).** A parity lever (since replaced by
+  `test/dbmint_copy_check.sh`, M25.1) installed
   local mode and repository mode over the same CDB root, collected to one
   snap_id and fingerprinted every `CAPV_` view at the repository's
   high-water mark and every `CAPD/CAPF/CAPA/CAPR` view: row count and an
@@ -269,9 +270,9 @@ The M25 choices, made 2026-11-09:
   (LOW_CONFIDENCE, INSUFFICIENT_HISTORY, CYCLIC) is CRIT from `alert_pct`.
   The forecast lives in two files, so a change to the fit goes into both.
 
-A warehouse mode, a seam over the `../awr-fleet-warehouse` collector,
-predated M24. M24.9 retired it, so repository mode is the one fleet path;
-`../awr-fleet-warehouse` stays its own product.
+A warehouse mode, a seam over the author's separate (unpublished) AWR
+collector, predated M24. M24.9 retired it, so repository mode is the one
+fleet path.
 
 ## Layer 1 — the seam (`CAPV_*`)
 
@@ -341,7 +342,7 @@ bullet).
   of the dbid or of the whole target, purge gaps). Fixture mode names the
   target after the AWR `db_name`. The repository
   version reads the registry. Until M25 it lived in
-  `repository/seam_overrides.sql` and replaced local mode's version in
+  a separate overrides file (now gone) and replaced local mode's version in
   ddl/13; with one seam left it sits in seam.sql. `CAPR_CONTAINER.db_pdb` and
   every report header take their database name from it.
 - `CAPV_RESOURCE_LIMIT` / `CAPV_SYSSTAT` (M11).
@@ -844,7 +845,7 @@ Ordinary least squares via `REGR_*` over `day_n = day_dt − DATE '2020-01-01'`
     on weekdays and 20% at weekends keeps most of its variance in the weekly
     pattern: with a true +10 point trend over 90 days, R² passed the 0.60 gate
     in 0% of simulated windows, so `CPU_SAT` / `DBCPU_SAT` could never fire
-    (on dbmint, 6 of 6 real CPU metrics read `LOW_CONFIDENCE`). With 1 the fit
+    (on the 19.27 test VM, 6 of 6 real CPU metrics read `LOW_CONFIDENCE`). With 1 the fit
     input is `fval = val − AVG(val of the same day type) + AVG(val)` over the
     window, day type = weekday or Saturday/Sunday; a perfectly periodic weekly
     pattern drops out and a ramp survives. Slope, `icept`, `r2`, the bands,
@@ -2202,7 +2203,7 @@ reviewed, and `test/dbmint_harness.sh <SCHEMA> [--ml] [--no-fixture] [--pga]
 every `test/lint_*.sh`, the docs lint and the offline tests) before it syncs
 and runs the harness in a throwaway schema.
 
-Before the legacy views were deleted, a parity gate on dbmint compared them
+Before the legacy views were deleted, a parity gate on the test VM compared them
 with the engine row by row (FULL OUTER JOIN): `CAPA_TBSPC_ANOM` against the
 TRAILING tablespace rows (1068 rows) and `CAPA_CPU_ANOM` against the SAME_DOW
 `BUSY_PCT` rows (112 rows). Flag, median, MAD-sigma, threshold, the
@@ -2253,10 +2254,10 @@ AWR history. See `bench/README.md`.
 ## Roadmap
 
 - **Milestone W / M6 — done.** Warehouse mode put the seam over the
-  tablespace, OSSTAT and time-model facts the `awr-fleet-warehouse`
+  tablespace, OSSTAT and time-model facts a separate, unpublished
   collector gathered, byte-identical downstream to local mode. Retired in
   M24.9 (2026-11-08).
-- **M7–M21 — done.** `PLAN.md` carries each milestone with its commit: the
+- **M7–M21 — done.** `dev/PLAN.md` carries each milestone with its commit: the
   report and integration work (M7, M8), forecast quality (M9), CPU (M10), the
   fixed-ceiling series (M11), the three visual paths (M12–M14), the anomaly
   modes (M15) and the 2026-10-17 review program (M16 config and install, M17
@@ -2270,7 +2271,7 @@ AWR history. See `bench/README.md`.
   the `PGA_ALLOC_GB` series, the `CAPM_*` verdicts (Layer 4b) and, with
   M26.4, the `CAPR_MEM_*` report views, report section 8, the HTML Memory
   section, the briefing lines and `report/drill_mem.sql`. Still open in
-  `PLAN.md`: per-PDB usage and the persisted verdict history.
+  `dev/PLAN.md`: per-PDB usage and the persisted verdict history.
 - **v2** — memory follow-ups to M26 (grading AMM instances, verdicts for the
   In-Memory area and minor pools, verdict panels in the dashboards,
   forecasting SGA components); cross-DBID series stitching

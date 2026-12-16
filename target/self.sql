@@ -4,7 +4,7 @@
 -- The standalone path (install.sh ROLE=standalone, quickstart.sql). The suite
 -- reads this database's AWR the way a repository reads any target's: over a
 -- DB link, here a loopback one. This script is the target half. Run as
--- SYSDBA in CDB$ROOT (or a non-CDB), from the repo root:
+-- SYSDBA in CDB$ROOT (or a non-CDB: untested), from the repo root:
 --
 --   SQL> DEFINE container    = PDB1          -- optional, see below
 --   SQL> DEFINE reader       = C##AWRRDR     -- optional, as target/prepare.sql

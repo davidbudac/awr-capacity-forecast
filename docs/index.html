@@ -52,7 +52,7 @@
 
       <!-- ===================== HERO ===================== -->
       <section class="hero" id="overview">
-        <span class="eyebrow">Oracle 19c and later</span>
+        <span class="eyebrow">Oracle Database 19c · release 27.0</span>
         <h1>AWR Capacity Forecast</h1>
         <p class="lead">Forecasts database capacity and flags anomalies from the AWR history Oracle
           already keeps. Forecasts use SQL regression and the exponential smoothing models of
@@ -65,6 +65,23 @@
           <span class="cta__note">Sample: the HTML report run on a fictional database with 150 days
             of test AWR history.</span>
         </p>
+        <div class="callout warn" id="licensing">
+          <span class="ico">!</span>
+          <div>
+          <p><strong>Licensing.</strong> The suite reads AWR (<code>DBA_HIST_*</code>). That needs
+            Oracle Database Enterprise Edition with the Oracle Diagnostics Pack licensed on every
+            database it measures (<code>control_management_pack_access</code> includes
+            <code>DIAGNOSTIC</code>). The optional Tier 2 uses Oracle Machine Learning, part of the
+            database licence since 19c (before, the Advanced Analytics option). This project is not an
+            Oracle product and is not affiliated with or endorsed by Oracle. Oracle is a registered
+            trademark of Oracle Corporation and/or its affiliates. It comes with no warranty (MIT
+            licence).</p>
+          <p><strong>Tested on</strong> Oracle Database 19.27, single instance, a CDB with PDBs, on
+            Linux, with SQL*Plus 19c and an American NLS session. <strong>Not tested:</strong> RAC, a
+            non-CDB, 21c / 23ai, a non-American NLS session, Windows clients, an upgrade that skips a
+            release.</p>
+          </div>
+        </div>
         <div class="herochart-scroll">
         <svg class="herochart" viewBox="0 0 860 252" role="img"
              aria-label="One tablespace over time. AWR history runs from 90 days ago to today, with one day flagged for growing 5.8 sigma more than a typical day. From today a dashed forecast line and a 95% band project forward, crossing the tablespace ceiling between 57 and 77 days out.">
@@ -229,7 +246,7 @@
           <thead><tr><th scope="col">Object</th><th scope="col">Count</th><th scope="col">Notes</th></tr></thead>
           <tbody>
             <tr><td>Views (<code>CAPV_ CAPD_ CAPF_ CAPA_ CAPM_ CAPR_</code>, <code>CAP_CFG</code>)</td><td>about 90</td><td>No storage. They compute when queried.</td></tr>
-            <tr><td>Tables</td><td>8 persisted. A repository adds 3 registry tables (<span class="inline">CAP_TARGET</span>, <span class="inline">CAP_TARGET_DBID</span>, <span class="inline">CAP_COLLECT_LOG</span>) and the 28 <code>CAP_H_*</code> copies. Also one <code>_S</code> snapshot table per report view, refilled by every refresh, and the temporary <span class="inline">CAP_ML_INPUT</span></td><td><span class="inline">CAP_CONFIG</span>, <span class="inline">CAP_TBSPC_OVERRIDE</span>, <span class="inline">CAP_TBSPC_FAMILY</span>, <span class="inline">CAP_ML_MODEL</span>, <span class="inline">CAP_RUN</span>, <span class="inline">CAP_FIT_HIST</span>, <span class="inline">CAP_ALERT_STATE</span>, <span class="inline">CAP_ALERT_EVENT</span></td></tr>
+            <tr><td>Tables</td><td>9 persisted. A repository adds 3 registry tables (<span class="inline">CAP_TARGET</span>, <span class="inline">CAP_TARGET_DBID</span>, <span class="inline">CAP_COLLECT_LOG</span>) and the 29 <code>CAP_H_*</code> copies. Also one <code>_S</code> snapshot table per report view, refilled by every refresh, and the temporary <span class="inline">CAP_ML_INPUT</span></td><td><span class="inline">CAP_CONFIG</span>, <span class="inline">CAP_TBSPC_OVERRIDE</span>, <span class="inline">CAP_TBSPC_FAMILY</span>, <span class="inline">CAP_DISK_OVERRIDE</span>, <span class="inline">CAP_ML_MODEL</span>, <span class="inline">CAP_RUN</span>, <span class="inline">CAP_FIT_HIST</span>, <span class="inline">CAP_ALERT_STATE</span>, <span class="inline">CAP_ALERT_EVENT</span></td></tr>
             <tr><td>PL/SQL packages</td><td>2 (3 on a repository)</td><td><span class="inline">CAP_FORECAST_ML</span> (Tier 2 training), <span class="inline">CAP_RESULTS</span> (results layer) and, on a repository, <span class="inline">CAP_REPO</span> (the collector). Definer's rights.</td></tr>
             <tr><td>Object types</td><td>2</td><td><span class="inline">CAP_ESM_ROW</span>, <span class="inline">CAP_ESM_TAB</span></td></tr>
             <tr><td>OML models (Tier 2, optional)</td><td>one per series: top 20 tablespaces of each database by default, CPU series, backtest twins (27 in the demo)</td><td>Created only by <code>cap_forecast_ml.train_*</code>. Oracle adds 2 <code>DM$</code> tables and 4 <code>DM$</code> views per model.</td></tr>
@@ -283,16 +300,17 @@
       <h3>Reads, writes and load</h3>
       <ul>
         <li>Reads AWR only through each target's read-only reader, over a database link: the
-          twenty-eight <code>DBA_HIST_*</code> views it copies. It does not change AWR settings, snapshot
+          twenty-eight <code>DBA_HIST_*</code> views and <code>CDB_TABLESPACE_USAGE_METRICS</code> it
+          copies. It does not change AWR settings, snapshot
           interval or retention.</li>
         <li>Writes only its own tables (and OML model tables). No DML or DDL on any other schema.</li>
         <li>Load happens only when a report, <code>cap_results.refresh</code> or a training call runs:
           queries over AWR history, and for Tier 2 one ESM build per series. Nothing runs in the
           background unless you enable the jobs.</li>
-        <li>Licensing: <code>DBA_HIST_*</code> requires the Diagnostics Pack on every measured database
-          (<span class="inline">target/prepare.sql</span> stops without it in
-          <code>CONTROL_MANAGEMENT_PACK_ACCESS</code>, and <span class="inline">target/check.sql</span> checks it).
-          Oracle Machine Learning has been included with the database license since December 2019.</li>
+        <li>Licensing (<a href="#licensing">above</a>): <span class="inline">target/prepare.sql</span>
+          stops without <code>DIAGNOSTIC</code> in <code>CONTROL_MANAGEMENT_PACK_ACCESS</code> unless
+          <code>DEFINE license_ack = Y</code>, and <span class="inline">target/check.sql</span> checks
+          it.</li>
       </ul>
       <p>Re-running <span class="inline">@install.sql</span> keeps the tables and the models.
         <span class="inline">@uninstall.sql</span> drops every object, the models, the jobs and the links. It
@@ -304,7 +322,7 @@
       <p>A measured database, the repository's own one included, gets one read-only common user,
         <span class="inline">C##AWRRDR</span>, with <code>CREATE SESSION</code>, direct
         <code>SELECT</code> on the twenty-eight <code>DBA_HIST_*</code> views and
-        <code>CONTAINER_DATA = ALL</code>. No tables, packages, jobs or models, and its AWR settings
+        <code>CDB_TABLESPACE_USAGE_METRICS</code>, and <code>CONTAINER_DATA = ALL</code>. No tables, packages, jobs or models, and its AWR settings
         stay as they are. Its load is the hourly collect: one <code>SELECT</code> per copied view over
         a database link, for the snapshots taken since the last one. The forecasting, the reports and
         the PGA they need all run on the repository. The repository adds a target registry, a collect
@@ -365,7 +383,7 @@
       <nav class="pager" id="pager" aria-label="Previous and next page"></nav>
 
       <footer class="foot">
-        AWR Capacity Forecast · Oracle 19c and later<br>
+        AWR Capacity Forecast · Oracle Database 19c · release 27.0<br>
         Hand-maintained documentation. Design rationale lives in
         <span class="inline">docs/design.md</span>.
       </footer>

@@ -173,9 +173,20 @@
 </div>
 </figure>
 
+      <div class="callout warn">
+        <span class="ico">!</span>
+        <div>
+        <p><strong>Licensing.</strong> The suite reads AWR, which needs Oracle Database Enterprise
+        Edition with the Diagnostics Pack licensed on every database it measures. It is not an Oracle
+        product and comes with no warranty (<a href="index.html#licensing">details</a>).
+        <strong>Tested on</strong> Oracle Database 19.27, single instance, a CDB with PDBs, Linux.
+        RAC, a non-CDB, 21c / 23ai, a non-American NLS session and Windows clients are not tested.</p>
+        </div>
+      </div>
+
       <div class="callout">
         <span class="ico">i</span>
-        <p><strong>Requirements:</strong> Oracle Database 19c or newer with the Diagnostics Pack
+        <p><strong>Requirements:</strong> Oracle Database 19c Enterprise Edition with the Diagnostics Pack
         (AWR) on every measured database, <span class="inline">sqlplus</span>, a
         <span class="inline">sysdba</span> connection, and a <span class="inline">pga_aggregate_limit</span>
         with about 1.5&nbsp;GB to spare per session that runs a report, on whichever database runs
@@ -282,7 +293,7 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
           <div class="step__rail"><div class="step__n">3</div><div class="step__line"></div></div>
           <div class="step__body">
             <h4>Read the report</h4>
-            <p>Plain text, eight sections: days-to-full per tablespace, growth forecasts,
+            <p>Plain text, sections 0 to 10: what needs attention, days-to-full per tablespace, growth forecasts,
               anomalies, CPU trend, then the fixed-ceiling series. The first lines summarise what
               is heading for a limit.</p>
             <div class="term in">
@@ -364,8 +375,8 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
           <caption>What each side gets</caption>
           <thead><tr><th scope="col">Database</th><th scope="col">Gets</th><th scope="col">Writes</th></tr></thead>
           <tbody>
-            <tr><td><b>Target</b>, each measured database</td><td class="def">A read-only common user <span class="inline">C##AWRRDR</span>: <code>CREATE SESSION</code>, direct <code>SELECT</code> on the twenty-eight <span class="inline">DBA_HIST_*</span> views the suite reads, and <code>CONTAINER_DATA = ALL</code> so it sees every PDB. No suite objects.</td><td class="def">Nothing. Every statement the repository runs there is a <code>SELECT</code>.</td></tr>
-            <tr><td><b>Repository</b>, any 19c database or PDB that can reach each target's listener</td><td class="def">The whole suite in <span class="inline">deploy_mode = repository</span>, the target registry, one copy table per AWR view, the hourly collect job and the nightly job, which also purges old copies. It reads no AWR of its own.</td><td class="def">Its own <span class="inline">CAP_*</span> tables only.</td></tr>
+            <tr><td><b>Target</b>, each measured database</td><td class="def">A read-only common user <span class="inline">C##AWRRDR</span>: <code>CREATE SESSION</code>, direct <code>SELECT</code> on the twenty-eight <span class="inline">DBA_HIST_*</span> views the suite reads and on <span class="inline">CDB_TABLESPACE_USAGE_METRICS</span>, and <code>CONTAINER_DATA = ALL</code> so it sees every PDB. No suite objects.</td><td class="def">Nothing. Every statement the repository runs there is a <code>SELECT</code>.</td></tr>
+            <tr><td><b>Repository</b>, a PDB of a 19c database that can reach each target's listener</td><td class="def">The whole suite in <span class="inline">deploy_mode = repository</span>, the target registry, one copy table per AWR view, the hourly collect job and the nightly job, which also purges old copies. It reads no AWR of its own.</td><td class="def">Its own <span class="inline">CAP_*</span> tables only.</td></tr>
           </tbody>
         </table>
       </div>
@@ -377,7 +388,7 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
           <div class="step__body">
             <h4>Prepare each target</h4>
             <p>On each measured database, from a clone of this repository, as SYSDBA in
-              <span class="inline">CDB$ROOT</span> (or in a non-CDB). The profile runs
+              <span class="inline">CDB$ROOT</span> (a non-CDB is not tested). The profile runs
               <span class="inline">target/prepare.sql</span>, which creates the reader, then
               <span class="inline">target/check.sql</span>, which checks its grants, the
               Diagnostics Pack and AWR retention. Nothing else on the target changes. Without the
@@ -422,7 +433,8 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
               and no AWR grant, runs the preflight, installs <span class="inline">deploy_mode = repository</span>
               and creates the two scheduler jobs, disabled. With several open PDBs it stops and asks for
               <span class="inline">--set CONTAINER=&lt;PDB&gt;</span>; <span class="inline">--set CONTAINER=CDB$ROOT</span>
-              installs into the root instead, as the common user <span class="inline">C##AWRCAP</span>.</p>
+              installs into the root instead, as the common user <span class="inline">C##AWRCAP</span>
+              (not recommended: Oracle advises against application objects in the root, and the last full install there (release 24) failed in <span class="inline">build_snap_tables</span> with ORA-00600).</p>
             <div class="term in">
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">repository host · bash</span><span class="term__tag in">you run</span></div>
@@ -452,11 +464,11 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
             <div class="term">
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">output</span><span class="term__tag">expect</span></div>
-<pre>  DBID 1214129087 registered for CDB1
+<pre>  DBID 1234567890 registered for CDB1
   target CDB1 registered over link CAP_CDB1; containers visible: CDB$ROOT, PDB$SEED, PDB1
   next: EXEC cap_repo.collect('CDB1')
 ...
-  CDB1 DBID 1214129087: snap_id 2700..3865, 154212 rows (2 s)</pre>
+  CDB1 DBID 1234567890: snap_id 2700..3865, 154212 rows (2 s)</pre>
             </div>
           </div>
         </div>
@@ -542,7 +554,7 @@ report/run_report.sh "/ as sysdba" --container PDB1 --schema AWRCAP --html --tar
         <a class="card" href="usage.html">
           <div class="k">06 · Guide</div>
           <h3>Usage</h3>
-          <p>Read the eight sections, drill into a series, poll the alert view, add Tier 2.</p>
+          <p>Read the report sections, drill into a series, poll the alert view, add Tier 2.</p>
           <div class="go">Usage →</div>
         </a>
         <a class="card" href="concepts.html">
@@ -562,7 +574,7 @@ report/run_report.sh "/ as sysdba" --container PDB1 --schema AWRCAP --html --tar
       <nav class="pager" id="pager" aria-label="Previous and next page"></nav>
 
       <footer class="foot">
-        AWR Capacity Forecast · in-database capacity forecasting · Oracle 19c floor<br>
+        AWR Capacity Forecast · in-database capacity forecasting · Oracle Database 19c<br>
         Hand-maintained documentation. Design rationale lives in
         <span class="inline">docs/design.md</span>.
       </footer>
