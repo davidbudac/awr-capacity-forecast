@@ -209,12 +209,15 @@ WHERE  dbid = &dm_dbid
 
 PROMPT
 PROMPT    GRADE: UNDERSIZED needs the advisor (a gain at a larger size) and an observed symptom to
-PROMPT    agree; PGA limit: a peak at &k_plim% of the limit. OVERSIZED needs advisor slack, no
-PROMPT    pressure and &k_shrd sampled days. SUGGESTED is an advised size within a factor &k_step
-PROMPT    of the current one (a floor for a buffer cache or shared pool under ASMM). HOST = Y: it
-PROMPT    and the rest of the instance pass &k_host% of HOST_RAM (other instances unseen). SGA = Y:
-PROMPT    the floor exceeds what both pools hold now. N_EV / N_PRESS = evidence lines (section 3)
-PROMPT    and how many are PRESSURE. The second line of each row is the verdict and why.
+PROMPT    agree over mem_min_days sampled days; PGA limit: a peak at &k_plim% of the limit. OVERSIZED
+PROMPT    needs advisor slack, no pressure and &k_shrd sampled days; under ASMM a buffer cache or
+PROMPT    shared pool reads OVERSIZED with no suggestion (POOL_SLACK_ASMM: its parameter is a floor).
+PROMPT    ADVISOR_OFF: the advisor was switched off at its latest snapshot. SUGGESTED is an advised
+PROMPT    size within a factor &k_step of the current one (a floor for a buffer cache or shared pool
+PROMPT    under ASMM). HOST = Y: it and the rest of the instance pass &k_host% of HOST_RAM (a larger
+PROMPT    PGA target counts the pga_aggregate_limit it needs; other instances unseen). SGA = Y: the
+PROMPT    floor exceeds what both pools hold now. N_EV / N_PRESS = evidence lines (section 3) and
+PROMPT    how many are PRESSURE. The second line of each row is the verdict and why.
 
 COLUMN area_label      FORMAT A12      HEADING 'AREA'
 COLUMN grade           FORMAT A21      HEADING 'GRADE'
@@ -388,6 +391,8 @@ PROMPT    The snapshot intervals of the window in which an SGA component changed
 PROMPT    instance counted resize operations on it. BEFORE / AFTER / NET in MiB; OPS = operations
 PROMPT    in the interval; LAST_OP / MODE = the type and mode of the component's last operation
 PROMPT    (IMMEDIATE = forced, to avoid an allocation failure). No row: nothing was resized.
+PROMPT    The verdicts count only the moves ASMM made on its own (MODE DEFERRED or IMMEDIATE), a
+PROMPT    move between the two pools once, not once per pool.
 
 COLUMN c_time      FORMAT A16        HEADING 'INTERVAL_END'
 COLUMN component   FORMAT A28        HEADING 'COMPONENT'

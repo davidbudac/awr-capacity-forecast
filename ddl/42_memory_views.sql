@@ -15,10 +15,10 @@
 --   CAPM_ADV_SRC      the four advisors in one shape, sizes in bytes.
 --   CAPM_DELTA        every counter and advisor estimate as increments
 --                     between snapshots of one startup, one long shape.
+--   CAPM_COMP         the SGA component history as intervals.
 --   CAPM_ADVICE       per advised size: cost and gain against the reference size.
 --   CAPM_PGA_LIMIT    the facts of area PGA_LIMIT.
 --   CAPM_AREA         the facts of each advisor-based area.
---   CAPM_COMP         the SGA component history as intervals.
 --   CAPM_SGA_BALANCE  resize facts of the SGA pools.
 --   CAPM_EVIDENCE     one row per signal: measured value, unit, threshold,
 --                     direction (PRESSURE / SLACK / NEUTRAL) and a sentence.
@@ -114,6 +114,8 @@ CROSS  JOIN cap_cfg cfg;
 --                       memory flag of the PGA areas.
 --   host_ram_bytes      the latest PHYSICAL_MEMORY_BYTES of CAPV_OSSTAT,
 --                       NULL when AWR has none.
+--   sga_max_bytes       sga_max_size. sga_target cannot be raised above it
+--                       without a restart.
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capm_inst AS
 WITH inst AS (
@@ -162,7 +164,8 @@ SELECT i.dbid,
        p.pga_target                             AS pga_target_bytes,
        NULLIF(p.pga_limit, 0)                   AS pga_limit_bytes,
        GREATEST(NVL(p.sga_max_size, p.sga_target), NVL(p.sga_target, p.sga_max_size)) AS sga_bytes,
-       r.host_ram_bytes
+       r.host_ram_bytes,
+       p.sga_max_size                           AS sga_max_bytes
 FROM   inst i
 LEFT   JOIN prm p ON p.dbid = i.dbid AND p.instance_number = i.instance_number
 LEFT   JOIN ram r ON r.dbid = i.dbid AND r.instance_number = i.instance_number;
@@ -341,6 +344,54 @@ WHERE  prev_snap_id IS NOT NULL
   AND  delta >= 0;
 
 -- --------------------------------------------------------------------
+-- CAPM_COMP -- the SGA component history as intervals, one row per (dbid,
+-- instance_number, snap_id, component). CAPV_MEM_COMP carries a cumulative
+-- operation counter and the type and mode of the last operation on every
+-- snapshot. A component interval is two consecutive snapshots of one startup
+-- that both list the component. 'SGA Target' and 'PGA Target' are targets,
+-- not components, and are left out.
+--   net       the change of current_size over the interval, NULL on the
+--             component's first snapshot of a startup.
+--   ops       the operation counter's increment (0 on a reset), NULL there
+--             too.
+--   is_pool   Y for the DEFAULT buffer cache and the shared pool, the two
+--             pools ASMM trades memory between.
+--   end_time / in_win  CAPM_SNAP's, for the snapshot the interval ends on.
+-- Only startups that reach the window are read (CAPM_SNAP.seg_in_win).
+-- --------------------------------------------------------------------
+CREATE OR REPLACE VIEW capm_comp AS
+WITH mc AS (
+        SELECT m.dbid, m.instance_number, m.snap_id, m.component, m.current_size,
+               m.oper_count, m.last_oper_type, m.last_oper_mode, s.end_time, s.in_win,
+               LAG(m.current_size) OVER (PARTITION BY m.dbid, m.instance_number, s.startup_time,
+                                                      m.component
+                                         ORDER BY m.snap_id) AS prev_size,
+               LAG(m.oper_count)   OVER (PARTITION BY m.dbid, m.instance_number, s.startup_time,
+                                                      m.component
+                                         ORDER BY m.snap_id) AS prev_ops
+        FROM   capv_mem_comp m
+        JOIN   capm_snap s
+          ON   s.dbid = m.dbid AND s.instance_number = m.instance_number
+         AND   s.snap_id = m.snap_id
+        WHERE  m.component NOT IN ('SGA Target', 'PGA Target')
+          AND  s.seg_in_win = 'Y'
+     )
+SELECT mc.dbid,
+       mc.instance_number,
+       mc.snap_id,
+       mc.component,
+       mc.end_time,
+       mc.in_win,
+       CAST(CASE WHEN mc.component IN ('DEFAULT buffer cache', 'shared pool') THEN 'Y' ELSE 'N' END
+            AS VARCHAR2(1))                      AS is_pool,
+       mc.current_size,
+       mc.last_oper_type,
+       mc.last_oper_mode,
+       mc.current_size - mc.prev_size           AS net,
+       GREATEST(mc.oper_count - mc.prev_ops, 0) AS ops
+FROM   mc;
+
+-- --------------------------------------------------------------------
 -- CAPM_ADVICE -- the advisor curve of each area: one row per (dbid,
 -- instance_number, area, advised size) on the list of the instance's latest
 -- snapshot.
@@ -400,6 +451,13 @@ WHERE  prev_snap_id IS NOT NULL
 --                  HIT_PTS     PGA: est_hit_pct - cur_hit_pct, the estimated
 --                              cache hit 100 x work / (work + cost).
 --   overalloc      PGA: X's over-allocation increments.
+--   The buffer cache advisor restarts its estimates when the cache is
+--   resized. A negative step is dropped in CAPM_DELTA, but a positive one
+--   (the cache resized shortly before the previous snapshot) is part old
+--   and part new estimate, so every buffer cache increment of an interval
+--   in which the DEFAULT buffer cache was resized (CAPM_COMP: an operation
+--   or a size change) is dropped too (rsz). The interval then does not count
+--   for any size, its DB time with it.
 --   is_candidate   Y for a size other than the current and the reference
 --                  one, inside [current / mem_max_step, current x
 --                  mem_max_step], that counts in every interval of the
@@ -429,7 +487,7 @@ WITH latest AS (
           AND  metric IN ('DBTIME', 'SGA_TOTAL', 'BUFFER_CACHE', 'SHARED_POOL', 'PGA_TARGET')
           AND  (metric = 'DBTIME' OR seg_ok = 'Y')
      ),
-     adv AS (
+     adv0 AS (
         SELECT dbid, instance_number, snap_id, prev_snap_id, metric AS area, key_num AS size_bytes,
                MAX(CASE WHEN key = 'COST'      THEN delta END) AS cost,
                MAX(CASE WHEN key = 'WORK'      THEN delta END) AS work,
@@ -439,6 +497,26 @@ WITH latest AS (
         FROM   dl
         WHERE  metric <> 'DBTIME'
         GROUP  BY dbid, instance_number, snap_id, prev_snap_id, metric, key_num
+     ),
+     rsz AS (
+        -- A running count of the DEFAULT buffer cache's resizes (an operation
+        -- or a size change since its previous snapshot), per instance.
+        SELECT dbid, instance_number, snap_id,
+               SUM(CASE WHEN ops > 0 OR net <> 0 THEN 1 ELSE 0 END)
+                   OVER (PARTITION BY dbid, instance_number ORDER BY snap_id) AS n_rsz
+        FROM   capm_comp
+        WHERE  component = 'DEFAULT buffer cache'
+     ),
+     adv AS (
+        SELECT a.*
+        FROM   adv0 a
+        LEFT   JOIN rsz t
+          ON   a.area = 'BUFFER_CACHE'
+         AND   t.dbid = a.dbid AND t.instance_number = a.instance_number AND t.snap_id = a.snap_id
+        LEFT   JOIN rsz p
+          ON   a.area = 'BUFFER_CACHE'
+         AND   p.dbid = a.dbid AND p.instance_number = a.instance_number AND p.snap_id = a.prev_snap_id
+        WHERE  NVL(t.n_rsz - p.n_rsz, 0) = 0
      ),
      dbt AS (
         SELECT dbid, instance_number, snap_id, SUM(delta) AS dbtime_sec
@@ -782,6 +860,15 @@ LEFT   JOIN over_days o ON o.dbid = l.dbid AND o.instance_number = l.instance_nu
 --                  of 1 or more PRESSURE. CAPM_EVIDENCE writes the rows from
 --                  them and CAPM_VERDICT counts them, so the verdict reads
 --                  this view once.
+--   advisor_off    Y when the advisor is switched off: its rows of the latest
+--                  window snapshot that carries it are all OFF (the buffer
+--                  cache and PGA advisors write a status: STATISTICS_LEVEL
+--                  BASIC, db_cache_advice OFF), or, for PGA_TARGET,
+--                  pga_aggregate_target is 0. The SGA and shared pool
+--                  advisors write no status. CAPV_PARAMETER carries numeric
+--                  values only, so the string parameters are not read.
+--   pga_limit_bytes / sga_max_bytes  CAPM_INST's, for the verdict's notes on
+--                  a raise of pga_aggregate_target and sga_target.
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capm_area AS
 WITH def AS (
@@ -799,7 +886,8 @@ WITH def AS (
         CROSS  JOIN cap_cfg cfg
      ),
      src AS (
-        SELECT a.dbid, a.instance_number, a.area, COUNT(DISTINCT a.snap_id) AS n_adv_snaps
+        SELECT a.dbid, a.instance_number, a.area, COUNT(DISTINCT a.snap_id) AS n_adv_snaps,
+               MAX(a.advice_on) KEEP (DENSE_RANK LAST ORDER BY a.snap_id) AS last_on
         FROM   capm_adv_src a
         JOIN   capm_snap s
           ON   s.dbid = a.dbid AND s.instance_number = a.instance_number
@@ -894,71 +982,38 @@ SELECT i.dbid,
             AS VARCHAR2(10))                    AS shrink_dir,
        CAST(CASE WHEN f.reference_bytes IS NULL OR f.cur_overalloc IS NULL THEN NULL
                  WHEN f.cur_overalloc >= 1       THEN 'PRESSURE' ELSE 'NEUTRAL' END
-            AS VARCHAR2(10))                    AS overalloc_dir
+            AS VARCHAR2(10))                    AS overalloc_dir,
+       CAST(CASE WHEN s.last_on = 'N'
+                   OR (d.area = 'PGA_TARGET' AND i.pga_target_bytes = 0) THEN 'Y' ELSE 'N' END
+            AS VARCHAR2(1))                     AS advisor_off,
+       i.pga_limit_bytes,
+       i.sga_max_bytes
 FROM   capm_inst i
 CROSS  JOIN def d
 LEFT   JOIN f   ON f.dbid = i.dbid AND f.instance_number = i.instance_number AND f.area = d.area
 LEFT   JOIN src s ON s.dbid = i.dbid AND s.instance_number = i.instance_number AND s.area = d.area;
 
 -- --------------------------------------------------------------------
--- CAPM_COMP -- the SGA component history as intervals, one row per (dbid,
--- instance_number, snap_id, component). CAPV_MEM_COMP carries a cumulative
--- operation counter and the type and mode of the last operation on every
--- snapshot. A component interval is two consecutive snapshots of one startup
--- that both list the component. 'SGA Target' and 'PGA Target' are targets,
--- not components, and are left out.
---   net       the change of current_size over the interval, NULL on the
---             component's first snapshot of a startup.
---   ops       the operation counter's increment (0 on a reset), NULL there
---             too.
---   is_pool   Y for the DEFAULT buffer cache and the shared pool, the two
---             pools ASMM trades memory between.
---   end_time / in_win  CAPM_SNAP's, for the snapshot the interval ends on.
--- Only startups that reach the window are read (CAPM_SNAP.seg_in_win).
--- --------------------------------------------------------------------
-CREATE OR REPLACE VIEW capm_comp AS
-WITH mc AS (
-        SELECT m.dbid, m.instance_number, m.snap_id, m.component, m.current_size,
-               m.oper_count, m.last_oper_type, m.last_oper_mode, s.end_time, s.in_win,
-               LAG(m.current_size) OVER (PARTITION BY m.dbid, m.instance_number, s.startup_time,
-                                                      m.component
-                                         ORDER BY m.snap_id) AS prev_size,
-               LAG(m.oper_count)   OVER (PARTITION BY m.dbid, m.instance_number, s.startup_time,
-                                                      m.component
-                                         ORDER BY m.snap_id) AS prev_ops
-        FROM   capv_mem_comp m
-        JOIN   capm_snap s
-          ON   s.dbid = m.dbid AND s.instance_number = m.instance_number
-         AND   s.snap_id = m.snap_id
-        WHERE  m.component NOT IN ('SGA Target', 'PGA Target')
-          AND  s.seg_in_win = 'Y'
-     )
-SELECT mc.dbid,
-       mc.instance_number,
-       mc.snap_id,
-       mc.component,
-       mc.end_time,
-       mc.in_win,
-       CAST(CASE WHEN mc.component IN ('DEFAULT buffer cache', 'shared pool') THEN 'Y' ELSE 'N' END
-            AS VARCHAR2(1))                      AS is_pool,
-       mc.current_size,
-       mc.last_oper_type,
-       mc.last_oper_mode,
-       mc.current_size - mc.prev_size           AS net,
-       GREATEST(mc.oper_count - mc.prev_ops, 0) AS ops
-FROM   mc;
-
--- --------------------------------------------------------------------
 -- CAPM_SGA_BALANCE -- how the instance moved memory between the SGA pools
 -- in the window, one row per instance of CAPM_INST. Read from the component
 -- intervals (CAPM_COMP) that end in the window.
+--   Only the instance's own operations count as resize activity: an interval
+--   whose last operation was DEFERRED or IMMEDIATE (auto). A MANUAL one is
+--   the DBA's, STATIC means never resized. The last operation's mode is all
+--   the component history keeps, so an interval counts as a whole.
 --   n_days              distinct days with a component row in the window.
---   n_ops / ops_per_day operations of every SGA component, and per n_days.
---   n_reversals         over the buffer cache and the shared pool: a net
+--   n_ops / ops_per_day resizes in the window, and per n_days. Per interval
+--                       the largest operation count of one component: a
+--                       move takes memory from one component and gives it
+--                       to another, two operations, and counts once.
+--   n_reversals         per pool (the buffer cache, the shared pool): a net
 --                       move whose sign differs from the pool's previous net
 --                       move in the window, plus every interval with
---                       operations and no net change.
---   cache_grows         intervals in which the DEFAULT buffer cache rose.
+--                       operations and no net change. The larger of the two
+--                       pools' counts: ASMM moves the two as mirror images,
+--                       so one swing turns both, and counts once.
+--   cache_grows         intervals in which the instance grew the DEFAULT
+--                       buffer cache.
 --   shpool_forced_grows intervals in which the shared pool rose and its last
 --                       operation was IMMEDIATE (forced, to avoid an
 --                       allocation failure).
@@ -981,69 +1036,76 @@ FROM   mc;
 CREATE OR REPLACE VIEW capm_sga_balance AS
 WITH iv AS (
         SELECT dbid, instance_number, snap_id, component, current_size, last_oper_mode,
-               end_time, is_pool, net, ops
+               end_time, is_pool, net, ops,
+               CASE WHEN last_oper_mode IN ('DEFERRED', 'IMMEDIATE') THEN 'Y' ELSE 'N' END AS auto
         FROM   capm_comp
         WHERE  in_win = 'Y'
      ),
      mv AS (
-        SELECT dbid, instance_number, SIGN(net) AS sgn,
+        SELECT dbid, instance_number, component, SIGN(net) AS sgn,
                LAG(SIGN(net)) OVER (PARTITION BY dbid, instance_number, component
                                     ORDER BY snap_id) AS prev_sgn
         FROM   iv
-        WHERE  is_pool = 'Y' AND net <> 0
+        WHERE  is_pool = 'Y' AND net <> 0 AND auto = 'Y'
      ),
      rev AS (
-        SELECT dbid, instance_number, COUNT(*) AS n_turns
+        SELECT dbid, instance_number, component, COUNT(*) AS n_turns
         FROM   mv
         WHERE  sgn <> prev_sgn
-        GROUP  BY dbid, instance_number
+        GROUP  BY dbid, instance_number, component
      ),
      tot AS (
         SELECT dbid, instance_number,
                COUNT(DISTINCT TRUNC(end_time))                         AS n_days,
-               NVL(SUM(ops), 0)                                        AS n_ops,
-               COUNT(DISTINCT CASE WHEN net > 0 AND last_oper_mode = 'IMMEDIATE'
-                                   THEN snap_id END)                   AS sga_forced_grows,
-               MAX(CASE WHEN net > 0 AND last_oper_mode = 'IMMEDIATE' THEN end_time END) AS sga_forced_at
-        FROM   iv
+               NVL(SUM(ivl_ops), 0)                                    AS n_ops,
+               COUNT(forced)                                           AS sga_forced_grows,
+               MAX(CASE WHEN forced = 1 THEN end_time END)             AS sga_forced_at
+        FROM  ( SELECT dbid, instance_number, snap_id, MAX(end_time) AS end_time,
+                       MAX(CASE WHEN auto = 'Y' THEN ops END)          AS ivl_ops,
+                       MAX(CASE WHEN net > 0 AND last_oper_mode = 'IMMEDIATE' THEN 1 END) AS forced
+                FROM   iv
+                GROUP  BY dbid, instance_number, snap_id )
         GROUP  BY dbid, instance_number
      ),
      pool AS (
         SELECT dbid, instance_number, component,
                COUNT(CASE WHEN net > 0 THEN 1 END)                                 AS n_grows,
+               COUNT(CASE WHEN net > 0 AND auto = 'Y' THEN 1 END)                  AS n_auto_grows,
                COUNT(CASE WHEN net > 0 AND last_oper_mode = 'IMMEDIATE' THEN 1 END) AS n_forced,
-               COUNT(CASE WHEN ops > 0 AND net = 0 THEN 1 END)                     AS n_flat_ops,
+               COUNT(CASE WHEN ops > 0 AND net = 0 AND auto = 'Y' THEN 1 END)      AS n_flat_ops,
                MAX(current_size)                                                   AS max_bytes,
                MIN(current_size)                                                   AS min_bytes,
                MAX(current_size) KEEP (DENSE_RANK LAST ORDER BY snap_id)           AS now_bytes,
                MAX(current_size)
                - MAX(current_size) KEEP (DENSE_RANK LAST ORDER BY snap_id)         AS drop_bytes,
-               MAX(CASE WHEN net > 0 THEN end_time END)                            AS grow_at,
+               MAX(CASE WHEN net > 0 AND auto = 'Y' THEN end_time END)             AS grow_at,
                MAX(CASE WHEN net > 0 AND last_oper_mode = 'IMMEDIATE' THEN end_time END) AS forced_at
         FROM   iv
         WHERE  is_pool = 'Y'
         GROUP  BY dbid, instance_number, component
      ),
      pv AS (
-        SELECT dbid, instance_number,
-               SUM(n_flat_ops)                                                      AS n_flat_ops,
-               MAX(CASE WHEN component = 'DEFAULT buffer cache' THEN n_grows END)   AS cache_grows,
-               MAX(CASE WHEN component = 'DEFAULT buffer cache' THEN grow_at END)   AS cache_grow_at,
-               MAX(CASE WHEN component = 'DEFAULT buffer cache' THEN now_bytes END) AS cache_bytes,
-               MAX(CASE WHEN component = 'DEFAULT buffer cache' THEN max_bytes END) AS cache_max_bytes,
-               MAX(CASE WHEN component = 'DEFAULT buffer cache' THEN min_bytes END) AS cache_min_bytes,
-               MAX(CASE WHEN component = 'shared pool' THEN n_forced END)           AS shpool_forced_grows,
-               MAX(CASE WHEN component = 'shared pool' THEN forced_at END)          AS shpool_forced_at,
-               MAX(CASE WHEN component = 'shared pool' THEN now_bytes END)          AS shpool_bytes,
-               MAX(CASE WHEN component = 'shared pool' THEN max_bytes END)          AS shpool_max_bytes,
-               MAX(CASE WHEN component = 'shared pool' THEN min_bytes END)          AS shpool_min_bytes,
-               MAX(drop_bytes)                                                      AS shift_bytes,
-               MIN(component) KEEP (DENSE_RANK LAST ORDER BY drop_bytes)            AS shift_pool,
-               MAX(n_grows)                                                         AS floor_grows,
-               MAX(component) KEEP (DENSE_RANK LAST ORDER BY n_grows, component)    AS floor_pool,
-               MAX(max_bytes) KEEP (DENSE_RANK LAST ORDER BY n_grows, component)    AS floor_bytes
-        FROM   pool
-        GROUP  BY dbid, instance_number
+        SELECT p.dbid, p.instance_number,
+               MAX(p.n_flat_ops + NVL(r.n_turns, 0))                                    AS n_reversals,
+               MAX(CASE WHEN p.component = 'DEFAULT buffer cache' THEN p.n_auto_grows END) AS cache_grows,
+               MAX(CASE WHEN p.component = 'DEFAULT buffer cache' THEN p.grow_at END)   AS cache_grow_at,
+               MAX(CASE WHEN p.component = 'DEFAULT buffer cache' THEN p.now_bytes END) AS cache_bytes,
+               MAX(CASE WHEN p.component = 'DEFAULT buffer cache' THEN p.max_bytes END) AS cache_max_bytes,
+               MAX(CASE WHEN p.component = 'DEFAULT buffer cache' THEN p.min_bytes END) AS cache_min_bytes,
+               MAX(CASE WHEN p.component = 'shared pool' THEN p.n_forced END)           AS shpool_forced_grows,
+               MAX(CASE WHEN p.component = 'shared pool' THEN p.forced_at END)          AS shpool_forced_at,
+               MAX(CASE WHEN p.component = 'shared pool' THEN p.now_bytes END)          AS shpool_bytes,
+               MAX(CASE WHEN p.component = 'shared pool' THEN p.max_bytes END)          AS shpool_max_bytes,
+               MAX(CASE WHEN p.component = 'shared pool' THEN p.min_bytes END)          AS shpool_min_bytes,
+               MAX(p.drop_bytes)                                                        AS shift_bytes,
+               MIN(p.component) KEEP (DENSE_RANK LAST ORDER BY p.drop_bytes)            AS shift_pool,
+               MAX(p.n_grows)                                                           AS floor_grows,
+               MAX(p.component) KEEP (DENSE_RANK LAST ORDER BY p.n_grows, p.component)  AS floor_pool,
+               MAX(p.max_bytes) KEEP (DENSE_RANK LAST ORDER BY p.n_grows, p.component)  AS floor_bytes
+        FROM   pool p
+        LEFT   JOIN rev r
+          ON   r.dbid = p.dbid AND r.instance_number = p.instance_number AND r.component = p.component
+        GROUP  BY p.dbid, p.instance_number
      )
 SELECT i.dbid,
        i.con_dbid,
@@ -1055,7 +1117,7 @@ SELECT i.dbid,
        i.sga_target_bytes,
        t.n_ops,
        t.n_ops / NULLIF(t.n_days, 0)            AS ops_per_day,
-       CASE WHEN t.dbid IS NOT NULL THEN NVL(r.n_turns, 0) + NVL(p.n_flat_ops, 0) END AS n_reversals,
+       CASE WHEN t.dbid IS NOT NULL THEN NVL(p.n_reversals, 0) END AS n_reversals,
        p.cache_grows,
        p.cache_grow_at,
        p.shpool_forced_grows,
@@ -1078,8 +1140,7 @@ SELECT i.dbid,
        CAST(CASE WHEN p.shift_bytes > 0 THEN p.shift_pool END AS VARCHAR2(64)) AS shift_pool
 FROM   capm_inst i
 LEFT   JOIN tot t ON t.dbid = i.dbid AND t.instance_number = i.instance_number
-LEFT   JOIN pv  p ON p.dbid = i.dbid AND p.instance_number = i.instance_number
-LEFT   JOIN rev r ON r.dbid = i.dbid AND r.instance_number = i.instance_number;
+LEFT   JOIN pv  p ON p.dbid = i.dbid AND p.instance_number = i.instance_number;
 
 -- --------------------------------------------------------------------
 -- CAPM_EVIDENCE -- one row per signal of every area.
@@ -1088,7 +1149,9 @@ LEFT   JOIN rev r ON r.dbid = i.dbid AND r.instance_number = i.instance_number;
 --                      CONTEXT (shown, never decides a grade).
 --   value / unit       the measured number: PCT, PTS (cache hit percentage
 --                      points), COUNT or PER_DAY. PCT and PTS are rounded to
---                      4 decimals, the PGA_LIMIT percentages to 2.
+--                      4 decimals. The PGA_LIMIT percentages are cut to 2
+--                      (TRUNC), and their direction is judged on the exact
+--                      percentage, so 89.996% reads 89.99, NEUTRAL.
 --   threshold          what it is compared with, in the same unit; NULL for
 --                      a signal that is never compared.
 --   direction          PRESSURE when the signal argues for more memory,
@@ -1133,15 +1196,17 @@ LEFT   JOIN rev r ON r.dbid = i.dbid AND r.instance_number = i.instance_number;
 --   SHPOOL_ROWCACHE_MISS_PCT   dictionary cache getmisses / gets.
 -- Each is PRESSURE at or above its knob (a COUNT at 1 or more).
 --
--- Rows from CAPM_SGA_BALANCE: CACHE_GROWS, SHPOOL_FORCED_GROWS and
--- SGA_FORCED_GROWS (SYMPTOM, PRESSURE at 1 or more), SGA_RESIZE_OPS_DAY,
+-- Rows from CAPM_SGA_BALANCE: SHPOOL_FORCED_GROWS and SGA_FORCED_GROWS
+-- (SYMPTOM, PRESSURE at 1 or more), CACHE_GROWS (CONTEXT: under ASMM the
+-- instance grows the cache on the advice of the same advisor whose estimate
+-- is the ADVISOR signal, so a grow is no observed symptom), SGA_RESIZE_OPS_DAY,
 -- SGA_RESIZE_REVERSALS and SGA_POOL_SHIFT_PCT (area SGA_BALANCE, PRESSURE
 -- at their knobs; the shift only while sga_target is known and above zero).
 -- The shift sentence gives its four sizes in one unit, GiB when all reach 1.
 -- SGA_POOLS_PRESSED counts the areas BUFFER_CACHE and SHARED_POOL that have
 -- a SYMPTOM row in PRESSURE; PRESSURE at 2.
 --
--- CONTEXT rows, samples of the window:
+-- CONTEXT rows, samples of the window (and CACHE_GROWS above):
 --   PGA_AUTO_SHARE_MIN_PCT  the smallest 'aggregate PGA auto target' /
 --       'aggregate PGA target parameter'. Always NEUTRAL.
 --   SHPOOL_FREE_MIN_PCT   the smallest shared pool 'free memory' / shared
@@ -1165,9 +1230,9 @@ WITH inst AS (
      lim_ev AS (
         SELECT p.dbid, p.instance_number,
                'PGA_LIMIT' AS area, p.signal, 'USAGE' AS kind,
-               ROUND(100 * p.peak_bytes / p.limit_bytes, 2) AS value,
+               TRUNC(100 * p.peak_bytes / p.limit_bytes, 2) AS value,
                'PCT' AS unit, cfg.mem_pga_limit_pct AS threshold,
-               CASE WHEN ROUND(100 * p.peak_bytes / p.limit_bytes, 2) >= cfg.mem_pga_limit_pct
+               CASE WHEN 100 * p.peak_bytes / p.limit_bytes >= cfg.mem_pga_limit_pct
                     THEN 'PRESSURE' ELSE 'NEUTRAL' END AS direction,
                p.peak_time AS observed_at,
                p.lead
@@ -1372,16 +1437,16 @@ WITH inst AS (
                DECODE(k.n, 1, 'CACHE_GROWS', 2, 'SHPOOL_FORCED_GROWS', 3, 'SGA_FORCED_GROWS',
                            4, 'SGA_RESIZE_OPS_DAY', 5, 'SGA_RESIZE_REVERSALS',
                               'SGA_POOL_SHIFT_PCT') AS signal,
-               'SYMPTOM' AS kind,
+               DECODE(k.n, 1, 'CONTEXT', 'SYMPTOM') AS kind,
                DECODE(k.n, 1, b.cache_grows, 2, b.shpool_forced_grows, 3, b.sga_forced_grows,
                            4, ROUND(b.ops_per_day, 4), 5, b.n_reversals,
                               ROUND(b.shift_pct, 4)) AS value,
                DECODE(k.n, 4, 'PER_DAY', 6, 'PCT', 'COUNT') AS unit,
-               DECODE(k.n, 4, b.mem_resize_ops_day, 5, b.mem_resize_reversals,
-                           6, b.mem_shift_pct, 1) AS threshold,
+               DECODE(k.n, 1, CAST(NULL AS NUMBER), 4, b.mem_resize_ops_day,
+                           5, b.mem_resize_reversals, 6, b.mem_shift_pct, 1) AS threshold,
                NVL(DECODE(k.n, 1, b.cache_grow_at, 2, b.shpool_forced_at, 3, b.sga_forced_at),
                    b.window_end) AS observed_at,
-               DECODE(k.n, 1, 'The instance grew the buffer cache in ',
+               DECODE(k.n, 1, 'The instance grew the buffer cache on its own in ',
                            2, 'The shared pool was grown by force (IMMEDIATE) in ',
                            3, 'An SGA component was grown by force (IMMEDIATE) in ',
                            4, 'The SGA components were resized ',
@@ -1528,15 +1593,26 @@ FROM   ev e;
 --     amm        mem_mode AMM
 --     manual     mem_mode MANUAL, on SGA_TOTAL and SGA_BALANCE
 --     thin       the advisor's coverage is under mem_min_uptime_hours
+--     off        the advisor was off at its latest snapshot (CAPM_AREA
+--                advisor_off): ADVISOR_OFF, whatever else the window shows
 --     adv_p      an ADVISOR row in PRESSURE     sym_p  a SYMPTOM row in PRESSURE
 --     any_p      a row of any kind in PRESSURE  slack  an ADVISOR row in SLACK
 --     churn_p    SGA_BALANCE: the operations or the reversals row in PRESSURE
 --     shift_p    SGA_BALANCE: the pool shift row in PRESSURE
 --     days_ok    enough sampled days (mem_shrink_min_days; PGA_LIMIT:
 --                mem_min_days)
+--     days_min   at least mem_min_days sampled days: an advisor area is
+--                UNDERSIZED only then, else OK / GROW_UNPROVEN
+--     floor      BUFFER_CACHE or SHARED_POOL under ASMM, where the size
+--                parameter is a floor: slack there is POOL_SLACK_ASMM,
+--                OVERSIZED without a suggestion (lowering a floor frees
+--                nothing; the SGA_TOTAL verdict owns the shrink)
 --     no_limit   PGA_LIMIT: pga_aggregate_limit is 0
 --   CONTEXT rows never decide a grade: no flag reads them alone, and none is
 --   ever PRESSURE.
+--   A rule row also says whether the grade suggests a size (sugg UP: the
+--   area's grow size, DOWN: its shrink size, NULL: none) and whether the
+--   row names the parameter (names_param).
 --   CAPM_AREA is read once (ar), for the facts and for the ADVISOR signals,
 --   which are counted from its three directions. The other kinds come from
 --   CAPM_EVIDENCE under kind <> 'ADVISOR', a filter that takes the advisor
@@ -1549,7 +1625,11 @@ FROM   ev e;
 --                      in whole MiB, the size that puts the larger peak at
 --                      mem_pga_limit_pct percent, capped at mem_max_step
 --                      times the limit; an advisor area CAPM_AREA.grow_bytes.
---                      OVERSIZED: CAPM_AREA.slack_bytes. THRASHING:
+--                      The suggestion is always above the current
+--                      pga_aggregate_limit, and pressure is judged on the
+--                      unrounded peak percent.
+--                      OVERSIZED: CAPM_AREA.slack_bytes (not under
+--                      POOL_SLACK_ASMM). THRASHING:
 --                      CAPM_SGA_BALANCE.floor_bytes, a floor for floor_pool.
 --                      DRIFTING: none. The answer to a drift is the SGA_TOTAL
 --                      verdict, or a floor the DBA sets knowingly.
@@ -1576,6 +1656,15 @@ FROM   ev e;
 --   n_evidence / n_pressure  the area's CAPM_EVIDENCE rows, and how many of
 --                      them are PRESSURE.
 --   n_days             the area's sampled days in the window.
+--   limit_raise_bytes  PGA_TARGET rows that raise the target: twice the
+--                      suggested target when that passes the current
+--                      pga_aggregate_limit. The limit defaults to the
+--                      greater of 2 GB, twice the target and 3 MB per
+--                      process, so a limit set explicitly must rise with
+--                      it. exceeds_host_ram then counts this size.
+--   exceeds_sga_max    SGA_TOTAL rows that raise sga_target: Y when the
+--                      suggestion passes sga_max_size (raising that takes
+--                      a restart), N when not, NULL without sga_max_size.
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capm_verdict AS
 WITH ar AS (
@@ -1612,18 +1701,23 @@ WITH ar AS (
         SELECT 'LIMIT' AS cls, l.dbid, l.con_dbid, l.instance_number, 'PGA_LIMIT' AS area,
                l.mem_mode, l.window_start, l.window_end, l.n_days,
                l.limit_bytes AS current_bytes,
-               LEAST(CEIL(GREATEST(NVL(l.hwm_peak_bytes, l.sampled_peak_bytes),
-                                   NVL(l.sampled_peak_bytes, l.hwm_peak_bytes))
-                          * 100 / cfg.mem_pga_limit_pct / 1048576),
-                     FLOOR(l.limit_bytes * cfg.mem_max_step / 1048576)) * 1048576 AS up_bytes,
+               GREATEST(LEAST(CEIL(GREATEST(NVL(l.hwm_peak_bytes, l.sampled_peak_bytes),
+                                            NVL(l.sampled_peak_bytes, l.hwm_peak_bytes))
+                                   * 100 / cfg.mem_pga_limit_pct / 1048576),
+                              FLOOR(l.limit_bytes * cfg.mem_max_step / 1048576)),
+                        FLOOR(l.limit_bytes / 1048576) + 1) * 1048576 AS up_bytes,
                CAST(NULL AS NUMBER) AS down_bytes,
                'pga_aggregate_limit' AS param,
                CASE WHEN l.n_days = 0 THEN 'N' ELSE 'Y' END                AS collected,
-               'N' AS manual, 'N' AS thin,
+               'N' AS manual, 'N' AS thin, 'N' AS off,
                CASE WHEN l.n_days < cfg.mem_min_days THEN 'N' ELSE 'Y' END AS days_ok,
+               CASE WHEN l.n_days < cfg.mem_min_days THEN 'N' ELSE 'Y' END AS days_min,
+               'N' AS floor,
                CASE WHEN l.limit_bytes IS NULL THEN 'Y' ELSE 'N' END       AS no_limit,
                'Y' AS ram_flag, NVL(l.sga_bytes, 0) AS other_bytes, l.host_ram_bytes,
-               CAST(NULL AS NUMBER) AS pools_bytes
+               CAST(NULL AS NUMBER) AS pools_bytes,
+               CAST(NULL AS NUMBER) AS pga_limit_bytes,
+               CAST(NULL AS NUMBER) AS sga_max_bytes
         FROM   capm_pga_limit l
         CROSS  JOIN cap_cfg cfg
         UNION  ALL
@@ -1633,14 +1727,20 @@ WITH ar AS (
                CASE WHEN a.n_adv_snaps = 0 THEN 'N' ELSE 'Y' END,
                CASE WHEN a.mem_mode = 'MANUAL' AND a.area = 'SGA_TOTAL' THEN 'Y' ELSE 'N' END,
                a.advisor_thin,
+               a.advisor_off,
                CASE WHEN a.n_days < cfg.mem_shrink_min_days THEN 'N' ELSE 'Y' END,
+               CASE WHEN a.n_days < cfg.mem_min_days THEN 'N' ELSE 'Y' END,
+               CASE WHEN a.mem_mode = 'ASMM' AND a.area IN ('BUFFER_CACHE', 'SHARED_POOL')
+                    THEN 'Y' ELSE 'N' END,
                'N',
                CASE WHEN a.area IN ('PGA_TARGET', 'SGA_TOTAL') THEN 'Y' ELSE 'N' END,
                CASE a.area WHEN 'PGA_TARGET' THEN NVL(a.sga_bytes, 0)
                            ELSE NVL(a.pga_target_bytes, 0) END,
                a.host_ram_bytes,
                CASE WHEN a.mem_mode = 'ASMM' AND a.area IN ('BUFFER_CACHE', 'SHARED_POOL')
-                    THEN b.cache_bytes + b.shpool_bytes END
+                    THEN b.cache_bytes + b.shpool_bytes END,
+               CASE WHEN a.area = 'PGA_TARGET' THEN a.pga_limit_bytes END,
+               CASE WHEN a.area = 'SGA_TOTAL'  THEN a.sga_max_bytes END
         FROM   ar a
         CROSS  JOIN cap_cfg cfg
         LEFT   JOIN bal b
@@ -1651,39 +1751,44 @@ WITH ar AS (
                b.sga_target_bytes, b.floor_bytes, NULL, b.floor_param,
                CASE WHEN b.n_days = 0 THEN 'N' ELSE 'Y' END,
                CASE WHEN b.mem_mode = 'MANUAL' THEN 'Y' ELSE 'N' END,
-               'N', 'Y', 'N', 'N', 0, NULL, NULL
+               'N', 'N', 'Y', 'Y', 'N', 'N', 'N', 0, NULL, NULL, NULL, NULL
         FROM   bal b
      ),
      rule AS (
-        SELECT 'ADVISOR' AS cls, 1 AS n, 'INSUFFICIENT_EVIDENCE' AS grade, 'NOT_COLLECTED' AS reason,
-               'N' AS collected, CAST(NULL AS VARCHAR2(1)) AS amm, CAST(NULL AS VARCHAR2(1)) AS manual,
-               CAST(NULL AS VARCHAR2(1)) AS thin, CAST(NULL AS VARCHAR2(1)) AS adv_p,
+        SELECT 'ADVISOR' AS cls, 1 AS n, 'INSUFFICIENT_EVIDENCE' AS grade, 'ADVISOR_OFF' AS reason,
+               CAST(NULL AS VARCHAR2(1)) AS collected, 'N' AS amm, CAST(NULL AS VARCHAR2(1)) AS manual,
+               CAST(NULL AS VARCHAR2(1)) AS thin, 'Y' AS off, CAST(NULL AS VARCHAR2(1)) AS adv_p,
                CAST(NULL AS VARCHAR2(1)) AS sym_p, CAST(NULL AS VARCHAR2(1)) AS any_p,
                CAST(NULL AS VARCHAR2(1)) AS slack, CAST(NULL AS VARCHAR2(1)) AS days_ok,
+               CAST(NULL AS VARCHAR2(1)) AS days_min, CAST(NULL AS VARCHAR2(1)) AS floor,
                CAST(NULL AS VARCHAR2(1)) AS no_limit, CAST(NULL AS VARCHAR2(1)) AS churn_p,
-               CAST(NULL AS VARCHAR2(1)) AS shift_p FROM dual
-        --                           cls        n   grade                    reason                 coll  amm   man   thin  advp  symp  anyp  slack days  nolim churn shift
-        UNION ALL SELECT 'ADVISOR',  2, 'INSUFFICIENT_EVIDENCE', 'AMM',                 NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'ADVISOR',  3, 'INSUFFICIENT_EVIDENCE', 'MANUAL_SIZING',       NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'ADVISOR',  4, 'INSUFFICIENT_EVIDENCE', 'ADVISOR_THIN',        NULL, NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'ADVISOR',  5, 'UNDERSIZED',            'ADVISOR_AND_SYMPTOM', NULL, NULL, NULL, NULL, 'Y',  'Y',  NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'ADVISOR',  6, 'OK',                    'ADVISOR_ONLY',        NULL, NULL, NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'ADVISOR',  7, 'OK',                    'SYMPTOM_ONLY',        NULL, NULL, NULL, NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'ADVISOR',  8, 'OVERSIZED',             'SHRINK_COSTS_LITTLE', NULL, NULL, NULL, NULL, NULL, NULL, 'N',  'Y',  'Y',  NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'ADVISOR',  9, 'OK',                    'SHRINK_UNPROVEN',     NULL, NULL, NULL, NULL, NULL, NULL, 'N',  'Y',  NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'ADVISOR', 10, 'OK',                    'SIZED_RIGHT',         NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'BALANCE',  1, 'INSUFFICIENT_EVIDENCE', 'NOT_COLLECTED',       'N',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'BALANCE',  2, 'INSUFFICIENT_EVIDENCE', 'AMM',                 NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'BALANCE',  3, 'INSUFFICIENT_EVIDENCE', 'MANUAL_SIZING',       NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'BALANCE',  4, 'THRASHING',             'RESIZE_CHURN',        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Y',  NULL FROM dual
-        UNION ALL SELECT 'BALANCE',  5, 'DRIFTING',              'ONE_WAY_SHIFT',       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Y'  FROM dual
-        UNION ALL SELECT 'BALANCE',  6, 'OK',                    'STABLE',              NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'LIMIT',    1, 'INSUFFICIENT_EVIDENCE', 'NOT_COLLECTED',       'N',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'LIMIT',    2, 'INSUFFICIENT_EVIDENCE', 'AMM',                 NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'LIMIT',    3, 'OK',                    'NO_LIMIT',            NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Y',  NULL, NULL FROM dual
-        UNION ALL SELECT 'LIMIT',    4, 'UNDERSIZED',            'PEAK_NEAR_LIMIT',     NULL, NULL, NULL, NULL, NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'LIMIT',    5, 'INSUFFICIENT_EVIDENCE', 'WINDOW_TOO_SHORT',    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'N',  NULL, NULL, NULL FROM dual
-        UNION ALL SELECT 'LIMIT',    6, 'OK',                    'PEAK_BELOW_LIMIT',    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM dual
+               CAST(NULL AS VARCHAR2(1)) AS shift_p,
+               CAST(NULL AS VARCHAR2(4)) AS sugg, 'Y' AS names_param FROM dual
+        --                           cls        n   grade                    reason                 coll  amm   man   thin  off   advp  symp  anyp  slack days  dmin  floor nolim churn shift sugg    param
+        UNION ALL SELECT 'ADVISOR',  2, 'INSUFFICIENT_EVIDENCE', 'NOT_COLLECTED',       'N',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR',  3, 'INSUFFICIENT_EVIDENCE', 'AMM',                 NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR',  4, 'INSUFFICIENT_EVIDENCE', 'MANUAL_SIZING',       NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR',  5, 'INSUFFICIENT_EVIDENCE', 'ADVISOR_THIN',        NULL, NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR',  6, 'UNDERSIZED',            'ADVISOR_AND_SYMPTOM', NULL, NULL, NULL, NULL, NULL, 'Y',  'Y',  NULL, NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, 'UP',   'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR',  7, 'OK',                    'GROW_UNPROVEN',       NULL, NULL, NULL, NULL, NULL, 'Y',  'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR',  8, 'OK',                    'ADVISOR_ONLY',        NULL, NULL, NULL, NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR',  9, 'OK',                    'SYMPTOM_ONLY',        NULL, NULL, NULL, NULL, NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR', 10, 'OVERSIZED',             'POOL_SLACK_ASMM',     NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'N',  'Y',  'Y',  NULL, 'Y',  NULL, NULL, NULL, NULL,   'N' FROM dual
+        UNION ALL SELECT 'ADVISOR', 11, 'OVERSIZED',             'SHRINK_COSTS_LITTLE', NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'N',  'Y',  'Y',  NULL, NULL, NULL, NULL, NULL, 'DOWN', 'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR', 12, 'OK',                    'SHRINK_UNPROVEN',     NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'N',  'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'ADVISOR', 13, 'OK',                    'SIZED_RIGHT',         NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'BALANCE',  1, 'INSUFFICIENT_EVIDENCE', 'NOT_COLLECTED',       'N',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'N' FROM dual
+        UNION ALL SELECT 'BALANCE',  2, 'INSUFFICIENT_EVIDENCE', 'AMM',                 NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'N' FROM dual
+        UNION ALL SELECT 'BALANCE',  3, 'INSUFFICIENT_EVIDENCE', 'MANUAL_SIZING',       NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'N' FROM dual
+        UNION ALL SELECT 'BALANCE',  4, 'THRASHING',             'RESIZE_CHURN',        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Y',  NULL, 'UP',   'Y' FROM dual
+        UNION ALL SELECT 'BALANCE',  5, 'DRIFTING',              'ONE_WAY_SHIFT',       NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Y',  NULL,   'N' FROM dual
+        UNION ALL SELECT 'BALANCE',  6, 'OK',                    'STABLE',              NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'N' FROM dual
+        UNION ALL SELECT 'LIMIT',    1, 'INSUFFICIENT_EVIDENCE', 'NOT_COLLECTED',       'N',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'LIMIT',    2, 'INSUFFICIENT_EVIDENCE', 'AMM',                 NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'LIMIT',    3, 'OK',                    'NO_LIMIT',            NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Y',  NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'LIMIT',    4, 'UNDERSIZED',            'PEAK_NEAR_LIMIT',     NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'Y',  NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'UP',   'Y' FROM dual
+        UNION ALL SELECT 'LIMIT',    5, 'INSUFFICIENT_EVIDENCE', 'WINDOW_TOO_SHORT',    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 'N',  NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
+        UNION ALL SELECT 'LIMIT',    6, 'OK',                    'PEAK_BELOW_LIMIT',    NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,   'Y' FROM dual
      ),
      flagged AS (
         SELECT f.*,
@@ -1702,7 +1807,7 @@ WITH ar AS (
          AND   e.area = f.area
      ),
      decided AS (
-        SELECT f.*, r.grade, r.reason,
+        SELECT f.*, r.grade, r.reason, r.sugg, r.names_param,
                ROW_NUMBER() OVER (PARTITION BY f.dbid, f.instance_number, f.area ORDER BY r.n) AS rn
         FROM   flagged f
         JOIN   rule r
@@ -1711,22 +1816,30 @@ WITH ar AS (
          AND   (r.amm       IS NULL OR r.amm       = f.amm)
          AND   (r.manual    IS NULL OR r.manual    = f.manual)
          AND   (r.thin      IS NULL OR r.thin      = f.thin)
+         AND   (r.off       IS NULL OR r.off       = f.off)
          AND   (r.adv_p     IS NULL OR r.adv_p     = f.adv_p)
          AND   (r.sym_p     IS NULL OR r.sym_p     = f.sym_p)
          AND   (r.any_p     IS NULL OR r.any_p     = f.any_p)
          AND   (r.slack     IS NULL OR r.slack     = f.slack)
          AND   (r.days_ok   IS NULL OR r.days_ok   = f.days_ok)
+         AND   (r.days_min  IS NULL OR r.days_min  = f.days_min)
+         AND   (r.floor     IS NULL OR r.floor     = f.floor)
          AND   (r.no_limit  IS NULL OR r.no_limit  = f.no_limit)
          AND   (r.churn_p   IS NULL OR r.churn_p   = f.churn_p)
          AND   (r.shift_p   IS NULL OR r.shift_p   = f.shift_p)
      ),
      v AS (
         SELECT d.*,
-               CASE WHEN d.grade IN ('UNDERSIZED', 'THRASHING') THEN d.up_bytes
-                    WHEN d.grade = 'OVERSIZED'                  THEN d.down_bytes
-               END AS suggested_bytes
+               CASE d.sugg WHEN 'UP' THEN d.up_bytes WHEN 'DOWN' THEN d.down_bytes END AS suggested_bytes
         FROM   decided d
         WHERE  d.rn = 1
+     ),
+     v2 AS (
+        SELECT v.*,
+               CASE WHEN v.suggested_bytes > v.current_bytes AND v.pga_limit_bytes > 0
+                     AND 2 * v.suggested_bytes > v.pga_limit_bytes
+                    THEN 2 * v.suggested_bytes END AS limit_raise_bytes
+        FROM   v
      )
 SELECT v.dbid,
        v.con_dbid,
@@ -1738,7 +1851,7 @@ SELECT v.dbid,
        v.current_bytes,
        v.suggested_bytes,
        CAST(CASE WHEN v.ram_flag = 'Y' AND v.suggested_bytes IS NOT NULL AND v.host_ram_bytes > 0
-                 THEN CASE WHEN v.other_bytes + v.suggested_bytes
+                 THEN CASE WHEN v.other_bytes + NVL(v.limit_raise_bytes, v.suggested_bytes)
                                 > cfg.mem_host_ram_pct / 100 * v.host_ram_bytes
                            THEN 'Y' ELSE 'N' END
             END AS VARCHAR2(1))                 AS exceeds_host_ram,
@@ -1747,10 +1860,13 @@ SELECT v.dbid,
        v.window_start,
        v.window_end,
        v.n_days,
-       CAST(CASE WHEN v.cls = 'BALANCE' AND v.grade <> 'THRASHING' THEN NULL ELSE v.param END
-            AS VARCHAR2(30))                    AS suggested_param,
+       CAST(CASE WHEN v.names_param = 'Y' THEN v.param END AS VARCHAR2(30)) AS suggested_param,
        CAST(CASE WHEN v.suggested_bytes IS NOT NULL AND v.pools_bytes IS NOT NULL
                  THEN CASE WHEN v.suggested_bytes > v.pools_bytes THEN 'Y' ELSE 'N' END
-            END AS VARCHAR2(1))                 AS exceeds_sga
-FROM   v
+            END AS VARCHAR2(1))                 AS exceeds_sga,
+       v.limit_raise_bytes,
+       CAST(CASE WHEN v.suggested_bytes > v.current_bytes AND v.sga_max_bytes > 0
+                 THEN CASE WHEN v.suggested_bytes > v.sga_max_bytes THEN 'Y' ELSE 'N' END
+            END AS VARCHAR2(1))                 AS exceeds_sga_max
+FROM   v2 v
 CROSS  JOIN cap_cfg cfg;

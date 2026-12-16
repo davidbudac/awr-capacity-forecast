@@ -13,11 +13,14 @@ PROMPT    One row per instance and memory area, judged on the last &mem_win days
 PROMPT    database's newest snapshot (WINDOW; DAYS = days sampled in it). An uptime shorter than
 PROMPT    &mem_upt hours adds no advisor evidence (a cold cache distorts the estimates); its symptoms count.
 PROMPT    UNDERSIZED: the advisor estimates a material gain at a larger size AND a pressure symptom
-PROMPT    was observed. Either one alone grades OK, and the reason names it. The PGA limit has no
-PROMPT    advisor: it is UNDERSIZED when a window peak reached &mem_plim% of pga_aggregate_limit.
+PROMPT    was observed, over at least &mem_mind sampled days. Either one alone, or fewer days, grades
+PROMPT    OK, and the reason names it. The PGA limit has no advisor: it is UNDERSIZED when a window
+PROMPT    peak reached &mem_plim% of pga_aggregate_limit.
 PROMPT    OVERSIZED: the advisor estimates almost no cost at a smaller size, no pressure was observed,
-PROMPT    and at least &mem_shrd days were sampled. OK: no change advised. INSUFFICIENT_EVIDENCE: the
-PROMPT    reason says what is missing (advisor history, AMM, memory history, &mem_mind sampled days).
+PROMPT    and at least &mem_shrd days were sampled. Under ASMM a buffer cache or shared pool reads
+PROMPT    OVERSIZED with no suggestion: its parameter is a floor, and the SGA total verdict owns the
+PROMPT    shrink. OK: no change advised. INSUFFICIENT_EVIDENCE: the reason says what is missing
+PROMPT    (advisor history, an advisor switched off, AMM, memory history, &mem_mind sampled days).
 PROMPT    SGA balance: THRASHING = ASMM keeps moving memory between the buffer cache and the shared
 PROMPT    pool, DRIFTING = it squeezed one pool in favour of the other. MODE: ASMM, AMM or MANUAL.
 PROMPT    SUGGESTED: a size the advisor evaluated (PGA limit: the size that puts the peak at &mem_plim%),
@@ -29,6 +32,9 @@ PROMPT    HOST = Y: the suggestion plus the rest of the instance passes &mem_hos
 PROMPT    memory (empty: unknown, or nothing suggested). Other instances on the same host are not seen.
 PROMPT    SGA = Y: the buffer cache or shared pool floor is more than the two pools hold together now,
 PROMPT    so it cannot fit in sga_target: raise sga_target first.
+PROMPT    The verdict sentence also says when a larger PGA target needs a larger pga_aggregate_limit
+PROMPT    (twice the target, if the limit is set explicitly), and when a larger sga_target passes
+PROMPT    sga_max_size, which takes a restart.
 PROMPT    Advice only: the suite never changes a parameter, and memory verdicts raise no alert.
 
 COLUMN db_pdb          FORMAT A20      HEADING 'DB/PDB'

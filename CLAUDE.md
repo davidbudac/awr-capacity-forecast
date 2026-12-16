@@ -362,7 +362,8 @@ stubs, typed constants because `CAST(NULL)` join keys raised ORA-07445 on
 19.27; a PARAMETER table with the five memory parameters only). Its memory
 chapter (M26.4) fills PGASTAT and the ten memory tables: ASMM on a 128 GiB
 host, sga_target 48 GiB, PGA target 10 / limit 20 GiB; PGA_TARGET UNDERSIZED
-(14 GiB), SGA_TOTAL and BUFFER_CACHE OVERSIZED (42 and 30 GiB), the rest OK,
+(14 GiB), SGA_TOTAL OVERSIZED (42 GiB), BUFFER_CACHE OVERSIZED /
+POOL_SLACK_ASMM (no suggestion), the rest OK,
 one deferred 1 GiB move from the cache to the shared pool on the release
 day, and a PGA_ALLOC_GB series with no alert. Three more chapters (U20), all
 in SHOP_PDB, closed forms in the file's header. I/O: `IOPS` = the business
@@ -758,7 +759,8 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   ROUND(window DB time / 6000) seconds: an increment of a x u an interval is
   a percent of DB time. Shipped knobs: PGA_TARGET UNDERSIZED (best gain 10
   points at 2 GiB, knee 1.5 GiB, no over-allocation from 1.75 GiB: suggested
-  1792 MiB), BUFFER_CACHE OVERSIZED (1536 MiB loses 0.45%), SHARED_POOL OK /
+  1792 MiB, so pga_aggregate_limit 3584 MiB), BUFFER_CACHE OVERSIZED /
+  POOL_SLACK_ASMM (1536 MiB loses 0.45%; no suggestion), SHARED_POOL OK /
   ADVISOR_ONLY (gain 1.5%, waits 0.04%), SGA_TOTAL OK / SIZED_RIGHT,
   SGA_BALANCE OK / STABLE. `over allocation count` has no row until its
   first use in a startup and then only on the 18:00 snapshots: 30 in the
@@ -1071,7 +1073,21 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   `current_bytes` / `reference_bytes`. Time `capm_advice`, `capm_area` AND
   `capm_verdict` after any change here (`test/mem_timing.sql`); the plans
   differ.
-- **`exceeds_sga`** (CAPM_VERDICT, last column): a BUFFER_CACHE or
+- **Verdict fixes (U6).** Under ASMM a BUFFER_CACHE / SHARED_POOL with
+  slack is OVERSIZED / POOL_SLACK_ASMM: no suggestion, no parameter, not
+  actionable (the parameter is a floor; SGA_TOTAL owns the shrink).
+  UNDERSIZED needs `mem_min_days` (else OK / GROW_UNPROVEN). ADVISOR_OFF
+  (first rule outside AMM) when the cache or PGA advisor's latest rows are
+  OFF or pga_aggregate_target is 0: CAPV_PARAMETER has numbers only, so
+  STATISTICS_LEVEL / db_cache_advice are not read. A PGA_TARGET raise
+  carries `limit_raise_bytes` (2 x the suggestion when above the limit;
+  the host check counts it), an SGA_TOTAL raise `exceeds_sga_max`. Resize
+  churn counts DEFERRED / IMMEDIATE intervals only, a move once (per
+  interval the most ops of one component) and a swing once (the larger
+  pool's reversals); CACHE_GROWS is CONTEXT. CAPM_ADVICE drops a buffer
+  cache interval in which the cache was resized (CTE `rsz`). PGA_LIMIT
+  judges the unrounded percentage and suggests above the current limit.
+- **`exceeds_sga`** (CAPM_VERDICT): a BUFFER_CACHE or
   SHARED_POOL suggestion under ASMM above `cache_bytes + shpool_bytes` of
   CAPM_SGA_BALANCE cannot fit in sga_target. Flagged, never reduced, like
   `exceeds_host_ram`. NULL without a suggestion, under MANUAL, without the

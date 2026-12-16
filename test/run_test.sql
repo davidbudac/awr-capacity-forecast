@@ -2913,6 +2913,31 @@ BEGIN
             chk_true('pga_aggregate_limit 0: no cur_limit, no days_to_limit', v_num IS NULL AND v_num2 IS NULL);
             ROLLBACK TO SAVEPOINT m25_param;
 
+            -- The high-water mark just under and exactly at 90% of the 2 GiB
+            -- limit: the evidence shows 2 decimals cut, the grade reads the
+            -- exact percentage, and a suggestion is always above the limit.
+            UPDATE cap_fixture_pgastat SET value = 0.89996 * 2 * n_gib
+             WHERE stat_name = 'maximum PGA allocated' AND value = 1.9 * n_gib;
+            SELECT value, direction INTO v_num, v_str2
+              FROM capm_evidence WHERE dbid = v_dbid AND area = 'PGA_LIMIT' AND signal = 'PGA_HWM_PEAK_PCT';
+            chk_close('hwm at 89.996%: PGA_HWM_PEAK_PCT value 89.99 (cut, not rounded to 90)', v_num, 89.99, 0.000001);
+            chk_str  ('hwm at 89.996%: PGA_HWM_PEAK_PCT direction', v_str2, 'NEUTRAL');
+            verdict;
+            chk_str ('hwm at 89.996%: grade',  v_grade, 'OK');
+            chk_str ('hwm at 89.996%: reason', v_reason, 'PEAK_BELOW_LIMIT');
+            chk_true('hwm at 89.996%: suggested_bytes NULL', v_sug IS NULL);
+            UPDATE cap_fixture_pgastat SET value = 0.9 * 2 * n_gib
+             WHERE stat_name = 'maximum PGA allocated' AND value = 0.89996 * 2 * n_gib;
+            verdict;
+            chk_str('hwm at 90%: grade',  v_grade, 'UNDERSIZED');
+            chk_str('hwm at 90%: reason', v_reason, 'PEAK_NEAR_LIMIT');
+            chk_int('hwm at 90%: suggested_bytes 2049 MiB (CEIL gives 2048, the limit itself: one MiB above it)',
+                    v_sug, 2049 * n_mib);
+            SELECT headline INTO v_txt FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'PGA_LIMIT';
+            chk_true('hwm at 90%: headline (got ' || v_txt || ')',
+                     v_txt = 'PGA limit is undersized. Raise pga_aggregate_limit from 2 GiB to 2049 MiB.');
+            ROLLBACK TO SAVEPOINT m25_param;
+
             -- A repository target whose reader cannot read DBA_HIST_PGASTAT.
             DELETE FROM cap_fixture_pgastat;
             verdict;
@@ -3051,7 +3076,7 @@ BEGIN
         BEGIN UPDATE cap_config SET cfg_value = cfg_default WHERE cfg_name LIKE 'mem!_%' ESCAPE '!'; END;
         -- One CAPR_MEM_VERDICT row: its headline and whether it is actionable.
         PROCEDURE chk_h(p_label VARCHAR2, p_area VARCHAR2, p_act VARCHAR2, p_headline VARCHAR2) IS
-            l_head VARCHAR2(400);
+            l_head VARCHAR2(600);
             l_act  VARCHAR2(1);
         BEGIN
             SELECT headline, actionable INTO l_head, l_act
@@ -3303,17 +3328,23 @@ BEGIN
         chk_v('shipped', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', meta_n('MEM_PGA_SUGGEST_MIB'));
         chk_int('PGA_TARGET current_bytes 1 GiB', v_cur, n_gib);
         chk_str('PGA_TARGET suggested_param', v_param, 'pga_aggregate_target');
-        chk_str('PGA_TARGET exceeds_host_ram (4 GiB SGA + 1792 MiB within 80% of 16 GiB)', v_xram, 'N');
+        chk_str('PGA_TARGET exceeds_host_ram (4 GiB SGA + a 3584 MiB limit within 80% of 16 GiB)', v_xram, 'N');
         chk_true('PGA_TARGET exceeds_sga NULL (no SGA pool)', v_xsga IS NULL);
         chk_int('PGA_TARGET n_days', v_days, 30);
         chk_int('PGA_TARGET n_evidence', v_nev, 8);
         chk_int('PGA_TARGET n_pressure (advisor gain, advisor over-allocation, multi-pass, over-allocations)', v_npr, 4);
         chk_str('PGA_TARGET mem_mode', v_mode, 'ASMM');
-        chk_v('shipped', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', meta_n('MEM_CACHE_SLACK_MIB'));
+        SELECT limit_raise_bytes, exceeds_sga_max INTO v_num, v_c1
+          FROM capm_verdict WHERE dbid = v_dbid AND area = 'PGA_TARGET';
+        chk_int ('PGA_TARGET limit_raise_bytes = 2 x 1792 MiB, above the 2 GiB limit', v_num, 3584 * n_mib);
+        chk_true('PGA_TARGET exceeds_sga_max NULL (not an SGA row)', v_c1 IS NULL);
+        -- Under ASMM db_cache_size is a floor: the slack is reported, and
+        -- no size is suggested for it.
+        chk_v('shipped', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
         chk_int('BUFFER_CACHE current_bytes 2560 MiB', v_cur, 2560 * n_mib);
-        chk_str('BUFFER_CACHE suggested_param', v_param, 'db_cache_size');
+        chk_true('BUFFER_CACHE POOL_SLACK_ASMM names no parameter', v_param IS NULL);
         chk_true('BUFFER_CACHE exceeds_host_ram NULL (a pool row)', v_xram IS NULL);
-        chk_str('BUFFER_CACHE exceeds_sga (1536 MiB within the two pools'' 2560 + 1024)', v_xsga, 'N');
+        chk_true('BUFFER_CACHE exceeds_sga NULL without a suggestion', v_xsga IS NULL);
         chk_int('BUFFER_CACHE n_pressure', v_npr, 0);
         chk_v('shipped', 'SHARED_POOL', 'OK', 'ADVISOR_ONLY', NULL);
         chk_str('SHARED_POOL suggested_param', v_param, 'shared_pool_size');
@@ -3323,6 +3354,9 @@ BEGIN
         chk_int('SGA_TOTAL current_bytes 4 GiB', v_cur, 4 * n_gib);
         chk_str('SGA_TOTAL suggested_param', v_param, 'sga_target');
         chk_true('SGA_TOTAL exceeds_host_ram NULL without a suggestion', v_xram IS NULL);
+        SELECT COUNT(limit_raise_bytes), COUNT(exceeds_sga_max) INTO v_num, v_num2
+          FROM capm_verdict WHERE dbid = v_dbid AND area <> 'PGA_TARGET';
+        chk_true('limit_raise_bytes and exceeds_sga_max NULL on every other shipped row', v_num = 0 AND v_num2 = 0);
         chk_v('shipped', 'SGA_BALANCE', 'OK', 'STABLE', NULL);
         chk_int('SGA_BALANCE current_bytes = sga_target', v_cur, 4 * n_gib);
         chk_true('SGA_BALANCE names no parameter while stable', v_param IS NULL);
@@ -3365,10 +3399,13 @@ BEGIN
         chk_true('CAPR_MEM_VERDICT report order (got ' || v_txt || ')',
                  v_txt = 'SGA_TOTAL,BUFFER_CACHE,SHARED_POOL,SGA_BALANCE,PGA_TARGET,PGA_LIMIT');
         chk_h('shipped', 'SGA_TOTAL',    'N', 'SGA total needs no change.');
-        chk_h('shipped', 'BUFFER_CACHE', 'Y', 'Buffer cache is oversized. It could shrink from 2560 MiB to 1536 MiB.');
+        chk_h('shipped', 'BUFFER_CACHE', 'N', 'Buffer cache is oversized. Under ASMM its size parameter is a floor,'
+                                              || ' so lowering it frees nothing. A smaller SGA is the SGA total verdict''s call.');
         chk_h('shipped', 'SHARED_POOL',  'N', 'Shared pool needs no change.');
         chk_h('shipped', 'SGA_BALANCE',  'N', 'SGA balance needs no change.');
-        chk_h('shipped', 'PGA_TARGET',   'Y', 'PGA target is undersized. Raise pga_aggregate_target from 1 GiB to 1792 MiB.');
+        chk_h('shipped', 'PGA_TARGET',   'Y', 'PGA target is undersized. Raise pga_aggregate_target from 1 GiB to 1792 MiB.'
+                                              || ' pga_aggregate_limit defaults to the greater of 2 GB, twice the target and'
+                                              || ' 3 MB per process: if it is set explicitly, raise it to at least 3584 MiB.');
         chk_h('shipped', 'PGA_LIMIT',    'Y', 'PGA limit is undersized. Raise pga_aggregate_limit from 2 GiB to '
                                               || meta_n('PGA_SUGGEST_MIB') || ' MiB.');
         SELECT current_size, suggested_size, change_pct INTO v_str, v_txt, v_num
@@ -3376,6 +3413,10 @@ BEGIN
         chk_str  ('CAPR_MEM_VERDICT PGA_TARGET current_size (a whole GiB)', v_str, '1 GiB');
         chk_str  ('CAPR_MEM_VERDICT PGA_TARGET suggested_size (whole MiB)', v_txt, '1792 MiB');
         chk_close('CAPR_MEM_VERDICT PGA_TARGET change_pct', v_num, 75, 0.000001);
+        SELECT limit_raise_size, limit_raise_bytes INTO v_txt, v_num
+          FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'PGA_TARGET';
+        chk_true('CAPR_MEM_VERDICT PGA_TARGET limit_raise_size 3584 MiB',
+                 v_txt = '3584 MiB' AND v_num = 3584 * n_mib);
         SELECT suggested_size, change_pct INTO v_txt, v_num
           FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'SGA_BALANCE';
         chk_true('CAPR_MEM_VERDICT SGA_BALANCE: no suggested_size, no change_pct', v_txt IS NULL AND v_num IS NULL);
@@ -3443,13 +3484,17 @@ BEGIN
             chk_v('mem_max_step 1.6 (no size inside the cap ends the over-allocation: the largest)', 'PGA_TARGET',
                   'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1536);
             chk_e('mem_max_step 1.6', 'PGA_ADV_HIT_GAIN_PTS', meta_n('MEM_PGA_KNEE_GAIN'), 'PRESSURE');
-            chk_v('mem_max_step 1.6 (1536 MiB is outside the cap, 1792 is the smallest slack size)', 'BUFFER_CACHE',
-                  'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1792);
+            chk_v('mem_max_step 1.6', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            area('BUFFER_CACHE');
+            chk_int('mem_max_step 1.6: BUFFER_CACHE slack_bytes (1536 MiB is outside the cap, 1792 is the smallest slack size)',
+                    a_slack, 1792 * n_mib);
             reset_knobs;
 
             -- The shrink rule.
             knob('mem_shrink_dbtime_pct', 0.2);
-            chk_v('mem_shrink_dbtime_pct 0.2 (1792 MiB loses 0.3%)', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 2048);
+            chk_v('mem_shrink_dbtime_pct 0.2', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            area('BUFFER_CACHE');
+            chk_int('mem_shrink_dbtime_pct 0.2: BUFFER_CACHE slack_bytes (1792 MiB loses 0.3%)', a_slack, 2048 * n_mib);
             chk_e('mem_shrink_dbtime_pct 0.2', 'CACHE_ADV_SHRINK_LOSS_DBTIME_PCT', pct(60, 0.1, n_dbt), 'SLACK');
             knob('mem_shrink_dbtime_pct', 0.01);
             chk_v('mem_shrink_dbtime_pct 0.01 (every smaller size loses more)', 'BUFFER_CACHE', 'OK', 'SIZED_RIGHT', NULL);
@@ -3495,7 +3540,7 @@ BEGIN
             chk_str ('SHARED_POOL UNDERSIZED: exceeds_sga (1536 MiB within the two pools'' 3584)', v_xsga, 'N');
             chk_e('mem_symptom_dbtime_pct 0.03', 'SGA_POOLS_PRESSED', 1, 'NEUTRAL');
             chk_v('mem_symptom_dbtime_pct 0.03 (free buffer waits 0.02%)', 'BUFFER_CACHE',
-                  'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
+                  'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
             knob('mem_knee_pct', 70);
             chk_v('mem_knee_pct 70 (1280 MiB captures 1.1 of 1.5)', 'SHARED_POOL', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1280);
             knob('mem_knee_pct', 90);
@@ -3550,7 +3595,27 @@ BEGIN
             -- The host memory flag of PGA_TARGET.
             knob('mem_host_ram_pct', 30);
             chk_v('mem_host_ram_pct 30', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
-            chk_str('mem_host_ram_pct 30: PGA_TARGET exceeds_host_ram (4 GiB + 1792 MiB over 4.8 GiB)', v_xram, 'Y');
+            chk_str('mem_host_ram_pct 30: PGA_TARGET exceeds_host_ram (4 GiB + 3584 MiB over 4.8 GiB)', v_xram, 'Y');
+            -- 40% of 16 GiB is 6553.6 MiB: the SGA and the target (5888 MiB)
+            -- fit, the SGA and the limit the target needs (7680 MiB) do not.
+            knob('mem_host_ram_pct', 40);
+            chk_v('mem_host_ram_pct 40', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
+            chk_str('mem_host_ram_pct 40: PGA_TARGET exceeds_host_ram (4096 + 2 x 1792 MiB over 6553.6)', v_xram, 'Y');
+            chk_h('mem_host_ram_pct 40', 'PGA_TARGET', 'Y',
+                  'PGA target is undersized. Raise pga_aggregate_target from 1 GiB to 1792 MiB.'
+                  || ' pga_aggregate_limit defaults to the greater of 2 GB, twice the target and'
+                  || ' 3 MB per process: if it is set explicitly, raise it to at least 3584 MiB.'
+                  || ' With the rest of the instance that passes 40% of the host''s memory.');
+            reset_knobs;
+
+            -- UNDERSIZED needs mem_min_days sampled days (30 in the window).
+            knob('mem_min_days', 31);
+            chk_v('mem_min_days 31 (30 sampled days)', 'PGA_TARGET', 'OK', 'GROW_UNPROVEN', NULL);
+            chk_h('mem_min_days 31', 'PGA_TARGET', 'N', 'PGA target needs no change.');
+            chk_v('mem_min_days 31 (a peak at the limit grades on any number of days)', 'PGA_LIMIT',
+                  'UNDERSIZED', 'PEAK_NEAR_LIMIT', meta_n('PGA_SUGGEST_MIB'));
+            knob('mem_min_days', 30);
+            chk_v('mem_min_days 30', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
             reset_knobs;
 
             -- Every restart pulled into the window: 237 intervals over three
@@ -3616,6 +3681,53 @@ BEGIN
             chk_true('memory_target > 0: CAPR_MEM_VERDICT nothing actionable, six AMM sentences', v_n = 0 AND v_num = 6);
             ROLLBACK TO SAVEPOINT m25_mem;
 
+            -- A switched-off advisor: its rows of the latest snapshot are OFF
+            -- (STATISTICS_LEVEL BASIC or db_cache_advice OFF), or
+            -- pga_aggregate_target is 0.
+            UPDATE cap_fixture_cache_advice SET advice_status = 'OFF' WHERE snap_id = n_latest;
+            chk_v('cache advisor OFF', 'BUFFER_CACHE', 'INSUFFICIENT_EVIDENCE', 'ADVISOR_OFF', NULL);
+            SELECT advisor_off INTO v_c1 FROM capm_area WHERE dbid = v_dbid AND area = 'BUFFER_CACHE';
+            chk_str('cache advisor OFF: CAPM_AREA advisor_off', v_c1, 'Y');
+            SELECT reason_text, actionable INTO v_txt, v_c1
+              FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'BUFFER_CACHE';
+            chk_true('cache advisor OFF: the reason names db_cache_advice (got ' || v_txt || ')',
+                     INSTR(v_txt, 'db_cache_advice is ON') > 0);
+            chk_str ('cache advisor OFF: not actionable', v_c1, 'N');
+            chk_v('cache advisor OFF (the PGA advisor is on)', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
+            ROLLBACK TO SAVEPOINT m25_mem;
+            UPDATE cap_fixture_pga_advice SET advice_status = 'OFF' WHERE snap_id = n_latest;
+            chk_v('PGA advisor OFF', 'PGA_TARGET', 'INSUFFICIENT_EVIDENCE', 'ADVISOR_OFF', NULL);
+            chk_v('PGA advisor OFF (the cache advisor is on)', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            ROLLBACK TO SAVEPOINT m25_mem;
+            UPDATE cap_fixture_parameter SET value_num = 0
+             WHERE parameter_name = 'pga_aggregate_target' AND snap_id = n_latest;
+            chk_v('pga_aggregate_target 0', 'PGA_TARGET', 'INSUFFICIENT_EVIDENCE', 'ADVISOR_OFF', NULL);
+            SELECT reason_text INTO v_txt FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'PGA_TARGET';
+            chk_true('pga_aggregate_target 0: the reason names it (got ' || v_txt || ')',
+                     INSTR(v_txt, 'pga_aggregate_target is above 0') > 0);
+            ROLLBACK TO SAVEPOINT m25_mem;
+            UPDATE cap_fixture_cache_advice SET advice_status = 'OFF' WHERE snap_id = n_latest;
+            UPDATE cap_fixture_parameter SET value_num = 4294967296
+             WHERE parameter_name = 'memory_target' AND snap_id = n_latest;
+            chk_v('cache advisor OFF under AMM (AMM first)', 'BUFFER_CACHE', 'INSUFFICIENT_EVIDENCE', 'AMM', NULL);
+            ROLLBACK TO SAVEPOINT m25_mem;
+
+            -- pga_aggregate_limit 4 GiB: twice the suggested 1792 MiB fits,
+            -- no note, and the host check counts the target.
+            UPDATE cap_fixture_parameter SET value_num = 4 * n_gib
+             WHERE parameter_name = 'pga_aggregate_limit' AND snap_id = n_latest;
+            chk_v('pga_aggregate_limit 4 GiB', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
+            SELECT limit_raise_bytes INTO v_num FROM capm_verdict WHERE dbid = v_dbid AND area = 'PGA_TARGET';
+            chk_true('pga_aggregate_limit 4 GiB: limit_raise_bytes NULL (3584 MiB fits)', v_num IS NULL);
+            chk_h('pga_aggregate_limit 4 GiB', 'PGA_TARGET', 'Y',
+                  'PGA target is undersized. Raise pga_aggregate_target from 1 GiB to 1792 MiB.');
+            knob('mem_host_ram_pct', 40);
+            chk_v('pga_aggregate_limit 4 GiB, mem_host_ram_pct 40', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
+            chk_str('pga_aggregate_limit 4 GiB, mem_host_ram_pct 40: exceeds_host_ram (4096 + 1792 MiB within 6553.6)',
+                    v_xram, 'N');
+            reset_knobs;
+            ROLLBACK TO SAVEPOINT m25_mem;
+
             UPDATE cap_fixture_parameter SET value_num = 0
              WHERE parameter_name = 'sga_target' AND snap_id = n_latest;
             chk_v('sga_target 0', 'SGA_TOTAL',    'INSUFFICIENT_EVIDENCE', 'MANUAL_SIZING', NULL);
@@ -3623,6 +3735,8 @@ BEGIN
             chk_v('sga_target 0', 'SGA_BALANCE',  'INSUFFICIENT_EVIDENCE', 'MANUAL_SIZING', NULL);
             chk_v('sga_target 0 (graded from its own advisor)', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
             chk_true('sga_target 0: BUFFER_CACHE exceeds_sga NULL (no sga_target to fit in)', v_xsga IS NULL);
+            chk_str('sga_target 0: BUFFER_CACHE names db_cache_size (a size, not a floor)', v_param, 'db_cache_size');
+            chk_h('sga_target 0', 'BUFFER_CACHE', 'Y', 'Buffer cache is oversized. It could shrink from 2560 MiB to 1536 MiB.');
             chk_v('sga_target 0 (graded from its own advisor)', 'SHARED_POOL',  'OK', 'ADVISOR_ONLY', NULL);
             chk_v('sga_target 0', 'PGA_TARGET',   'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
             ROLLBACK TO SAVEPOINT m25_mem;
@@ -3695,9 +3809,31 @@ BEGIN
             chk_close('cache advisor reset: dbtime_sec = the DB time of the 59 intervals', v_num3, v_exp, 0.000001);
             chk_e('cache advisor reset', 'CACHE_ADV_SHRINK_LOSS_DBTIME_PCT', pct(59, 0.45, v_exp), 'SLACK');
             chk_e('cache advisor reset', 'CACHE_ADV_GAIN_DBTIME_PCT', pct(59, 0.2, v_exp), 'NEUTRAL');
-            chk_v('cache advisor reset', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
+            chk_v('cache advisor reset', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            chk_int('cache advisor reset: BUFFER_CACHE slack_bytes', a_slack, 1536 * n_mib);
             area('SHARED_POOL');
             chk_int('cache advisor reset: the shared pool advisor keeps its 720 hours', a_cover, 720);
+            ROLLBACK TO SAVEPOINT m25_mem;
+
+            -- The cache is resized at day 105 06:00 (snapshot 2210) and the
+            -- advisor keeps counting. That interval's increments are dropped:
+            -- the figures of the reset above.
+            UPDATE cap_fixture_mem_comp
+               SET oper_count = 1, last_oper_type = 'GROW', last_oper_mode = 'DEFERRED'
+             WHERE component = 'DEFAULT buffer cache' AND snap_id >= 2210;
+            v_exp := n_dbt - dbt(2209, 2210);
+            area('BUFFER_CACHE');
+            chk_int('cache resized: cover_hours = 59 intervals x 12 h', a_cover, 708);
+            chk_int('cache resized: n_days', a_days, 30);
+            SELECT n_intervals, est_cost, cur_cost, dbtime_sec INTO v_n, v_num, v_num2, v_num3
+              FROM capm_advice WHERE dbid = v_dbid AND area = 'BUFFER_CACHE' AND size_bytes = 1536 * n_mib;
+            chk_int  ('cache resized: n_intervals', v_n, 59);
+            chk_close('cache resized: est_cost = 59 x 2.45 u', v_num, 59 * 2.45 * n_u, 0.000001);
+            chk_close('cache resized: cur_cost = 59 x 2 u', v_num2, 59 * 2 * n_u, 0.000001);
+            chk_close('cache resized: dbtime_sec = the DB time of the 59 intervals', v_num3, v_exp, 0.000001);
+            chk_e('cache resized', 'CACHE_ADV_SHRINK_LOSS_DBTIME_PCT', pct(59, 0.45, v_exp), 'SLACK');
+            area('SHARED_POOL');
+            chk_int('cache resized: the shared pool advisor keeps its 720 hours', a_cover, 720);
             ROLLBACK TO SAVEPOINT m25_mem;
 
             -- A snapshot without buffer cache advisor rows (day 115 18:00,
@@ -3719,7 +3855,9 @@ BEGIN
             chk_close('advisor gap: cache 1536 MiB gain -0.45 u in percent of DB time, as without the gap',
                       n_aux, -pct(60, 0.45, n_dbt), 0.000001);
             chk_e('advisor gap', 'CACHE_ADV_SHRINK_LOSS_DBTIME_PCT', pct(60, 0.45, n_dbt), 'SLACK');
-            chk_v('advisor gap', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
+            chk_v('advisor gap', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            area('BUFFER_CACHE');
+            chk_int('advisor gap: BUFFER_CACHE slack_bytes', a_slack, 1536 * n_mib);
             ROLLBACK TO SAVEPOINT m25_mem;
 
             -- The same gap on the last snapshot before the window (day 90
@@ -3830,7 +3968,7 @@ BEGIN
                    cache_max_bytes, cache_bytes, shpool_min_bytes, shpool_bytes
               INTO v_num, v_num2, v_num3, v_r2, n_aux, v_str, v_cur, v_sug, v_exp, a_cur
               FROM capm_sga_balance WHERE dbid = v_dbid AND instance_number = 1;
-            chk_int  ('one-way shift: n_ops = 3 moves x 2 pools', v_num, 6);
+            chk_int  ('one-way shift: n_ops = 3 moves, each counted once', v_num, 3);
             chk_int  ('one-way shift: n_reversals', v_num2, 0);
             chk_int  ('one-way shift: shpool_forced_grows', v_num3, 0);
             chk_int  ('one-way shift: shift_bytes = cache_max_bytes - cache_bytes', v_r2, 768 * n_mib);
@@ -3847,7 +3985,7 @@ BEGIN
                              || ' shared pool grew from its window low of 1.00 GiB to 1.75 GiB, a shift of 18.75%'
                              || ' of sga_target (threshold 10%).');
             chk_e('one-way shift', 'SGA_RESIZE_REVERSALS', 0, 'NEUTRAL');
-            chk_e('one-way shift', 'SGA_RESIZE_OPS_DAY', 6 / 30, 'NEUTRAL');
+            chk_e('one-way shift', 'SGA_RESIZE_OPS_DAY', 3 / 30, 'NEUTRAL');
             chk_v('one-way shift', 'SGA_BALANCE', 'DRIFTING', 'ONE_WAY_SHIFT', NULL);
             chk_true('one-way shift: SGA_BALANCE names no parameter', v_param IS NULL);
             chk_h('one-way shift', 'SGA_BALANCE', 'Y', 'SGA balance is drifting.');
@@ -3876,6 +4014,19 @@ BEGIN
             knob('mem_shift_pct', 19);
             chk_e('one-way shift, mem_shift_pct 19', 'SGA_POOL_SHIFT_PCT', 18.75, 'NEUTRAL');
             chk_v('one-way shift, mem_shift_pct 19', 'SGA_BALANCE', 'OK', 'STABLE', NULL);
+            knob('mem_shift_pct', 10);
+            -- The same moves made by the DBA (MANUAL): no resize activity,
+            -- the shift stays.
+            UPDATE cap_fixture_mem_comp SET last_oper_mode = 'MANUAL'
+             WHERE component IN ('shared pool', 'DEFAULT buffer cache') AND snap_id >= 2200;
+            SELECT n_ops, n_reversals, cache_grows, shift_pct INTO v_num, v_num2, v_num3, n_aux
+              FROM capm_sga_balance WHERE dbid = v_dbid AND instance_number = 1;
+            chk_true('one-way shift, MANUAL: no operation, reversal or cache grow counted',
+                     v_num = 0 AND v_num2 = 0 AND v_num3 = 0);
+            chk_close('one-way shift, MANUAL: shift_pct stays 18.75', n_aux, 18.75, 0.000001);
+            chk_e('one-way shift, MANUAL', 'SGA_RESIZE_OPS_DAY', 0, 'NEUTRAL');
+            chk_v('one-way shift, MANUAL', 'SGA_BALANCE', 'DRIFTING', 'ONE_WAY_SHIFT', NULL);
+            reset_knobs;
             ROLLBACK TO SAVEPOINT m25_mem;
 
             -- The shared pool is the one squeezed: it loses 512 MiB to the
@@ -3913,20 +4064,23 @@ BEGIN
             SELECT n_ops, n_reversals, shift_bytes, shift_pool, floor_bytes
               INTO v_num, v_num2, v_num3, v_str, v_exp
               FROM capm_sga_balance WHERE dbid = v_dbid AND instance_number = 1;
-            chk_int('drifting oscillation: n_ops = 8 intervals x 2 pools', v_num, 16);
-            chk_int('drifting oscillation: n_reversals = 7 turns a pool', v_num2, 14);
+            chk_int('drifting oscillation: n_ops = 8 intervals, a move counted once', v_num, 8);
+            chk_int('drifting oscillation: n_reversals = 7 turns, the two pools'' mirror images counted once', v_num2, 7);
             chk_int('drifting oscillation: shift_bytes (the cache lost 512 MiB, the shared pool is 128 under its peak)',
                     v_num3, 512 * n_mib);
             chk_str('drifting oscillation: shift_pool', v_str, 'DEFAULT buffer cache');
             chk_e('drifting oscillation', 'SGA_POOL_SHIFT_PCT', 12.5, 'PRESSURE');
-            chk_e('drifting oscillation', 'SGA_RESIZE_REVERSALS', 14, 'PRESSURE');
+            chk_e('drifting oscillation', 'SGA_RESIZE_REVERSALS', 7, 'PRESSURE');
             chk_v('drifting oscillation (churn wins by rule order)', 'SGA_BALANCE', 'THRASHING', 'RESIZE_CHURN', 1664);
             chk_str('drifting oscillation: SGA_BALANCE suggested_param', v_param, 'shared_pool_size');
             chk_int('drifting oscillation: SGA_BALANCE n_pressure (reversals and shift)', v_npr, 2);
-            knob('mem_resize_reversals', 15);
-            chk_v('drifting oscillation, mem_resize_reversals 15 (no churn left, the shift stays)', 'SGA_BALANCE',
+            knob('mem_resize_reversals', 7);
+            chk_v('drifting oscillation, mem_resize_reversals 7 (at the knob)', 'SGA_BALANCE',
+                  'THRASHING', 'RESIZE_CHURN', 1664);
+            knob('mem_resize_reversals', 8);
+            chk_v('drifting oscillation, mem_resize_reversals 8 (no churn left, the shift stays)', 'SGA_BALANCE',
                   'DRIFTING', 'ONE_WAY_SHIFT', NULL);
-            chk_true('drifting oscillation, mem_resize_reversals 15: SGA_BALANCE names no parameter', v_param IS NULL);
+            chk_true('drifting oscillation, mem_resize_reversals 8: SGA_BALANCE names no parameter', v_param IS NULL);
             ROLLBACK TO SAVEPOINT m25_mem;
 
             -- A thin advisor falls back. The shared pool has just been resized
@@ -4069,9 +4223,10 @@ BEGIN
                    shpool_max_bytes, floor_bytes, floor_param, shpool_forced_at
               INTO v_num, v_num2, v_num3, v_r2, n_aux, v_cur, v_sug, v_exp, v_param, v_d
               FROM capm_sga_balance WHERE dbid = v_dbid AND instance_number = 1;
-            chk_int  ('oscillation: n_ops = 24 intervals x 2 pools + 1', v_num, 49);
-            chk_close('oscillation: ops_per_day = 49 / 30', v_num2, 49 / 30, 0.000001);
-            chk_int  ('oscillation: n_reversals = 15 turns a pool + the operation without a net change', v_num3, 31);
+            chk_int  ('oscillation: n_ops = 24 moves counted once + 1', v_num, 25);
+            chk_close('oscillation: ops_per_day = 25 / 30', v_num2, 25 / 30, 0.000001);
+            chk_int  ('oscillation: n_reversals = the shared pool''s 15 turns + its operation without a net change',
+                      v_num3, 16);
             chk_int  ('oscillation: cache_grows (the give-backs)', v_r2, 8);
             chk_int  ('oscillation: shpool_forced_grows', n_aux, 16);
             chk_int  ('oscillation: sga_forced_grows', v_cur, 16);
@@ -4080,8 +4235,8 @@ BEGIN
             chk_str  ('oscillation: floor_param', v_param, 'shared_pool_size');
             chk_true ('oscillation: shpool_forced_at = day 111 06:00, the last forced grow',
                       v_d = d_base + 111 + 6/24);
-            chk_e('oscillation', 'SGA_RESIZE_REVERSALS', 31, 'PRESSURE');
-            chk_e('oscillation', 'SGA_RESIZE_OPS_DAY', 49 / 30, 'NEUTRAL');
+            chk_e('oscillation', 'SGA_RESIZE_REVERSALS', 16, 'PRESSURE');
+            chk_e('oscillation', 'SGA_RESIZE_OPS_DAY', 25 / 30, 'NEUTRAL');
             chk_v('oscillation', 'SGA_BALANCE', 'THRASHING', 'RESIZE_CHURN', 1152);
             chk_str('oscillation: SGA_BALANCE suggested_param names the pool to floor', v_param, 'shared_pool_size');
             chk_h('oscillation', 'SGA_BALANCE', 'Y', 'SGA balance is thrashing. Set shared_pool_size to at least 1152 MiB.');
@@ -4101,11 +4256,18 @@ BEGIN
             chk_true('oscillation: SGA_BALANCE exceeds_host_ram NULL', v_xram IS NULL);
             chk_e('oscillation', 'SHPOOL_FORCED_GROWS', 16, 'PRESSURE');
             chk_true('oscillation: SHPOOL_FORCED_GROWS observed_at = the last forced grow', e_at = d_base + 111 + 6/24);
-            chk_e('oscillation', 'CACHE_GROWS', 8, 'PRESSURE');
+            -- A cache that ASMM grew is context, not pressure.
+            chk_e('oscillation', 'CACHE_GROWS', 8, 'NEUTRAL');
+            chk_str('oscillation: CACHE_GROWS kind', e_kind, 'CONTEXT');
             chk_e('oscillation', 'SGA_FORCED_GROWS', 16, 'PRESSURE');
-            chk_e('oscillation', 'SGA_POOLS_PRESSED', 2, 'PRESSURE');
+            chk_e('oscillation (the shared pool alone is pressed)', 'SGA_POOLS_PRESSED', 1, 'NEUTRAL');
             chk_v('oscillation (advisor gain and forced grows)', 'SHARED_POOL', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1536);
-            chk_v('oscillation (the cache was grown: not oversized)', 'BUFFER_CACHE', 'OK', 'SYMPTOM_ONLY', NULL);
+            -- The 24 intervals that resized the cache leave its advisor: 36
+            -- intervals on 18 days, under mem_shrink_min_days 21.
+            area('BUFFER_CACHE');
+            chk_int('oscillation: BUFFER_CACHE cover_hours = 36 intervals x 12 h', a_cover, 432);
+            chk_int('oscillation: BUFFER_CACHE n_days', a_days, 18);
+            chk_v('oscillation (cache advisor slack on 18 days)', 'BUFFER_CACHE', 'OK', 'SHRINK_UNPROVEN', NULL);
             chk_v('oscillation (symptoms, advisor gain 0.3% under the knob)', 'SGA_TOTAL', 'OK', 'SYMPTOM_ONLY', NULL);
             knob('mem_gain_dbtime_pct', 0.25);
             chk_v('oscillation, mem_gain_dbtime_pct 0.25', 'SGA_TOTAL', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM',
@@ -4114,19 +4276,34 @@ BEGIN
             knob('mem_host_ram_pct', 40);
             chk_v('oscillation, mem_host_ram_pct 40', 'SGA_TOTAL', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 6144);
             chk_str('SGA_TOTAL UNDERSIZED: exceeds_host_ram (7 GiB over 6.4 GiB)', v_xram, 'Y');
+            SELECT exceeds_sga_max INTO v_c1 FROM capm_verdict WHERE dbid = v_dbid AND area = 'SGA_TOTAL';
+            chk_str('SGA_TOTAL UNDERSIZED: exceeds_sga_max (6 GiB over sga_max_size 4 GiB)', v_c1, 'Y');
             chk_h('oscillation, mem_host_ram_pct 40', 'SGA_TOTAL', 'Y',
                   'SGA total is undersized. Raise sga_target from 4 GiB to 6 GiB.'
-                  || ' With the rest of the instance that passes 40% of the host''s memory.');
-            knob('mem_resize_reversals', 32);
-            chk_v('oscillation, mem_resize_reversals 32 (1.63 operations a day under 10)', 'SGA_BALANCE', 'OK', 'STABLE', NULL);
-            knob('mem_resize_ops_day', 1.5);
-            chk_e('oscillation, mem_resize_ops_day 1.5', 'SGA_RESIZE_OPS_DAY', 49 / 30, 'PRESSURE');
-            chk_v('oscillation, mem_resize_ops_day 1.5', 'SGA_BALANCE', 'THRASHING', 'RESIZE_CHURN', 1152);
+                  || ' With the rest of the instance that passes 40% of the host''s memory.'
+                  || ' That is above sga_max_size: raise it as well, which takes a restart.');
+            UPDATE cap_fixture_parameter SET value_num = 8 * n_gib
+             WHERE parameter_name = 'sga_max_size' AND snap_id = n_latest;
+            SELECT exceeds_sga_max INTO v_c1 FROM capm_verdict WHERE dbid = v_dbid AND area = 'SGA_TOTAL';
+            chk_str('SGA_TOTAL UNDERSIZED, sga_max_size 8 GiB: exceeds_sga_max', v_c1, 'N');
+            UPDATE cap_fixture_parameter SET value_num = 4 * n_gib
+             WHERE parameter_name = 'sga_max_size' AND snap_id = n_latest;
+            knob('mem_resize_reversals', 17);
+            chk_v('oscillation, mem_resize_reversals 17 (0.83 operations a day under 10)', 'SGA_BALANCE', 'OK', 'STABLE', NULL);
+            knob('mem_resize_ops_day', 0.8);
+            chk_e('oscillation, mem_resize_ops_day 0.8', 'SGA_RESIZE_OPS_DAY', 25 / 30, 'PRESSURE');
+            chk_v('oscillation, mem_resize_ops_day 0.8', 'SGA_BALANCE', 'THRASHING', 'RESIZE_CHURN', 1152);
+            -- The cache's moves made by the DBA: no longer counted as grows.
+            UPDATE cap_fixture_mem_comp SET last_oper_mode = 'MANUAL'
+             WHERE component = 'DEFAULT buffer cache' AND snap_id >= 2200;
+            chk_e('oscillation, the cache resized by hand', 'CACHE_GROWS', 0, 'NEUTRAL');
         EXCEPTION
             WHEN OTHERS THEN ROLLBACK TO SAVEPOINT m25_mem; RAISE;
         END;
         ROLLBACK TO SAVEPOINT m25_mem;
-        chk_v('after the rollback', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
+        chk_v('after the rollback', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+        area('BUFFER_CACHE');
+        chk_int('after the rollback: BUFFER_CACHE slack_bytes', a_slack, 1536 * n_mib);
         chk_v('after the rollback', 'SGA_BALANCE',  'OK', 'STABLE', NULL);
         SELECT COUNT(*) INTO v_n FROM cap_config WHERE cfg_name LIKE 'mem!_%' ESCAPE '!' AND cfg_value <> cfg_default;
         chk_int('every mem_ knob back at its default', v_n, 0);

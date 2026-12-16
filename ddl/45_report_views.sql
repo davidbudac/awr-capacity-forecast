@@ -1541,10 +1541,14 @@ FROM  ( SELECT 'SGA_TOTAL' AS area, 1 AS area_rank, 'SGA total' AS area_label FR
 -- --------------------------------------------------------------------
 -- CAPR_MEM_VERDICT -- report section 8: CAPM_VERDICT, one row per (dbid,
 -- instance_number, area), ready to print.
---   reason_text     one sentence for the reason code (why).
+--   reason_text     one sentence for the reason code (why; a row with an
+--                   area serves that area only: ADVISOR_OFF names the
+--                   parameters that switch that area's advisor off).
 --   actionable      Y for a grade that advises a change or names a problem
 --                   (gr): UNDERSIZED, OVERSIZED, THRASHING, DRIFTING. OK and
---                   INSUFFICIENT_EVIDENCE are N. The briefing lists the Y rows.
+--                   INSUFFICIENT_EVIDENCE are N, and so is a reason whose adv
+--                   row says N (POOL_SLACK_ASMM: nothing to set). The
+--                   briefing lists the Y rows.
 --   current_size / suggested_size  the two sizes as text: whole GiB when the
 --                   size is a multiple of 1 GiB, else whole MiB, so a
 --                   suggestion reads as the value to set.
@@ -1555,21 +1559,26 @@ FROM  ( SELECT 'SGA_TOTAL' AS area, 1 AS area_rank, 'SGA total' AS area_label FR
 --                   do: a floor ("Set <parameter> to at least") when the
 --                   balance is THRASHING or an ASMM pool should grow, "Raise
 --                   <parameter> from .. to .." otherwise, "It could shrink
---                   from .. to .." for OVERSIZED; then one sentence per flag
---                   (exceeds_host_ram, exceeds_sga).
+--                   from .. to .." for OVERSIZED; then the reason's advice
+--                   (adv), and one sentence per note (limit_raise_bytes,
+--                   exceeds_host_ram, exceeds_sga, exceeds_sga_max).
+--   limit_raise_bytes / limit_raise_size / exceeds_sga_max  CAPM_VERDICT's,
+--                   the size as text like the other two.
 --   rank_mem        per database: by instance, then area_rank.
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capr_mem_verdict AS
-WITH why AS (
+WITH why0 AS (
         SELECT 'NOT_COLLECTED' AS reason,
                'No memory history was collected in the window.' AS reason_text FROM dual
         UNION ALL SELECT 'AMM',                 'The instance runs automatic memory management (memory_target), which is not analysed.' FROM dual
         UNION ALL SELECT 'MANUAL_SIZING',       'The SGA pools are sized manually, so there is no SGA total or balance to grade.' FROM dual
         UNION ALL SELECT 'ADVISOR_THIN',        'The advisor has too little history at or near the current size.' FROM dual
         UNION ALL SELECT 'ADVISOR_AND_SYMPTOM', 'The advisor estimates a material gain at a larger size, and a pressure symptom was observed.' FROM dual
+        UNION ALL SELECT 'GROW_UNPROVEN',       'A larger size looks worthwhile, but too few days were sampled to advise it.' FROM dual
         UNION ALL SELECT 'ADVISOR_ONLY',        'The advisor estimates a gain at a larger size, but no pressure symptom was observed.' FROM dual
         UNION ALL SELECT 'SYMPTOM_ONLY',        'A pressure symptom was observed, but the advisor estimates no material gain at a larger size.' FROM dual
         UNION ALL SELECT 'SHRINK_COSTS_LITTLE', 'The advisor estimates almost no cost at a smaller size, and no pressure was observed.' FROM dual
+        UNION ALL SELECT 'POOL_SLACK_ASMM',     'The advisor estimates almost no cost at a smaller size, but under ASMM the pool takes what sga_target leaves it.' FROM dual
         UNION ALL SELECT 'SHRINK_UNPROVEN',     'A smaller size looks cheap, but too few days were sampled to advise it.' FROM dual
         UNION ALL SELECT 'SIZED_RIGHT',         'Neither a larger nor a smaller size would change much.' FROM dual
         UNION ALL SELECT 'RESIZE_CHURN',        'The instance keeps moving memory between the buffer cache and the shared pool.' FROM dual
@@ -1579,6 +1588,19 @@ WITH why AS (
         UNION ALL SELECT 'PEAK_NEAR_LIMIT',     'PGA allocation peaked close to pga_aggregate_limit.' FROM dual
         UNION ALL SELECT 'WINDOW_TOO_SHORT',    'Too few days were sampled to judge the limit.' FROM dual
         UNION ALL SELECT 'PEAK_BELOW_LIMIT',    'PGA allocation stayed clear of pga_aggregate_limit.' FROM dual
+     ),
+     why AS (
+        SELECT reason, CAST(NULL AS VARCHAR2(20)) AS area, reason_text
+        FROM   why0
+        UNION ALL SELECT 'ADVISOR_OFF', 'PGA_TARGET',
+               'The PGA advisor was off in the window. It runs while pga_aggregate_target is above 0 and STATISTICS_LEVEL is TYPICAL or ALL.' FROM dual
+        UNION ALL SELECT 'ADVISOR_OFF', 'BUFFER_CACHE',
+               'The buffer cache advisor was off in the window. It runs while db_cache_advice is ON and STATISTICS_LEVEL is TYPICAL or ALL.' FROM dual
+     ),
+     adv AS (
+        SELECT 'POOL_SLACK_ASMM' AS reason, 'N' AS actionable,
+               ' Under ASMM its size parameter is a floor, so lowering it frees nothing. A smaller SGA is the SGA total verdict''s call.' AS advice
+        FROM   dual
      ),
      gr AS (
         SELECT 'UNDERSIZED' AS grade, 'is undersized' AS phrase, 'Y' AS actionable FROM dual
@@ -1599,7 +1621,12 @@ WITH why AS (
                     WHEN MOD(m.suggested_bytes, 1073741824) = 0
                     THEN TO_CHAR(m.suggested_bytes / 1073741824, 'FM99999990') || ' GiB'
                     ELSE TO_CHAR(ROUND(m.suggested_bytes / 1048576), 'FM99999990') || ' MiB'
-               END AS suggested_size
+               END AS suggested_size,
+               CASE WHEN m.limit_raise_bytes IS NULL THEN NULL
+                    WHEN MOD(m.limit_raise_bytes, 1073741824) = 0
+                    THEN TO_CHAR(m.limit_raise_bytes / 1073741824, 'FM99999990') || ' GiB'
+                    ELSE TO_CHAR(ROUND(m.limit_raise_bytes / 1048576), 'FM99999990') || ' MiB'
+               END AS limit_raise_size
         FROM   capm_verdict m
      )
 SELECT v.dbid,
@@ -1613,7 +1640,7 @@ SELECT v.dbid,
        v.grade,
        v.reason,
        CAST(w.reason_text AS VARCHAR2(200))     AS reason_text,
-       CAST(NVL(g.actionable, 'N') AS VARCHAR2(1)) AS actionable,
+       CAST(NVL(x.actionable, NVL(g.actionable, 'N')) AS VARCHAR2(1)) AS actionable,
        v.current_bytes,
        v.suggested_bytes,
        CAST(v.current_size   AS VARCHAR2(20))   AS current_size,
@@ -1642,20 +1669,31 @@ SELECT v.dbid,
                          || v.suggested_size || '.'
                     ELSE ' It could shrink from ' || v.current_size || ' to ' || v.suggested_size || '.'
                END
+            || x.advice
+            || CASE WHEN v.limit_raise_bytes IS NOT NULL
+                    THEN ' pga_aggregate_limit defaults to the greater of 2 GB, twice the target and 3 MB per process:'
+                         || ' if it is set explicitly, raise it to at least ' || v.limit_raise_size || '.' END
             || CASE WHEN v.exceeds_host_ram = 'Y'
                     THEN ' With the rest of the instance that passes '
                          || RTRIM(TO_CHAR(cfg.mem_host_ram_pct, 'FM990.99', 'NLS_NUMERIC_CHARACTERS=''.,'''), '.')
                          || '% of the host''s memory.' END
             || CASE WHEN v.exceeds_sga = 'Y'
                     THEN ' That does not fit in sga_target: raise sga_target first.' END
-            AS VARCHAR2(400))                   AS headline,
+            || CASE WHEN v.exceeds_sga_max = 'Y'
+                    THEN ' That is above sga_max_size: raise it as well, which takes a restart.' END
+            AS VARCHAR2(600))                   AS headline,
        ROW_NUMBER() OVER (PARTITION BY v.dbid
-                          ORDER BY v.instance_number, a.area_rank) AS rank_mem
+                          ORDER BY v.instance_number, a.area_rank) AS rank_mem,
+       v.limit_raise_bytes,
+       CAST(v.limit_raise_size AS VARCHAR2(20)) AS limit_raise_size,
+       v.exceeds_sga_max
 FROM   v
 JOIN   capr_mem_area a
   ON   a.area = v.area
 LEFT   JOIN why w
-  ON   w.reason = v.reason
+  ON   w.reason = v.reason AND (w.area IS NULL OR w.area = v.area)
+LEFT   JOIN adv x
+  ON   x.reason = v.reason
 LEFT   JOIN gr g
   ON   g.grade = v.grade
 LEFT   JOIN capr_container c

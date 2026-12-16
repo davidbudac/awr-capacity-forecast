@@ -152,7 +152,7 @@ USING (
     UNION ALL SELECT 'anomaly_hour_grain',      1,        'CAPA_OBS: 1 = score CPU per hour too (HOUR_OF_WEEK), 0 = day grain only: no HOUR rows, so no hourly anomalies, alerts or ring tooltips (cheaper on long hourly AWR).' FROM dual
     UNION ALL SELECT 'repo_retention_days',   400,        'Repository mode: cap_repo.purge deletes the CAP_H_* copies of snapshots that ended more than this many days ago, and older CAP_COLLECT_LOG rows. 0 = keep everything.' FROM dual
     UNION ALL SELECT 'mem_window_days',        30,        'M26 memory verdicts: the evidence window, the days up to the dbid''s newest snapshot whose PGA samples and high-water mark advances count.' FROM dual
-    UNION ALL SELECT 'mem_min_days',            7,        'M26 memory verdicts: sampled days the window needs before an area grades OK on its peaks (fewer: INSUFFICIENT_EVIDENCE / WINDOW_TOO_SHORT). A peak at the limit grades on any number.' FROM dual
+    UNION ALL SELECT 'mem_min_days',            7,        'M26 memory verdicts: sampled days before an area grades OK on its peaks (fewer: WINDOW_TOO_SHORT) or an advisor area UNDERSIZED (fewer: GROW_UNPROVEN). A peak at the PGA limit grades on any number.' FROM dual
     UNION ALL SELECT 'mem_pga_limit_pct',      90,        'M26 PGA_LIMIT: a window peak (sampled or high-water mark) at or above this percent of pga_aggregate_limit grades the limit UNDERSIZED.' FROM dual
     UNION ALL SELECT 'mem_max_step',            2,        'M26 memory verdicts: a suggested size is at most this factor of the current size (one step, re-evaluate after the change).' FROM dual
     UNION ALL SELECT 'mem_host_ram_pct',       80,        'M26 memory verdicts: exceeds_host_ram = Y when the suggested size plus the other side''s current size (the SGA, or pga_aggregate_target) passes this percent of the host''s physical memory.' FROM dual
@@ -171,8 +171,8 @@ USING (
     UNION ALL SELECT 'mem_reload_pct',          1,        'M26 SHARED_POOL symptom: library cache reloads at or above this percent of pins.' FROM dual
     UNION ALL SELECT 'mem_rowcache_miss_pct',   5,        'M26 SHARED_POOL symptom: dictionary cache getmisses at or above this percent of gets.' FROM dual
     UNION ALL SELECT 'mem_shpool_free_pct',    25,        'M26 SHARED_POOL context: the window''s smallest free share of the shared pool at or above this percent reads SLACK (shown, never decides the grade).' FROM dual
-    UNION ALL SELECT 'mem_resize_ops_day',     10,        'M26 SGA_BALANCE: THRASHING when the SGA components were resized at least this many times per sampled day.' FROM dual
-    UNION ALL SELECT 'mem_resize_reversals',    2,        'M26 SGA_BALANCE: THRASHING when the buffer cache and the shared pool reversed direction at least this many times in the window.' FROM dual
+    UNION ALL SELECT 'mem_resize_ops_day',     10,        'M26 SGA_BALANCE: THRASHING when ASMM resized the SGA components on its own at least this many times per sampled day (a move between two pools counts once).' FROM dual
+    UNION ALL SELECT 'mem_resize_reversals',    2,        'M26 SGA_BALANCE: THRASHING when ASMM on its own reversed the buffer cache or the shared pool at least this many times in the window (a swing between the two pools counts once).' FROM dual
     UNION ALL SELECT 'mem_shift_pct',          10,        'M26 SGA_BALANCE: DRIFTING when the buffer cache or the shared pool ends the window at least this percent of sga_target below its largest size in it.' FROM dual
     UNION ALL SELECT 'reader_expiry_warn_days', 30,       'Repository mode: doctor.sql check 11 WARNs when a target reader''s password expires within this many days (its collects fail with ORA-28001 from then on).' FROM dual
     -- ---- tablespace families (ddl/32) ----
