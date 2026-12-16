@@ -874,7 +874,7 @@
           <caption>Shipped series</caption>
           <thead><tr><th>Series</th><th>Value</th><th>Ceiling</th></tr></thead>
           <tbody>
-            <tr><td><span class="k">PROCESSES</span> / <span class="k">SESSIONS</span></td><td class="def">Day's peak <code>MAX_UTILIZATION</code>, summed across RAC instances. The worst instance's percent of its own limit is kept too; the near-limit alert uses the larger</td><td class="def">Summed init parameters. NULL if any instance reads <code>UNLIMITED</code></td></tr>
+            <tr><td><span class="k">PROCESSES</span> / <span class="k">SESSIONS</span></td><td class="def">Day's highest sampled <code>CURRENT_UTILIZATION</code>, summed across RAC instances. The high-water mark (<code>MAX_UTILIZATION</code>) is kept beside it as the worst instance's percent of its own limit; the near-limit alert uses the larger</td><td class="def">Summed init parameters. NULL if any instance reads <code>UNLIMITED</code></td></tr>
             <tr><td><span class="k">PGA_ALLOC_GB</span></td><td class="def">Day's highest sampled <code>total PGA allocated</code> in GiB, summed across RAC instances, worst instance kept as for <code>SESSIONS</code>. A sample: the high-water mark between snapshots is verdict evidence (<code>CAPM_PGA_LIMIT</code>), not this series</td><td class="def"><code>pga_aggregate_limit</code>, summed. None when it is 0</td></tr>
             <tr><td><span class="k">REDO_GB_DAY</span></td><td class="def">Redo per day in GiB from <code>redo size</code> deltas, one row per container (the CDB's redo is their sum)</td><td class="def">None: no limit alert (<code>SERIES_ANOM</code> still scores the level); <code>fra_days_at_cur</code> shows the days of redo the FRA holds</td></tr>
             <tr><td><span class="k">IOPS</span> / <span class="k">IO_MBPS</span></td><td class="def">Physical I/O requests per second and MB per second (MB = 2<sup>20</sup> bytes), read + write, one row per container: the 95th percentile of the day's snapshot-interval rates, from the <code>physical read / write total IO requests</code> and <code>total bytes</code> deltas</td><td class="def">None: AWR does not hold what the storage can deliver, so there is no limit alert (<code>SERIES_ANOM</code> still scores the level)</td></tr>
@@ -896,8 +896,10 @@
       <div class="callout">
         <span class="ico">i</span>
         <p><strong><code>MAX_UTILIZATION</code> is a high-water mark since instance startup.</strong>
-        Within one startup it is the end-of-day high-water mark. A restart resets it, which appears as
-        a step down and lowers R².</p>
+        One burst holds it up until the next restart, so the series value is the sampled
+        <code>CURRENT_UTILIZATION</code> and the mark only feeds the near-limit alert: a burst that
+        reached the limit between two samples still raises it, and it stays raised until the instance
+        restarts.</p>
       </div>
 
       <!-- ===================== ANOMALIES ===================== -->

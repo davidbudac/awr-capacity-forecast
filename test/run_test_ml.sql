@@ -24,6 +24,27 @@ SET SERVEROUTPUT ON SIZE UNLIMITED
 SET FEEDBACK OFF VERIFY OFF LINES 200 PAGES 0
 WHENEVER SQLERROR EXIT FAILURE
 
+-- Guard, before anything writes: a fixture install only. The script sets
+-- knobs, retrains with a top_n of 2 (which retires every other tablespace
+-- model) and deletes fixture rows inside savepoints. No date guard, unlike
+-- run_test.sql: nothing here is compared with SYSDATE.
+DECLARE
+    v_mode VARCHAR2(16);
+BEGIN
+    BEGIN
+        EXECUTE IMMEDIATE 'SELECT cap_results.deploy_mode FROM dual' INTO v_mode;
+    EXCEPTION
+        WHEN OTHERS THEN v_mode := NULL;
+    END;
+    IF v_mode IS NULL OR v_mode <> 'fixture' THEN
+        RAISE_APPLICATION_ERROR(-20001, 'run_test_ml.sql: schema '
+            || SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') || ' is not a fixture install (deploy mode '
+            || NVL(v_mode, 'unknown') || '). Nothing was changed. Run it in a throwaway schema after '
+            || 'test/fixture_install.sql and install.sql with deploy_mode = fixture.');
+    END IF;
+END;
+/
+
 DECLARE
     g_fail  PLS_INTEGER := 0;
     g_pass  PLS_INTEGER := 0;

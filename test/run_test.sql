@@ -2271,7 +2271,7 @@ BEGIN
         chk_close('RAC SESSIONS SERIES_NEARLIMIT value = worst instance pct', v_num, 99, 0.000001);
         chk_str  ('RAC SESSIONS sev_reason names worst_inst_pct', v_str2, 'worst_inst_pct');
         chk_true ('RAC SESSIONS message names instance 2 (got ' || SUBSTR(v_msg, 1, 90) || ')',
-                  INSTR(v_msg, 'SESSIONS on instance 2 is at 99.0% of its own limit') = 1);
+                  INSTR(v_msg, 'SESSIONS peaked at 99.0% of its limit on instance 2 (database now ') = 1);
         SELECT sev INTO v_str FROM capr_severity
          WHERE dbid = c_rac AND kind = 'SERIES_NEARLIMIT' AND series_key = 'PROCESSES';
         chk_str('RAC PROCESSES SERIES_NEARLIMIT sev (worst 60, fleet 50)', v_str, 'OK');

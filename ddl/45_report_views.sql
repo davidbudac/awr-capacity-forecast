@@ -638,13 +638,13 @@ WITH src AS (
                        || ', ' || TO_CHAR(s.pct_of_limit, 'FM990.0') || '% of limit)'
                    WHEN 'SERIES_NEARLIMIT' THEN
                        CASE WHEN s.worst_inst_pct > NVL(s.pct_of_limit, -1) THEN
-                           s.series || ' on instance ' || TO_CHAR(s.worst_inst, 'FM9990')
-                           || ' is at ' || TO_CHAR(s.worst_inst_pct, 'FM990.0')
-                           || '% of its own limit now (fleet '
+                           s.series || ' peaked at ' || TO_CHAR(s.worst_inst_pct, 'FM990.0')
+                           || '% of its limit on instance ' || TO_CHAR(s.worst_inst, 'FM9990')
+                           || ' (database now '
                            || NVL(TO_CHAR(s.pct_of_limit, 'FM990.0'), 'n/a')
                            || '%, ' || RTRIM(TO_CHAR(s.cur_val, 'FM99999999990.99'), '.')
                            || ' of ' || NVL(RTRIM(TO_CHAR(s.cur_limit, 'FM99999999990.99'), '.'), 'n/a')
-                           || ' ' || s.unit || ' summed; forecast quality ' || s.quality || ')'
+                           || ' ' || s.unit || '; forecast quality ' || s.quality || ')'
                        ELSE
                        s.series || ' is at ' || TO_CHAR(s.pct_of_limit, 'FM990.0')
                        || '% of its limit now (' || RTRIM(TO_CHAR(s.cur_val, 'FM99999999990.99'), '.')

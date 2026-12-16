@@ -934,7 +934,7 @@ n_samples, covered_sec, is_complete, day_gap, max_interval_hours, gap_flag)` —
 
 | series | value | limit_value | unit |
 | --- | --- | --- | --- |
-| `PROCESSES` / `SESSIONS` | daily `MAX(max_utilization)` per instance, **summed** across instances | the `processes` / `sessions` parameter, summed across instances | `COUNT` |
+| `PROCESSES` / `SESSIONS` | daily `MAX(current_utilization)` per instance, **summed** across instances (`hwm_value`: the same over `max_utilization`) | the `processes` / `sessions` parameter, summed across instances | `COUNT` |
 | `PGA_ALLOC_GB` | daily `MAX('total PGA allocated')/2³⁰` per instance (`CAPV_PGASTAT`), **summed** across instances | `pga_aggregate_limit/2³⁰` at the same snapshot, summed; NULL when 0 | `GIB` |
 | `REDO_GB_DAY` | `SUM('redo size' deltas)/2³⁰` for the day | NULL — no ceiling | `GIB_PER_DAY` |
 | `IOPS` | p95 of the day's per-interval `(read + write 'total IO requests' deltas) / ivl_sec` | NULL: no ceiling | `IO_PER_SEC` |
@@ -944,9 +944,12 @@ n_samples, covered_sec, is_complete, day_gap, max_interval_hours, gap_flag)` —
 | `TEMP_PEAK:<ts>` / `UNDO_PEAK:<ts>` | the day's **MAX** of used blocks · block size / 2³⁰ for a `TEMPORARY` / `UNDO` tablespace | the day's MAX of (maxsize when autoextend, else size) · block size / 2³⁰ | `GIB` |
 
 - `MAX_UTILIZATION` is a **high-water mark since instance startup**, so within
-  one startup epoch it is monotone and the daily MAX is the end-of-day HWM —
-  exactly the number a DBA compares against `processes`. A restart resets it,
-  which reads as a level shift (degrading R², not lying).
+  one startup it is monotone: one burst would hold the series at its peak
+  until the next restart. The series value is therefore the sampled
+  `CURRENT_UTILIZATION`. The mark rides along as `hwm_value` and as
+  `worst_inst_pct` (per instance, percent of its own limit), which
+  SERIES_NEARLIMIT judges beside the summed percent, so a burst between two
+  samples still raises the alert, until the instance restarts.
 - RAC: limits are per instance, so both the utilization and the ceiling are
   summed. If **any** instance's limit is non-numeric (`UNLIMITED`) the day's
   `limit_value` is NULL rather than an understated sum. The sum hides one

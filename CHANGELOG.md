@@ -43,7 +43,8 @@ This release fixes them. `suite_version` reads 27.1.
   on the shared disk.
 - `PROCESSES` / `SESSIONS` read the current utilization, not the high-water
   mark since instance startup (new column `hwm_value`; the near-limit rule
-  still judges the worst instance's mark).
+  still judges the worst instance's mark, and its message then says
+  "peaked at N% of its limit on instance I (database now M%)").
 - The series forecast (`CAPF_SERIES_FORECAST`) is anchored on the median of
   the last `shift_days` complete days carried along the slope (new column
   `anchor_value`), not on the last day alone.
@@ -151,7 +152,7 @@ This release fixes them. `suite_version` reads 27.1.
 - Tests: the levers take their host from `AWRCAP_TEST_SSH` /
   `AWRCAP_TEST_PDB` / `AWRCAP_TEST_SID`; new lints for the 19c syntax floor,
   script syntax and lab details; `run_test.sql` refuses a fixture loaded on
-  another day or a non-fixture schema; new levers for the production seam,
+  another day or a non-fixture schema (`run_test_ml.sql` the latter); new levers for the production seam,
   the repository purge and an upgrade from the previous tag.
 
 ## 27.0 (2026-12-15)
