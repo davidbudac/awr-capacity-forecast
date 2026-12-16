@@ -1224,6 +1224,27 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   quotient with a fraction (x.5): an exact integer flips with the last
   digit of REGR_SLOPE. A new shape is a series in the fixture's `f` plus
   its assertions.
+- **Seam lever (the production seam):** `test/dbmint_seam_test.sh <SCHEMA>
+  [--no-fixture] [--no-install]` (CAPI1 is its throwaway schema) runs
+  through `dbmint_harness.sh --sql-only` (detached, `--attach`, log
+  `/tmp/dbmint_harness_<SCHEMA>.log`): `test/fixture_install.sql` →
+  `test/seam_install.sql` (install, `deploy_mode = repository`) →
+  `test/seam_fixture.sql` → `test/seam_test.sql` (`RESULT:`). No target,
+  no link: the fixture script writes the `CAP_H_*` copies directly (it
+  deletes every copy row, so it refuses a schema with a target or DBID of
+  its own) and registers `SEAMT_*` targets like repo_synth_target.sql.
+  Round trip: the fixture story mapped back to AWR's shape (time model /
+  sysstat into the CON_ copies with seed rows and the CDB total in SYS_,
+  limits and parameters as text, ASM and segment names as dimensions, rows
+  each filter drops) must make every CAPV_ view but CAPV_TARGET equal its
+  `CAP_FIXTURE_` table. Then closed forms on a designed CDB (42427100) and
+  non-CDB (42427200): no SYS_ fallback for a missing CON_ snapshot, the
+  non-CDB fallback, a PDB's own cpu_count (CAPD_DBTIME_INTERVAL 50%), seed
+  rows, one name on two TS# in a day, TS# 0 per container, block size from
+  TABLESPACE / DATAFILE, a reused ASM group number (`GROUP_<n>`),
+  `UNLIMITED`, segment names per container, the live copy, CAPV_TARGET over
+  a designed collect log, and the session scope over every CAPV_ view. A
+  change to seam.sql gets its edge row and assertion there.
 - **Copy check (M25.1, replaced the M24.5 parity lever):**
   `test/dbmint_copy_check.sh <REPO_SCHEMA> [TARGET] [--collect] [--plant SRC]`
   runs the generated `test/repo_copy_check.sql` in PDB1: per target, DBID and

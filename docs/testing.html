@@ -1552,6 +1552,60 @@ test/dbmint_copy_check.sh CAPT2 --plant OSSTAT</pre>
         </div>
       </div><!-- /steps -->
 
+      <!-- ===================== PRODUCTION SEAM ===================== -->
+      <div class="section-head" id="production-seam">
+        <span class="eyebrow">Track A, the other seam</span>
+        <h2>The production seam</h2>
+        <p>The fixture harness installs the fixture seam (<span class="inline">ddl/12</span>), so
+          <span class="inline">repository/seam.sql</span>, installed as
+          <span class="inline">ddl/13</span> over the <span class="inline">CAP_H_*</span> copies, is
+          not under it. <span class="inline">test/dbmint_seam_test.sh &lt;SCHEMA&gt; [--no-fixture]
+          [--no-install]</span> tests it against designed data in a throwaway schema, with no
+          target and no link. It runs through <span class="inline">test/dbmint_harness.sh
+          --sql-only</span>, so the run is detached, <span class="inline">--attach</span>,
+          <span class="inline">--status</span> and <span class="inline">--wait-slot</span> work, and
+          the log is <span class="inline">/tmp/dbmint_harness_&lt;SCHEMA&gt;.log</span>. About 9
+          minutes on dbmint, 8 of them the install; <span class="inline">--no-install</span>
+          reloads the copies and tests in under a minute.</p>
+      </div>
+
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">workstation · bash</span><span class="term__tag in">you run</span></div>
+<pre>test/dbmint_seam_test.sh CAPTEST</pre>
+      </div>
+
+      <ul>
+        <li><strong>Steps.</strong> <span class="inline">test/fixture_install.sql</span>, then
+          <span class="inline">test/seam_install.sql</span> (<span class="inline">install.sql</span>
+          with <span class="inline">deploy_mode = repository</span>), then
+          <span class="inline">test/seam_fixture.sql</span>, which fills the copies and registers four
+          targets the way <span class="inline">test/repo_synth_target.sql</span> does, then
+          <span class="inline">test/seam_test.sql</span>. The fixture script refuses a schema that
+          holds a target or a copied DBID of its own: it deletes every copy row first.</li>
+        <li><strong>Round trip.</strong> The <span class="inline">CAP_FIXTURE_*</span> tables have
+          the seam's output shape. The fixture script maps the story back to AWR's input shape: the
+          time model and system statistics into the <span class="inline">CON_</span> copies with
+          <span class="inline">PDB$SEED</span> rows beside them and the CDB total in the
+          <span class="inline">SYS_</span> copies, limits and parameters as text, segment names and
+          disk group names into their own dimensions, and rows each filter must drop. Every
+          <span class="inline">CAPV_</span> view but <span class="inline">CAPV_TARGET</span> must
+          then equal the fixture table it stands for, row for row.</li>
+        <li><strong>Edge cases.</strong> A designed CDB and a non-CDB, with closed forms per view
+          and in the daily layer: a snapshot without its <span class="inline">CON_</span> row (no
+          <span class="inline">SYS_</span> fallback; the interval is longer), the non-CDB fallback,
+          a PDB with its own <span class="inline">cpu_count</span>, the seed's rows, one tablespace
+          name on two TS# in one day, TS# 0 in two containers, block sizes from the tablespace and
+          from the datafiles, a reused ASM group number, an <span class="inline">UNLIMITED</span>
+          limit, segment names per container and the live copy.</li>
+        <li><strong>Targets and scope.</strong> <span class="inline">CAPV_TARGET</span> over the
+          registry and a designed collect log. Then the session scope: with
+          <span class="inline">AWRCAP dbid=&lt;n&gt;</span> in CLIENT_INFO no seam view shows
+          another DBID, and a malformed value scopes nothing.</li>
+        <li><strong>Result.</strong> PASS or FAIL per check, a
+          <span class="inline">RESULT:</span> line, a non-zero exit on a failure.</li>
+      </ul>
+
       <!-- ===================== STANDALONE QUERIES ===================== -->
       <div class="section-head" id="standalone-queries">
         <span class="eyebrow">Outside the suite</span>
