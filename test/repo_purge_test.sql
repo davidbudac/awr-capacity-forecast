@@ -328,6 +328,9 @@ BEGIN
         chk_int('set_address failed: ' || t.target_name || ' keeps its link and address', v_n, 1);
         chk_true('set_address failed: the old link ' || t.db_link || ' still answers',
                  cap_repo.ping(t.target_name) IS NULL);
+        -- Closing a link opens a transaction: ping must not leave it behind
+        -- (a SYSDBA session that goes on to another container stops on it).
+        chk_true('ping leaves no transaction open', DBMS_TRANSACTION.LOCAL_TRANSACTION_ID IS NULL);
         SELECT COUNT(*) INTO v_n FROM all_db_links
         WHERE  owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND db_link LIKE '%CAP\_' || t.target_name || '\_X%' ESCAPE '\';
         chk_int('set_address failed: no trial link left', v_n, 0);

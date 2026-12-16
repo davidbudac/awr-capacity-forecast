@@ -265,11 +265,21 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
         WHEN OTHERS THEN NULL;
     END label_remote;
 
+    -- Closing a link opens a transaction of its own (verified 19.27:
+    -- LOCAL_TRANSACTION_ID is set after CLOSE_DATABASE_LINK). Left open, it
+    -- stops a SYSDBA session that goes on to another container (ORA-65023),
+    -- so it is ended here, but only when the caller had none before.
     PROCEDURE close_link(p_link IN VARCHAR2) IS
+        l_had_txn BOOLEAN := DBMS_TRANSACTION.LOCAL_TRANSACTION_ID IS NOT NULL;
     BEGIN
-        DBMS_SESSION.CLOSE_DATABASE_LINK(p_link);
-    EXCEPTION
-        WHEN OTHERS THEN NULL;   -- not open, or a transaction still uses it
+        BEGIN
+            DBMS_SESSION.CLOSE_DATABASE_LINK(p_link);
+        EXCEPTION
+            WHEN OTHERS THEN NULL;   -- not open, or a transaction still uses it
+        END;
+        IF NOT l_had_txn AND DBMS_TRANSACTION.LOCAL_TRANSACTION_ID IS NOT NULL THEN
+            ROLLBACK;
+        END IF;
     END close_link;
 
     PROCEDURE create_link(p_link IN VARCHAR2, p_user IN VARCHAR2, p_password IN VARCHAR2,

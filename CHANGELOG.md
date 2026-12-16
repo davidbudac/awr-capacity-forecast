@@ -113,6 +113,9 @@ This release fixes them. `suite_version` reads 27.1.
   `cap_repo.remove_target(name, dbid)` (release one DBID).
 - `discover` registers only a target's own DBIDs; imported AWR is logged
   `IGNORED`. Concurrent collects, refreshes and trainings no longer collide.
+- `cap_repo.ping`, `reader_expiry` and `collect` no longer return with a
+  transaction open (closing a database link opens one on 19c). A SYSDBA
+  session that went on to another container stopped on it with ORA-65023.
 
 ### Reports
 

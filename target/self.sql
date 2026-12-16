@@ -273,6 +273,10 @@ SELECT CASE WHEN :cap_self_keep = 'Y' AND '&cap_container' IS NOT NULL
 FROM   dual;
 COLUMN cap_bk CLEAR
 SET TERMOUT ON
+-- The check above only read, but the link probe of a release before 27.1
+-- leaves a transaction open in the PDB (closing a link opens one), and the
+-- root's first GRANT would stop on it (ORA-65023).
+ROLLBACK;
 ALTER SESSION SET &cap_self_back;
 UNDEFINE cap_self_back
 
