@@ -268,7 +268,7 @@ GROUP  BY f.dbid, f.con_dbid, f.series_kind, f.series_key;
 -- CAPR_FORECAST_POINTS -- the projected points to chart after the observed
 -- series (grafana/API.md, elk/export_capacity.sql): the REGR points at
 -- horizon 0 (the anchor every projection starts from: the current value,
--- or for CPU the smoothed anchor_value) and +30/+90 (+180/+365 for TBSPC)
+-- or for CPU and SERIES the smoothed anchor_value) and +30/+90 (+180/+365 for TBSPC)
 -- with their M9.1 bands, plus the ESM point. horizon 0 and the REGR horizons
 -- therefore sit on one straight line. CPU percent rows carry the saturation
 -- line cpu_sat_pct as limit_value (as CAPR_FIT) and pct = 100 * value /
@@ -330,7 +330,7 @@ FROM  (
                h.h, h.val, h.lo, h.hi,
                t.cur_limit, ROUND(100 * h.val / NULLIF(t.cur_limit, 0), 2), t.quality
         FROM   capf_series_forecast t
-        CROSS  APPLY (SELECT 0 AS h, t.cur_val AS val, CAST(NULL AS NUMBER) AS lo, CAST(NULL AS NUMBER) AS hi FROM dual UNION ALL
+        CROSS  APPLY (SELECT 0 AS h, t.anchor_value AS val, CAST(NULL AS NUMBER) AS lo, CAST(NULL AS NUMBER) AS hi FROM dual UNION ALL
                       SELECT 30, t.proj_30, t.proj_30_lo, t.proj_30_hi FROM dual UNION ALL
                       SELECT 90, t.proj_90, t.proj_90_lo, t.proj_90_hi FROM dual) h
         WHERE  t.quality <> 'INSUFFICIENT_HISTORY'

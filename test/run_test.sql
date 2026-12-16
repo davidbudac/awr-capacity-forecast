@@ -6810,6 +6810,10 @@ BEGIN
           JOIN capf_cpu_trend t ON t.dbid = p.dbid AND t.con_dbid = p.con_dbid AND t.metric = p.series
           WHERE p.kind = 'CPU' AND p.method = 'REGR' AND p.horizon_days = 0 AND p.value <> t.anchor_value;
         chk_int('CAPR_FORECAST_POINTS CPU horizon 0 = anchor_value', v_n, 0);
+        SELECT COUNT(*) INTO v_n FROM capr_forecast_points p
+          JOIN capf_series_forecast t ON t.dbid = p.dbid AND t.con_dbid = p.con_dbid AND t.series = p.series
+          WHERE p.kind = 'SERIES' AND p.method = 'REGR' AND p.horizon_days = 0 AND p.value <> t.anchor_value;
+        chk_int('CAPR_FORECAST_POINTS SERIES horizon 0 = anchor_value', v_n, 0);
         SELECT value, pct, limit_value INTO v_a, v_b, v_c FROM capr_forecast_points
           WHERE kind = 'CPU' AND method = 'REGR' AND horizon_days = 0
             AND dbid = v_dbid AND con_dbid = v_dbid AND series = 'BUSY_P95';
