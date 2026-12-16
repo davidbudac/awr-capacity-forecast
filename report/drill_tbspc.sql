@@ -17,7 +17,8 @@
 -- Run from the REPO ROOT (SQL*Plus @@ resolves against the outermost caller):
 --   SQL> @report/drill_tbspc.sql SYSAUX
 --   SQL> @report/drill_tbspc.sql SYSAUX 2482321331     -- one container only
--- The tablespace name is REQUIRED; without it the script prints usage and
+-- The tablespace name is REQUIRED and matched ignoring case (an exact match
+-- wins); without it the script prints usage and
 -- every query below degrades to zero rows (no prompt, no hang). Both
 -- positional arguments are optional to SQL*Plus thanks to the
 -- "COLUMN n NEW_VALUE n + zero-row SELECT" trick, and are UNDEFINEd at the
@@ -40,6 +41,9 @@ WHENEVER SQLERROR CONTINUE
 ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '.,';
 ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD';
 
+-- No suite in CURRENT_SCHEMA: ORA-20004 with a hint, and the script ends.
+@@report/sections/require_suite.sql
+
 -- --------------------------------------------------------------------
 -- Optional positional arguments without prompting.
 -- COLUMN n NEW_VALUE n + a SELECT that returns NO rows leaves an argument
@@ -61,6 +65,20 @@ SELECT NVL(UPPER(TRIM('&1')), '?')                                  AS drill_ts_
        CASE WHEN REGEXP_LIKE(TRIM('&2'), '^[0-9]+$')
             THEN TRIM('&2') ELSE '0' END                            AS drill_con_c
 FROM   dual;
+
+-- The name as stored: an exact match first, else the one equal ignoring case
+-- (a quoted identifier such as "Users_Data"). No row keeps the upper-cased
+-- argument and drill_hit N, which the usage block below reports.
+DEFINE drill_hit = N
+COLUMN drill_ts_r  NEW_VALUE drill_ts  NOPRINT
+COLUMN drill_hit_c NEW_VALUE drill_hit NOPRINT
+SELECT MIN(tablespace_name) KEEP (DENSE_RANK FIRST ORDER BY
+           CASE WHEN tablespace_name = TRIM('&1') THEN 0 ELSE 1 END)  AS drill_ts_r,
+       'Y'                                                            AS drill_hit_c
+FROM   capf_tbspc_forecast
+WHERE  UPPER(tablespace_name) = UPPER(TRIM('&1'))
+  AND  ('&drill_con' = '0' OR TO_CHAR(con_dbid) = '&drill_con')
+HAVING COUNT(*) > 0;
 
 SELECT 'reports/cap_drill_'
        || REGEXP_REPLACE(CASE WHEN '&drill_ts' = '?' THEN 'USAGE' ELSE '&drill_ts' END,
@@ -121,6 +139,12 @@ BEGIN
         DBMS_OUTPUT.PUT_LINE('List the candidates with: SELECT db_pdb, tablespace_name,');
         DBMS_OUTPUT.PUT_LINE('con_dbid FROM capr_tbspc_days_to_full;');
         DBMS_OUTPUT.PUT_LINE('No tablespace given -- nothing to drill into.');
+    ELSIF '&drill_hit' = 'N' THEN
+        DBMS_OUTPUT.PUT_LINE('No tablespace named &drill_ts (case ignored)'
+            || CASE WHEN '&drill_con' <> '0' THEN ' in con_dbid &drill_con' END
+            || ' in CAPF_TBSPC_FORECAST: every section below is empty.');
+        DBMS_OUTPUT.PUT_LINE('List the candidates with: SELECT db_pdb, tablespace_name,');
+        DBMS_OUTPUT.PUT_LINE('con_dbid FROM capr_tbspc_days_to_full;');
     END IF;
 END;
 /
@@ -407,6 +431,7 @@ PROMPT
 -- the same session must not silently inherit this run's arguments.
 UNDEFINE drill_ts
 UNDEFINE drill_con
+UNDEFINE drill_hit
 UNDEFINE cap_path
 UNDEFINE k_train
 UNDEFINE k_min

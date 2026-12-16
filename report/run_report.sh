@@ -7,7 +7,8 @@
 # the repo root so the @@ includes
 # resolve, and checks each run: the script exits non-zero when sqlplus exits
 # non-zero (a failed --container / --schema ALTER SESSION aborts the session),
-# when a line of the session output starts with ORA- or SP2-, or when a
+# when a line of the session output starts with ORA-, SP2- or AWRCAP-ERROR:
+# (a driver's own failed HOST step, e.g. report/csv_tidy.sh), or when a
 # spool is missing or has such a line. Only the start of a line counts:
 # SQL*Plus prints its errors there, while an alert message that quotes an
 # Oracle error (DATA_STALE's failing collect, MODEL_HEALTH's failed build)
@@ -18,7 +19,9 @@
 #   report/run_report.sh [connect] [--html] [--brief] [--csv] [--scope dbid[:con_dbid]]
 #                        [--target NAME] [--snapshot] [--keep N] [--container PDB]
 #                        [--schema OWNER]
-#     connect        sqlplus connect string, default "/ as sysdba" (quote it)
+#     connect        sqlplus connect string, default "/ as sysdba" (quote it).
+#                    It goes to sqlplus on standard input (CONNECT), never on
+#                    its command line, where ps would show a password.
 #     --html         also write the HTML report
 #     --brief        also write the one-page HTML briefing
 #     --csv          also write the CSV directory
@@ -31,6 +34,8 @@
 #                    of evaluating the views: seconds, not the live cost
 #     --keep N       after a good run, keep only the newest N reports of each
 #                    kind in reports/ (text, HTML, briefing, CSV directories)
+#                    and each stem (a target's name, fleet): a run for one
+#                    target never deletes another target's reports
 #     --container P  ALTER SESSION SET CONTAINER = P first (SYSDBA runs)
 #     --schema O     ALTER SESSION SET CURRENT_SCHEMA = O first (an install
 #                    owned by another schema, read as SYSDBA)
@@ -40,7 +45,7 @@
 #   30 6 * * * . /home/oracle/.bash_profile; /opt/awrcap/report/run_report.sh "/ as sysdba" --html --keep 14 >> /var/log/awrcap_report.log 2>&1
 #
 set -u
-err_re='^(ORA|SP2)-[0-9]{4,5}'
+err_re='^((ORA|SP2)-[0-9]{4,5}|AWRCAP-ERROR:)'
 
 cd "$(dirname "$0")/.." || exit 2
 
@@ -109,9 +114,10 @@ trap 'rm -f "$log"' EXIT
 # file.
 run_driver() {
     label="$1"; marker="$2"; call="$3"
-    sqlplus -S -L "$conn" > "$log" 2>&1 <<SQL
+    sqlplus -S -L /nolog > "$log" 2>&1 <<SQL
 WHENEVER OSERROR EXIT 9
 WHENEVER SQLERROR EXIT FAILURE
+CONNECT ${conn}
 ${pre}${call}
 EXIT
 SQL
@@ -153,10 +159,12 @@ run_driver "text" "Report written to:" "@report/report.sql - - - $sdbid $scon $s
 # good reports.
 if [ $rc -eq 0 ] && [ -n "$keep" ]; then
     for pat in 'cap_report_*.txt' 'cap_report_*.html' 'cap_brief_*.html' 'cap_csv_*'; do
-        # names carry a sortable timestamp, newest last; awk, not
-        # head -n -N, which only GNU head takes (AIX, Solaris, BSD refuse it)
+        # <kind>_<stem>_<timestamp>[.ext]: the stem may hold "_", the
+        # timestamp is the last field and sorts. Per stem, all but the newest
+        # N go. awk, not head -n -N, which only GNU head takes.
         ls -1d reports/$pat 2>/dev/null | sort |
-        awk -v k="$keep" '{ l[NR] = $0 } END { for (i = 1; i <= NR - k; i++) print l[i] }' |
+        awk -v k="$keep" '{ l[NR] = $0; s = $0; sub(/_[0-9]+(\.[a-z]+)?$/, "", s); key[NR] = s; n[s]++ }
+             END { for (i = 1; i <= NR; i++) if (++seen[key[i]] <= n[key[i]] - k) print l[i] }' |
         while read -r old; do
             rm -rf -- "$old"
         done

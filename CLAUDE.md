@@ -308,15 +308,18 @@ procedure `cap_nightly`, the steps PURGE (repository) → RETRAIN → REFRESH �
 SPOOL one after the other in one session, a failed step logged and skipped
 past, ORA-20080 at the end; where package CAP_REPO exists also
 CAP_COLLECT_JOB hourly :05),
-`report/report_csv.sql` (one CSV per CAPR section view), `report/report_brief.sql`
+`report/report_csv.sql` (one CSV per CAPR section view; under SNAPSHOT the
+alert file reads CAPR_ALERTS_LATEST like the other drivers; `report/csv_tidy.sh`
+post-processes, sh + awk, no `sed -i`), `report/report_brief.sql`
 (one-page "Runway" briefing from CAPR_FIT + the alert list, plus one line per
 actionable CAPR_MEM_VERDICT row and per BIASED / WIDE CAPR_FIT_TRACK series
 that a forecast alert names; demo
 `docs/demo/cap_brief_demo.html`), `report/run_report.sh`
 (cron wrapper: text / --html / --brief / --csv, --scope, --target, --snapshot, non-zero exit on a
-non-zero sqlplus exit or a line starting ORA-/SP2- (an alert message quoting
-an ORA- mid-line is content); `test/run_report_sh_test.sh` is its
-mock-sqlplus test, no DB needed), `report/notify.sh` (cron alert delivery,
+non-zero sqlplus exit or a line starting ORA-/SP2-/AWRCAP-ERROR: (an alert message quoting
+an ORA- mid-line is content), the connect string on stdin (`sqlplus /nolog`,
+never argv: plan 005, notify.sh too), `--keep N` per kind and file stem;
+`test/run_report_sh_test.sh` is its mock-sqlplus test, no DB needed), `report/notify.sh` (cron alert delivery,
 shell side only: runs `report/alert_events.sql`, which prints the
 CAPR_ALERT_EVENTS rows after an event_id as escaped TAB-separated lines
 between a BEGIN line with the position and an END line with the count, and

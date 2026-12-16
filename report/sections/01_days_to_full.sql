@@ -43,9 +43,10 @@ COLUMN pct_used        FORMAT 990.0         HEADING 'PCT_USED'
 COLUMN cur_gb          FORMAT 99990.00      HEADING 'CUR_GIB'
 COLUMN limit_gb        FORMAT 99990.00      HEADING 'LIMIT_GIB'
 COLUMN slope_mb        FORMAT 999990.000    HEADING 'MIB/DAY'
-COLUMN days_to_full    FORMAT 99999990      HEADING 'DAYS_FULL'
-COLUMN dtf_worst       FORMAT 99999990      HEADING 'WORST'
-COLUMN dtf_best        FORMAT 99999990      HEADING 'BEST'
+-- A horizon past cap_horizon days (report.sql) prints "> 10 y" and no date.
+COLUMN days_to_full    FORMAT A9 JUSTIFY RIGHT HEADING 'DAYS_FULL'
+COLUMN dtf_worst       FORMAT A9 JUSTIFY RIGHT HEADING 'WORST'
+COLUMN dtf_best        FORMAT A9 JUSTIFY RIGHT HEADING 'BEST'
 COLUMN sev             FORMAT A4            HEADING 'SEV'
 COLUMN gate            FORMAT A8            HEADING 'GATE'
 COLUMN quality         FORMAT A20           HEADING 'QUALITY'
@@ -62,9 +63,9 @@ SELECT db_pdb,
        cur_gb,
        limit_gb,
        slope_mb,
-       days_to_full,
-       dtf_worst,
-       dtf_best,
+       LPAD(CASE WHEN days_to_full > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(days_to_full, 'FM99999990') END, 9) AS days_to_full,
+       LPAD(CASE WHEN dtf_worst > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(dtf_worst, 'FM99999990') END, 9) AS dtf_worst,
+       LPAD(CASE WHEN dtf_best > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(dtf_best, 'FM99999990') END, 9) AS dtf_best,
        sev_dtf AS sev,
        gate,
        quality,
@@ -72,7 +73,8 @@ SELECT db_pdb,
        cycle_days,
        cycle_peak_pct,
        need_gib_90,
-       TO_CHAR(add_by_day, 'YYYY-MM-DD') AS add_by,
+       CASE WHEN dtf_worst > &cap_horizon THEN '> 10 y'
+            ELSE TO_CHAR(add_by_day, 'YYYY-MM-DD') END AS add_by,
        restart_reason
 FROM  (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY t.dbid ORDER BY t.rank_dtf) AS s_rank
        FROM   capr_tbspc_days_to_full&cap_s t
@@ -92,7 +94,7 @@ SELECT db_pdb,
        pct_used,
        cur_gb,
        limit_gb,
-       days_to_full,
+       LPAD(CASE WHEN days_to_full > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(days_to_full, 'FM99999990') END, 9) AS days_to_full,
        sev_nearfull AS sev,
        quality
 FROM  (SELECT t.*, ROW_NUMBER() OVER (PARTITION BY t.dbid ORDER BY t.rank_nearfull) AS s_rank
@@ -123,12 +125,13 @@ COLUMN as_of           FORMAT A16           HEADING 'AS_OF'
 COLUMN disk_free_gb    FORMAT 9999990.00    HEADING 'FREE_GIB'
 COLUMN alloc_gb        FORMAT 9999990.00    HEADING 'ALLOC_GIB'
 COLUMN grow_mb         FORMAT 999990.000    HEADING 'MIB/DAY'
-COLUMN disk_dtf        FORMAT 99999990      HEADING 'DAYS_FULL'
-COLUMN disk_dtf_worst  FORMAT 99999990      HEADING 'WORST'
+COLUMN disk_dtf        FORMAT A9 JUSTIFY RIGHT HEADING 'DAYS_FULL'
+COLUMN disk_dtf_worst  FORMAT A9 JUSTIFY RIGHT HEADING 'WORST'
 COLUMN full_on         FORMAT A10           HEADING 'FULL_ON'
 COLUMN disk_gate       FORMAT A5            HEADING 'GATE'
 COLUMN n_growing       FORMAT 99990         HEADING 'GROW'
-COLUMN top_growers     FORMAT A60           HEADING 'FASTEST'
+-- The row is 199 wide: one more and FASTEST moves into a header block of its own.
+COLUMN top_growers     FORMAT A50 WORD_WRAPPED HEADING 'FASTEST'
 
 SELECT db,
        disk_name,
@@ -137,9 +140,10 @@ SELECT db,
        disk_free_gb,
        alloc_gb,
        grow_mb,
-       disk_dtf,
-       disk_dtf_worst,
-       TO_CHAR(disk_full_day, 'YYYY-MM-DD')      AS full_on,
+       LPAD(CASE WHEN disk_dtf > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(disk_dtf, 'FM99999990') END, 9) AS disk_dtf,
+       LPAD(CASE WHEN disk_dtf_worst > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(disk_dtf_worst, 'FM99999990') END, 9) AS disk_dtf_worst,
+       CASE WHEN disk_dtf > &cap_horizon THEN '> 10 y'
+            ELSE TO_CHAR(disk_full_day, 'YYYY-MM-DD') END AS full_on,
        sev,
        CASE WHEN gated_by IS NOT NULL THEN 'no-ok' END AS disk_gate,
        n_growing,
@@ -162,9 +166,9 @@ COLUMN grow_mb          FORMAT 999990.000    HEADING 'MIB/DAY'
 COLUMN ext_days         FORMAT 9999990.0     HEADING 'IN_FILES'
 COLUMN own_gb           FORMAT 99990.00      HEADING 'OWN_GIB'
 COLUMN limit_live       FORMAT A2            HEADING 'LV'
-COLUMN dtf_own          FORMAT 99999990      HEADING 'OWN_DAYS'
-COLUMN dtf_shared       FORMAT 99999990      HEADING 'SHARED'
-COLUMN dtf_shared_worst FORMAT 99999990      HEADING 'WORST'
+COLUMN dtf_own          FORMAT A9 JUSTIFY RIGHT HEADING 'OWN_DAYS'
+COLUMN dtf_shared       FORMAT A9 JUSTIFY RIGHT HEADING 'SHARED'
+COLUMN dtf_shared_worst FORMAT A9 JUSTIFY RIGHT HEADING 'WORST'
 COLUMN stopped_by       FORMAT A5            HEADING 'BY'
 COLUMN limit_shared_gb  FORMAT 99990.00      HEADING 'SHARED_GIB'
 
@@ -174,9 +178,9 @@ SELECT db_pdb,
        ext_days,
        limit_own_gb AS own_gb,
        limit_live,
-       dtf_own,
-       dtf_shared,
-       dtf_shared_worst,
+       LPAD(CASE WHEN dtf_own > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(dtf_own, 'FM99999990') END, 9) AS dtf_own,
+       LPAD(CASE WHEN dtf_shared > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(dtf_shared, 'FM99999990') END, 9) AS dtf_shared,
+       LPAD(CASE WHEN dtf_shared_worst > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(dtf_shared_worst, 'FM99999990') END, 9) AS dtf_shared_worst,
        stopped_by,
        limit_shared_gb,
        quality

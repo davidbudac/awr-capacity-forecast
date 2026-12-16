@@ -18,7 +18,9 @@
 #                    [--scope dbid[:con_dbid]]
 #                    [--target NAME] [--since-hours N] [--state-file FILE] [--dry-run]
 #                    [--container PDB] [--schema OWNER]
-#     connect             sqlplus connect string, default "/ as sysdba" (quote it)
+#     connect             sqlplus connect string, default "/ as sysdba" (quote it).
+#                         It reaches sqlplus on standard input (CONNECT), never
+#                         on its command line, where ps would show a password.
 #     --mail-to A[,B]     mail the message to these addresses
 #     --webhook URL       POST the message as JSON to this URL. The URL is
 #                         often a secret: prefer --webhook-file or the
@@ -255,9 +257,10 @@ pre=""
 [ -n "$schema" ]    && pre="${pre}ALTER SESSION SET CURRENT_SCHEMA = ${schema};"$'\n'
 
 # ---- read the events ----
-sqlplus -S -L "$conn" > "$log" 2>&1 <<SQL
+sqlplus -S -L /nolog > "$log" 2>&1 <<SQL
 WHENEVER OSERROR EXIT 9
 WHENEVER SQLERROR EXIT FAILURE
+CONNECT ${conn}
 ${pre}@report/alert_events.sql $after $since $min_sev $trans $sdbid $scon $with_acked
 EXIT
 SQL

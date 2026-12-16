@@ -52,9 +52,10 @@ COLUMN pct_of_limit FORMAT 990.0         HEADING 'PCT_LIM'
 COLUMN worst_inst_pct FORMAT 990.0       HEADING 'INST_PCT'
 COLUMN slope_day    FORMAT 9999990.0000  HEADING 'SLOPE/DAY'
 COLUMN r2           FORMAT 90.999        HEADING 'R2'
-COLUMN days_lim     FORMAT 99999990      HEADING 'DAYS_LIM'
-COLUMN limit_worst  FORMAT 99999990      HEADING 'WORST'
-COLUMN limit_best   FORMAT 99999990      HEADING 'BEST'
+-- A horizon past cap_horizon days (report.sql) prints "> 10 y".
+COLUMN days_lim     FORMAT A9 JUSTIFY RIGHT HEADING 'DAYS_LIM'
+COLUMN limit_worst  FORMAT A9 JUSTIFY RIGHT HEADING 'WORST'
+COLUMN limit_best   FORMAT A9 JUSTIFY RIGHT HEADING 'BEST'
 COLUMN sev          FORMAT A4            HEADING 'SEV'
 COLUMN quality      FORMAT A20           HEADING 'QUALITY'
 COLUMN fra_days     FORMAT 9999990.0     HEADING 'FRA_DAYS'
@@ -70,9 +71,9 @@ SELECT db_pdb,
        worst_inst_pct,
        slope_per_day AS slope_day,
        r2,
-       days_to_limit AS days_lim,
-       limit_worst,
-       limit_best,
+       LPAD(CASE WHEN days_to_limit > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(days_to_limit, 'FM99999990') END, 9) AS days_lim,
+       LPAD(CASE WHEN limit_worst > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(limit_worst, 'FM99999990') END, 9) AS limit_worst,
+       LPAD(CASE WHEN limit_best > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(limit_best, 'FM99999990') END, 9) AS limit_best,
        sev,
        quality,
        fra_days_at_cur AS fra_days

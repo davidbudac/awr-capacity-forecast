@@ -30,11 +30,15 @@
 -- and NULL for every database. The including driver clears it at its end
 -- (DBMS_APPLICATION_INFO.SET_CLIENT_INFO(NULL)). A con_dbid alone does not
 -- scope the session: the sections filter it.
+-- First report/sections/require_suite.sql: no suite in CURRENT_SCHEMA ends
+-- the run with ORA-20004 and a hint, before any lookup could leave a
+-- variable undefined (SQL*Plus would prompt for it).
 -- Runs and leaves TERMOUT OFF (the drivers' setting here); only the ORA-20003
 -- check runs with it ON, so the error reaches the terminal. Leaves DEFINE '&'.
 -- Every alias below is cleared at the end: COLUMN settings last the session.
 --
 SET DEFINE '&'
+@@report/sections/require_suite.sql
 SET TERMOUT OFF
 EXEC DBMS_APPLICATION_INFO.SET_CLIENT_INFO(NULL)
 

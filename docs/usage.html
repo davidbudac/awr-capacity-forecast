@@ -126,7 +126,9 @@
         (<code>--target</code> scopes them to one target by name, its dbid with the newest snapshot), prints
         each file it wrote, and exits non-zero when sqlplus exits non-zero (a failed
         <code>--container</code> / <code>--schema</code> aborts the run), when the session output has an
-        <code>ORA-</code> or <code>SP2-</code> line, or when a spool is missing or contains one.</p>
+        <code>ORA-</code>, <code>SP2-</code> or <code>AWRCAP-ERROR:</code> line, or when a spool is missing or contains one.
+        It sends the connect string on sqlplus's standard input, so <code>ps</code> never shows a password.
+        <code>--keep N</code> keeps the newest N files of each kind per target (or <code>fleet</code>).</p>
       <div class="term in">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">crontab</span><span class="term__tag in">daily 06:30</span></div>

@@ -33,9 +33,10 @@ COLUMN n          FORMAT 9990          HEADING 'TRAIN_N'
 COLUMN cur_val    FORMAT 99999990.00  HEADING 'CURRENT'
 COLUMN slope_day  FORMAT 9999990.0000 HEADING 'SLOPE/DAY'
 COLUMN r2         FORMAT 90.999         HEADING 'R2'
-COLUMN days_sat   FORMAT 99999990      HEADING 'DAYS_SAT'
-COLUMN sat_worst  FORMAT 99999990      HEADING 'WORST'
-COLUMN sat_best   FORMAT 99999990      HEADING 'BEST'
+-- A horizon past cap_horizon days (report.sql) prints "> 10 y".
+COLUMN days_sat   FORMAT A9 JUSTIFY RIGHT HEADING 'DAYS_SAT'
+COLUMN sat_worst  FORMAT A9 JUSTIFY RIGHT HEADING 'WORST'
+COLUMN sat_best   FORMAT A9 JUSTIFY RIGHT HEADING 'BEST'
 COLUMN quality    FORMAT A20           HEADING 'QUALITY'
 COLUMN anchor     FORMAT 99999990.00  HEADING 'ANCHOR'
 COLUMN sig        FORMAT A3            HEADING 'SIG'
@@ -49,9 +50,9 @@ SELECT db_pdb,
        cur_val,
        slope_per_day AS slope_day,
        r2,
-       days_to_sat   AS days_sat,
-       sat_worst,
-       sat_best,
+       LPAD(CASE WHEN days_to_sat > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(days_to_sat, 'FM99999990') END, 9) AS days_sat,
+       LPAD(CASE WHEN sat_worst > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(sat_worst, 'FM99999990') END, 9) AS sat_worst,
+       LPAD(CASE WHEN sat_best > &cap_horizon THEN '> 10 y' ELSE TO_CHAR(sat_best, 'FM99999990') END, 9) AS sat_best,
        quality,
        anchor_value  AS anchor,
        slope_sig     AS sig,

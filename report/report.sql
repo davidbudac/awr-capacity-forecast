@@ -124,6 +124,9 @@ SELECT src AS eff_src,
        CASE src WHEN 'SNAPSHOT' THEN 'capr_alerts_latest' ELSE 'capr_alerts' END AS eff_alerts
 FROM  (SELECT CASE WHEN UPPER(TRIM('&6')) = 'SNAPSHOT' THEN 'SNAPSHOT' ELSE 'LIVE' END AS src
        FROM   dual);
+-- cap_horizon: a forecast further out prints "> 10 y" and no date in every
+-- section (report.js and report_brief.sql apply the same 3650 days).
+DEFINE cap_horizon = 3650
 SET TERMOUT ON
 DEFINE cap_tm_lbl = header
 EXEC DBMS_APPLICATION_INFO.SET_ACTION('header')

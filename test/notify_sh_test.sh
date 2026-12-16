@@ -45,6 +45,7 @@ cat > "$T/bin/sqlplus" <<'MOCK'
 #!/usr/bin/env bash
 call=$(cat)
 printf '%s\n' "$call" >> "$MOCK_DIR/sqlplus.calls"
+printf '%s\n' "$*" >> "$MOCK_DIR/sqlplus.args"
 t=$'\t'
 begin() { printf 'AWRCAP_EVENTS_BEGIN\t%s\tCAPMON on CDB1/PDB1\t2026-11-12 01:05:00 +01:00\n' "$MOCK_POS"; }
 case "${MOCK_MODE:-events}" in
@@ -99,7 +100,7 @@ fail() { echo "FAIL $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/    /'
 RUN_ENV=()
 run() {
     local mode="$1"; shift
-    rm -f "$T/out"/* "$T/sqlplus.calls"
+    rm -f "$T/out"/* "$T/sqlplus.calls" "$T/sqlplus.args"
     out=$(cd "$T/repo" && env -u AWRCAP_WEBHOOK_URL -u AWRCAP_SENDMAIL_CMD PATH="$T/bin:$PATH" \
               MOCK_DIR="$T" MOCK_MODE="$mode" MOCK_POS="$POS" AWRCAP_MAIL_CMD="$T/bin/mockmail" \
               "${RUN_ENV[@]+"${RUN_ENV[@]}"}" report/notify.sh "/ as sysdba" "$@" 2>&1)
@@ -145,6 +146,9 @@ reset_state
 # ---- selection flags reach the SQL script ----
 run events --dry-run
 want_call "defaults: first run, 24 hours, WARN, the three transitions" "@report/alert_events.sql - 24 WARN NEW,ESCALATED,REOPENED - -"
+want_call "the connect string reaches sqlplus on standard input" "CONNECT / as sysdba"
+[ "$(cat "$T/sqlplus.args" 2>/dev/null)" = "-S -L /nolog" ] && pass "sqlplus's command line holds no connect string" \
+    || fail "sqlplus's command line: '$(cat "$T/sqlplus.args" 2>/dev/null)', wanted '-S -L /nolog'"
 run events --dry-run --min-severity crit --transitions new,resolved --since-hours 48 --target cdb1 --scope -:5
 want_call "--min-severity, --transitions, --since-hours, --target, --scope" "@report/alert_events.sql - 48 CRIT NEW,RESOLVED cdb1 5"
 run events --dry-run --include-resolved --scope 42:43 --container PDB1 --schema CAPMON

@@ -52,6 +52,9 @@ WHENEVER SQLERROR CONTINUE
 ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '.,';
 ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD';
 
+-- No suite in CURRENT_SCHEMA: ORA-20004 with a hint, and the script ends.
+@@report/sections/require_suite.sql
+
 -- --------------------------------------------------------------------
 -- Optional positional arguments without prompting (see drill_tbspc.sql).
 --   drill_metric -- &1 upper-cased, default BUSY_PCT

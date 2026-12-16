@@ -164,6 +164,11 @@ DECLARE
   v_sep   VARCHAR2(1);
   v_tlog  VARCHAR2(4000);
   v_t     PLS_INTEGER := DBMS_UTILITY.GET_TIME;
+  -- JSON control characters js() escapes (TAB, LF and CR have their own rule).
+  v_ctl   VARCHAR2(32) := CHR(0) || CHR(1) || CHR(2) || CHR(3) || CHR(4) || CHR(5) || CHR(6) ||
+           CHR(7) || CHR(8) || CHR(11) || CHR(12) || CHR(14) || CHR(15) || CHR(16) || CHR(17) ||
+           CHR(18) || CHR(19) || CHR(20) || CHR(21) || CHR(22) || CHR(23) || CHR(24) || CHR(25) ||
+           CHR(26) || CHR(27) || CHR(28) || CHR(29) || CHR(30) || CHR(31);
 
   PROCEDURE p(s IN VARCHAR2) IS
   BEGIN
@@ -204,17 +209,30 @@ DECLARE
     p(',"' || name || '":[]');
     v_errs := v_errs || CASE WHEN v_errs IS NOT NULL THEN ',' END
               || '{"block":"' || name || '","msg":"'
-              || REPLACE(REPLACE(REPLACE(SUBSTR(msg, 1, 400), '\', '\\'), '"', '\"'), CHR(10), ' ') || '"}';
+              || REPLACE(REPLACE(REPLACE(REPLACE(SUBSTR(msg, 1, 400), '\', '\\'), '"', '\"'), CHR(10), ' '), '<', '\u003C') || '"}';
   END fail_block;
 
   FUNCTION js(s IN VARCHAR2) RETURN VARCHAR2 IS
+    v VARCHAR2(32767);
   BEGIN
     IF s IS NULL THEN RETURN 'null'; END IF;
     -- ASCIISTR turns every non-ASCII character and the backslash into \XXXX,
     -- which becomes the JSON escape \uXXXX: the spool stays ASCII whatever
-    -- the client character set is.
-    RETURN '"' || REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(ASCIISTR(s),
-             '\', '\u'), '"', '\"'), CHR(10), '\n'), CHR(13), ''), CHR(9), ' '), '</', '<\/') || '"';
+    -- the client character set is. Every < becomes \u003C: a name holding
+    -- "<!--<script" would otherwise keep the data block's own </script> from
+    -- closing it, and the page would lose its renderer.
+    v := REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(ASCIISTR(s),
+             '\', '\u'), '"', '\"'), CHR(10), '\n'), CHR(13), ''), CHR(9), ' '), '<', '\u003C');
+    -- The other control characters (a quoted identifier may hold them) are
+    -- invalid raw in JSON: JSON.parse would reject the whole block.
+    IF LENGTH(TRANSLATE('x' || v, 'x' || v_ctl, 'x')) <= LENGTH(v) THEN
+      FOR c IN 0 .. 31 LOOP
+        IF c NOT IN (9, 10, 13) THEN
+          v := REPLACE(v, CHR(c), '\u00' || TO_CHAR(c, 'FM0X'));
+        END IF;
+      END LOOP;
+    END IF;
+    RETURN '"' || v || '"';
   END js;
 
   FUNCTION jn(n IN NUMBER) RETURN VARCHAR2 IS
