@@ -13,13 +13,17 @@
 -- or simply  ./quickstart.sh  (same thing, wrapped). Optional DEFINEs:
 --   owner         the suite owner (default AWRCAP; a C## name in CDB$ROOT)
 --   reader        the reader (default C##AWRRDR, AWRRDR in a non-CDB)
+--   reader_reset  Y: give an existing reader a new password (target/self.sql)
 --   container     the PDB for the suite (default: the one open PDB; with
 --                 more than one it stops before changing anything)
 --   self_connect  the loopback link's address (default
---                 //localhost:<listener port>/<the root's default service>)
+--                 //<listener host>:<listener port>/<the root's default service>)
 --
 -- Read-only against AWR. A re-run reuses the reader, the owner and the
--- target; the reader gets a new password and the link follows it.
+-- target, and keeps the reader's password while the owner's link answers.
+-- An existing reader without such a link (another owner's, or a fleet
+-- repository's) stops the run before anything changes: target/self.sql
+-- names the two ways on.
 -- On a stock box (8-day AWR retention) the first report says
 -- INSUFFICIENT_HISTORY. That is expected: the copies grow with every collect.
 --

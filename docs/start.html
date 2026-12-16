@@ -195,6 +195,16 @@
         returns only the tablespaces that need an alarm, for a monitoring tool.</p>
       </div>
 
+      <div class="callout tip">
+        <span class="ico">▸</span>
+        <p><strong>Try it without your AWR.</strong>
+        <span class="inline">./install.sh --profile demo</span> (SYSDBA in <code>CDB$ROOT</code>)
+        installs the suite over a made-up 150-day story into its own owner
+        <span class="inline">AWRCAP_DEMO</span> in the one open PDB and writes every report kind. It
+        reads no AWR, so it needs no Diagnostics Pack. <span class="inline">@uninstall.sql</span> in
+        that owner, then <code>DROP USER AWRCAP_DEMO CASCADE</code>, removes it.</p>
+      </div>
+
       <!-- ===================== PATH A ===================== -->
       <div class="section-head" id="one">
         <span class="eyebrow">Path A</span>
@@ -224,10 +234,16 @@ cd awr-capacity-forecast</pre>
           <div class="step__body">
             <h4>Run the quickstart</h4>
             <p>Creates the read-only reader <span class="inline">C##AWRRDR</span> (with a random password
-              that never leaves the session) and the schema-only owner <span class="inline">AWRCAP</span> in
+              made in the database and kept in a bind variable; the <code>CREATE USER</code> and
+              <code>CREATE DATABASE LINK</code> statements carry it, as Oracle requires, so an audit
+              trail of SYS operations can record it) and the schema-only owner <span class="inline">AWRCAP</span> in
               the one open PDB, runs the read-only preflight, installs, registers this database as its own
               target, copies its AWR and spools the first report. Needs SYSDBA. Re-runnable: a re-run
-              reuses the reader, the owner and the target. On a preflight FAIL it stops before
+              reuses the reader, the owner and the target, and keeps the reader's password. A reader
+              that exists without a working link of this owner (another owner's, or a fleet
+              repository's) stops the run before any change: give it a new password with
+              <span class="inline">CAP_READER_RESET=Y</span>, which breaks every other link through it,
+              or name another reader with <span class="inline">CAP_READER</span>. On a preflight FAIL it stops before
               installing; fix and re-run, or <span class="inline">DEFINE force_install = Y</span> in
               SQL*Plus to install anyway. With more than one open PDB, name one:
               <span class="inline">CAP_CONTAINER=PDB1 ./quickstart.sh</span>.</p>
@@ -315,11 +331,11 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
           <caption><span class="inline">quickstart.sql</span>, step by step</caption>
           <thead><tr><th scope="col">Step</th><th scope="col">Script</th><th scope="col">Does</th></tr></thead>
           <tbody>
-            <tr><td class="num">1</td><td><span class="inline">target/self.sql</span></td><td class="def">In <span class="inline">CDB$ROOT</span>: picks the PDB, gives the reader a random password, runs <span class="inline">target/prepare.sql</span> (the reader's grants and <code>CONTAINER_DATA</code>) and <span class="inline">target/check.sql</span> (Diagnostics Pack, AWR retention, the grants), then switches to the PDB.</td></tr>
+            <tr><td class="num">1</td><td><span class="inline">target/self.sql</span></td><td class="def">In <span class="inline">CDB$ROOT</span>: picks the PDB, gives a new reader a random password (an existing one keeps its own), runs <span class="inline">target/prepare.sql</span> (the reader's grants and <code>CONTAINER_DATA</code>) and <span class="inline">target/check.sql</span> (Diagnostics Pack, AWR retention, the grants), then switches to the PDB.</td></tr>
             <tr><td class="num">2</td><td><span class="inline">create_owner.sql</span></td><td class="def">The schema-only owner <span class="inline">AWRCAP</span>, with <code>CREATE DATABASE LINK</code> and no AWR grant.</td></tr>
             <tr><td class="num">3</td><td><span class="inline">doctor.sql</span></td><td class="def">Read-only preflight of the owner: schema, privileges, the features the history supports. Prints a PASS / WARN / FAIL checklist.</td></tr>
             <tr><td class="num">4</td><td><span class="inline">install.sql</span></td><td class="def">Creates the views, tables and packages in the owner, <span class="inline">deploy_mode = repository</span>. Idempotent; re-running keeps changed knob values. Exits with an error if any object is invalid. Skipped when step 3 reported a FAIL.</td></tr>
-            <tr><td class="num">5</td><td><span class="inline">repository/self.sql</span></td><td class="def">Registers this database as target <span class="inline">CDB1</span> over <code>//localhost:&lt;listener port&gt;/&lt;the root's default service&gt;</code> (or rebuilds the link of one an earlier run registered) and copies its AWR.</td></tr>
+            <tr><td class="num">5</td><td><span class="inline">repository/self.sql</span></td><td class="def">Registers this database as target <span class="inline">CDB1</span> over <code>//&lt;local listener host&gt;:&lt;port&gt;/&lt;the root's default service&gt;</code> (<span class="inline">CAP_SELF_CONNECT</span> gives another address; a failed registration names it), or keeps the link of one an earlier run registered, and copies its AWR.</td></tr>
             <tr><td class="num">6</td><td><span class="inline">report/report.sql</span></td><td class="def">The read-only text report, spooled to <span class="inline">reports/</span>.</td></tr>
           </tbody>
         </table>
@@ -364,7 +380,11 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
               <span class="inline">CDB$ROOT</span> (or in a non-CDB). The profile runs
               <span class="inline">target/prepare.sql</span>, which creates the reader, then
               <span class="inline">target/check.sql</span>, which checks its grants, the
-              Diagnostics Pack and AWR retention. Nothing else on the target changes.</p>
+              Diagnostics Pack and AWR retention. Nothing else on the target changes. Without the
+              Diagnostics Pack in <code>CONTROL_MANAGEMENT_PACK_ACCESS</code> the prepare step stops
+              before it creates anything. A reader that exists already keeps its password (another
+              repository may use it) and gets its grants again; <span class="inline">--set READER_RESET=Y</span>
+              (SQL*Plus: <span class="inline">DEFINE reader_reset = Y</span>) sets the new one.</p>
             <div class="term in">
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">target host · bash</span><span class="term__tag in">you run</span></div>
@@ -398,11 +418,11 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
           <div class="step__body">
             <h4>Install the repository</h4>
             <p>On the repository database, as SYSDBA. The profile creates the owner
-              <span class="inline">C##AWRCAP</span> with <code>CREATE DATABASE LINK</code> and no AWR
-              grant, runs the preflight, installs <span class="inline">deploy_mode = repository</span>
-              and creates the two scheduler jobs, disabled. Add
-              <span class="inline">--set CONTAINER=&lt;PDB&gt;</span> to install into a PDB, where the
-              owner is <span class="inline">AWRCAP</span>.</p>
+              <span class="inline">AWRCAP</span> in the one open PDB with <code>CREATE DATABASE LINK</code>
+              and no AWR grant, runs the preflight, installs <span class="inline">deploy_mode = repository</span>
+              and creates the two scheduler jobs, disabled. With several open PDBs it stops and asks for
+              <span class="inline">--set CONTAINER=&lt;PDB&gt;</span>; <span class="inline">--set CONTAINER=CDB$ROOT</span>
+              installs into the root instead, as the common user <span class="inline">C##AWRCAP</span>.</p>
             <div class="term in">
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">repository host · bash</span><span class="term__tag in">you run</span></div>
@@ -423,7 +443,8 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">SQL*Plus · repository</span><span class="term__tag in">you run</span></div>
 <pre>sqlplus / as sysdba
-<span class="c-prompt">SQL&gt;</span> ALTER SESSION SET CURRENT_SCHEMA = C##AWRCAP;
+<span class="c-prompt">SQL&gt;</span> ALTER SESSION SET CONTAINER = PDB1;
+<span class="c-prompt">SQL&gt;</span> ALTER SESSION SET CURRENT_SCHEMA = AWRCAP;
 <span class="c-prompt">SQL&gt;</span> SET SERVEROUTPUT ON
 <span class="c-prompt">SQL&gt;</span> EXEC cap_repo.add_target('CDB1', '//db-prod-01.example.com:1521/cdb1', 'C##AWRRDR', '&lt;reader password&gt;', p_global_name =&gt; 'CDB1.EXAMPLE.COM')
 <span class="c-prompt">SQL&gt;</span> EXEC cap_repo.collect('CDB1')</pre>
@@ -452,8 +473,8 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
             <div class="term in">
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">SQL*Plus · repository</span><span class="term__tag in">you run</span></div>
-<pre><span class="c-prompt">SQL&gt;</span> EXEC DBMS_SCHEDULER.ENABLE('C##AWRCAP.CAP_COLLECT_JOB')
-<span class="c-prompt">SQL&gt;</span> EXEC DBMS_SCHEDULER.ENABLE('C##AWRCAP.CAP_NIGHTLY_JOB')</pre>
+<pre><span class="c-prompt">SQL&gt;</span> EXEC DBMS_SCHEDULER.ENABLE('AWRCAP.CAP_COLLECT_JOB')
+<span class="c-prompt">SQL&gt;</span> EXEC DBMS_SCHEDULER.ENABLE('AWRCAP.CAP_NIGHTLY_JOB')</pre>
             </div>
           </div>
         </div>
@@ -468,8 +489,8 @@ Report written to: reports/cap_report_CDB1_202611090823.txt</pre>
             <div class="term in">
               <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
                 <span class="term__title">repository host · bash</span><span class="term__tag in">you run</span></div>
-<pre>report/run_report.sh "/ as sysdba" --schema C##AWRCAP --html                <span class="c-cmt"># every target</span>
-report/run_report.sh "/ as sysdba" --schema C##AWRCAP --html --target CDB1  <span class="c-cmt"># one target</span></pre>
+<pre>report/run_report.sh "/ as sysdba" --container PDB1 --schema AWRCAP --html                <span class="c-cmt"># every target</span>
+report/run_report.sh "/ as sysdba" --container PDB1 --schema AWRCAP --html --target CDB1  <span class="c-cmt"># one target</span></pre>
             </div>
           </div>
         </div>
@@ -489,8 +510,21 @@ report/run_report.sh "/ as sysdba" --schema C##AWRCAP --html --target CDB1  <spa
       <div class="callout tip">
         <span class="ico">▸</span>
         <p><strong>Read-only against AWR.</strong> The suite writes only to its own
-        <span class="inline">CAP_*</span> tables (see <a href="index.html#impact">Impact on the database</a>). Remove everything again with
-        <span class="inline">@uninstall.sql</span>, which also drops the repository's database links.</p>
+        <span class="inline">CAP_*</span> tables (see <a href="index.html#impact">Impact on the database</a>).</p>
+      </div>
+
+      <div class="callout tip" id="remove">
+        <span class="ico">▸</span>
+        <p><strong>Remove completely.</strong> <span class="inline">@uninstall.sql</span>, as the
+        owner or as SYSDBA under its <code>CURRENT_SCHEMA</code>, drops the jobs, the models, the
+        database links and every suite object, after it wrote the operator's settings to a replay
+        file in <span class="inline">reports/</span> (a file it cannot write stops it before any drop).
+        It drops no user. It ends by printing the rest, to run by hand:
+        <code>DROP USER &lt;owner&gt; CASCADE</code> where the owner lives, and on each target, as
+        SYSDBA in <code>CDB$ROOT</code>, <span class="inline">DEFINE reader = C##AWRRDR</span> and
+        <span class="inline">@target/unprepare.sql</span>, which drops the reader (only one that
+        owns nothing and holds no privilege but <code>CREATE SESSION</code>). Every repository that
+        reads a target through that reader loses its link.</p>
       </div>
 
       <!-- ===================== NEXT ===================== -->

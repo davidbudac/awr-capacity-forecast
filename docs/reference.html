@@ -440,10 +440,10 @@
           <tbody>
             <tr><td><span class="inline">--profile quickstart</span></td><td class="def">standalone</td><td class="def">SYSDBA in <span class="inline">CDB$ROOT</span>: this database as its own target, a schema-only owner in the PDB, the preflight and one text report. The same as <span class="inline">quickstart.sh</span>.</td></tr>
             <tr><td><span class="inline">--profile standalone</span></td><td class="def">standalone</td><td class="def">The lasting single-database install. The reader <span class="inline">C##AWRRDR</span> with a random password (<span class="inline">target/self.sql</span>), a dedicated owner (<span class="inline">AWRCAP</span> in the one open PDB, or the database itself in a non-CDB), the preflight as a gate, <span class="inline">deploy_mode = repository</span>, this database registered as its own target over a loopback link and collected (<span class="inline">repository/self.sql</span>), the Tier 2 models, the two scheduler jobs created disabled, a text report and the briefing.</td></tr>
-            <tr><td><span class="inline">--profile target</span></td><td class="def">target</td><td class="def">No suite. Creates the read-only reader <span class="inline">C##AWRRDR</span> with <span class="inline">target/prepare.sql</span> and checks it with <span class="inline">target/check.sql</span>. The password comes from <span class="inline">CAP_READER_PW</span>.</td></tr>
-            <tr><td><span class="inline">--profile repository</span></td><td class="def">repository</td><td class="def">A dedicated owner with <code>CREATE DATABASE LINK</code>, the preflight, <span class="inline">deploy_mode = repository</span> and the two scheduler jobs created disabled. No models and no report yet: those need targets registered and collected (<a href="#repository">Repository mode</a>).</td></tr>
+            <tr><td><span class="inline">--profile target</span></td><td class="def">target</td><td class="def">No suite. Creates the read-only reader <span class="inline">C##AWRRDR</span> with <span class="inline">target/prepare.sql</span> and checks it with <span class="inline">target/check.sql</span>. The password comes from <span class="inline">CAP_READER_PW</span>; an existing reader keeps its own unless <code>READER_RESET=Y</code>. Stops before any change without the Diagnostics Pack.</td></tr>
+            <tr><td><span class="inline">--profile repository</span></td><td class="def">repository</td><td class="def">A dedicated owner with <code>CREATE DATABASE LINK</code> (<span class="inline">AWRCAP</span> in the one open PDB; <code>CONTAINER</code> names another, <code>CONTAINER=CDB$ROOT</code> the root and <span class="inline">C##AWRCAP</span>), the preflight, <span class="inline">deploy_mode = repository</span> and the two scheduler jobs created disabled. No models and no report yet: those need targets registered and collected (<a href="#repository">Repository mode</a>).</td></tr>
             <tr><td><span class="inline">--profile fixture-test</span></td><td class="def">fixture</td><td class="def">The assertion harness: fixture data in schema <span class="inline">CAPTEST</span> of <span class="inline">PDB1</span>, install, Tier 2, then <span class="inline">test/run_test.sql</span> and <span class="inline">test/run_test_ml.sql</span>.</td></tr>
-            <tr><td><span class="inline">--profile demo</span></td><td class="def">fixture</td><td class="def">The 150-day ECOMPRD demo story in a throwaway PDB schema, Tier 2 and every report kind.</td></tr>
+            <tr><td><span class="inline">--profile demo</span></td><td class="def">fixture</td><td class="def">The 150-day ECOMPRD demo story (made-up data, no AWR read) in its own owner <span class="inline">AWRCAP_DEMO</span>, created in the one open PDB (or <code>CONTAINER</code>), Tier 2 and every report kind. The way to try the suite on a scratch PDB.</td></tr>
           </tbody>
         </table>
       </div>
@@ -460,17 +460,38 @@
         password and you work in it as SYSDBA through <code>ALTER SESSION SET CURRENT_SCHEMA</code>. The
         session log goes to <span class="inline">reports/install_&lt;timestamp&gt;.log</span>, and the exit
         status is sqlplus's.</p>
+      <p><b>Where the suite goes.</b> The defaults are <code>INTO=schema</code> and
+        <code>OWNER_CREATE=Y</code>: a dedicated owner, created or refreshed by
+        <span class="inline">create_owner.sql</span>. <span class="inline">install.sql</span> refuses
+        <code>CURRENT_SCHEMA</code> SYS or SYSTEM before any DDL (<span class="inline">DEFINE cap_allow_sys = Y</span>
+        overrides it). For <code>ROLE=repository</code> and <code>fixture</code> into a schema, a session
+        that lands in <span class="inline">CDB$ROOT</span> with <code>CONTAINER</code> empty switches to the
+        one open PDB, as the standalone path does; with none or several it stops and asks for
+        <code>CONTAINER</code>. <code>CONTAINER=CDB$ROOT</code> installs into the root (verified on 19.27,
+        2026-12-16). <span class="inline">install.sh</span> needs bash 4 or newer and says so on an older one.</p>
       <p><b>Standalone keys.</b> <code>ROLE=standalone</code> needs a SYSDBA connection in
-        <span class="inline">CDB$ROOT</span> (or a non-CDB) and no reader password: the run gives the reader
-        a random one that never leaves the SQL*Plus session. <code>CONTAINER</code> names the PDB the suite
+        <span class="inline">CDB$ROOT</span> (or a non-CDB) and no reader password: a new reader gets a
+        random one, 28 characters from <code>DBMS_CRYPTO.RANDOMBYTES</code> with at least two upper case,
+        lower case, digits and <code>_#$</code> (what <code>ora12c_strong_verify_function</code> asks). It stays
+        in a bind variable, never in a substitution variable, but the <code>CREATE USER</code> and
+        <code>CREATE DATABASE LINK</code> statements carry it as a literal, as Oracle requires, so an audit
+        trail of SYS operations can record it. A password typed for <code>CAP_OWNER_PW</code> or
+        <code>CAP_READER_PW</code> sits in the driver file (mode 600, deleted afterwards) and in one
+        statement's text. <code>CONTAINER</code> names the PDB the suite
         lives in (empty: the one open PDB; with more than one the run stops before it changes anything).
         <code>READER</code> names the reader (empty: <span class="inline">C##AWRRDR</span>,
         <span class="inline">AWRRDR</span> in a non-CDB). <code>SELF_CONNECT</code> is the loopback link's
-        address (empty: <code>//localhost:&lt;port of the local listener&gt;/&lt;the root's default
-        service&gt;</code>). A re-run reuses the reader, the owner and the target, gives the reader a new
-        password and rebuilds the link before the preflight. <span class="inline">quickstart.sh</span> takes
-        the same answers from <code>CAP_OWNER</code>, <code>CAP_READER</code>, <code>CAP_CONTAINER</code>
-        and <code>CAP_SELF_CONNECT</code> in the environment, and also needs SYSDBA.</p>
+        address (empty: <code>//&lt;host&gt;:&lt;port&gt;/&lt;the root's default service&gt;</code>, host and port
+        of the local listener's TCP address, <code>localhost</code> when it names no host or a wildcard); a
+        failed registration names it. A re-run reuses the reader, the owner and the target, and keeps the
+        reader's password while the owner's link answers. A reader that exists without such a link (another
+        owner's, or one a fleet repository logs in with) stops the run before any change, naming the two ways
+        on: <code>READER_RESET=Y</code>, a new password that breaks every other link through that reader until
+        <span class="inline">cap_repo.set_link_password</span> runs there, or another <code>READER</code>.
+        <span class="inline">quickstart.sh</span> takes the same answers from <code>CAP_OWNER</code>,
+        <code>CAP_READER</code>, <code>CAP_READER_RESET</code>, <code>CAP_CONTAINER</code> and
+        <code>CAP_SELF_CONNECT</code> in the environment, and also needs SYSDBA. It hands the connect string
+        to <span class="inline">sqlplus /nolog</span> on standard input, not on its command line.</p>
 
       <!-- ===================== PREREQUISITES ===================== -->
       <div class="section-head" id="prerequisites">
@@ -670,7 +691,7 @@
         <h2>A dedicated owner: create_owner.sql</h2>
         <p>The suite lives in a schema of its own. <span class="inline">quickstart.sql</span> and
           <span class="inline">install.sh</span> (<code>OWNER_CREATE=Y</code>) run this script for you;
-          <span class="inline">install.sql</span> prints the target schema and warns when it is SYS.</p>
+          <span class="inline">install.sql</span> prints the target schema and refuses SYS and SYSTEM.</p>
       </div>
       <div class="term in">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
@@ -692,12 +713,13 @@
         (<code>NO AUTHENTICATION</code>), so you install as SYSDBA with
         <code>ALTER SESSION SET CURRENT_SCHEMA = AWRCAP</code>, or set a password later. Re-running
         keeps an existing user and re-applies the grants. Prints every statement; exits non-zero if one failed.</p>
-      <p>An owner that a local-mode install (before M25) left with SELECT on
-        <span class="kt">DBA_HIST_*</span> and <span class="inline">V_$PARAMETER</span> or with
-        <code>CONTAINER_DATA = ALL</code> loses them here, through
-        <span class="inline">revoke_local_grants.sql</span>, which <span class="inline">uninstall.sql</span>
-        also runs. It revokes as SYSDBA (a <code>CONTAINER=ALL</code> grant from
-        <span class="inline">CDB$ROOT</span> only) and otherwise prints the statements.</p>
+      <p>When the owner holds SELECT on <span class="kt">DBA_HIST_*</span> or
+        <span class="inline">V_$PARAMETER</span> or <code>CONTAINER_DATA</code> (what a local-mode install
+        before M25 granted), <span class="inline">revoke_local_grants.sql</span>, which
+        <span class="inline">uninstall.sql</span> also runs, prints the <code>REVOKE</code> and
+        <code>ALTER USER</code> statements and runs none: an existing user named as owner may hold them for
+        another tool. <span class="inline">DEFINE revoke_local = Y</span> executes them as SYSDBA (a
+        <code>CONTAINER=ALL</code> grant from <span class="inline">CDB$ROOT</span> only).</p>
 
       <div class="callout">
         <span class="ico">@@</span>
@@ -815,11 +837,11 @@
           <caption>The standalone run, in order</caption>
           <thead><tr><th scope="col">Script</th><th scope="col">Where</th><th scope="col">Does</th></tr></thead>
           <tbody>
-            <tr><td><span class="inline">target/self.sql</span></td><td class="def"><span class="inline">CDB$ROOT</span> (or a non-CDB)</td><td class="def">Stops before any change unless the session is SYSDBA in the root (or a non-CDB) and the suite's container is clear: the one open PDB, or the one <code>container</code> names. Derives the target name (<code>DB_UNIQUE_NAME</code>), the loopback address and the global name, gives the reader a random password held only in the session, runs <span class="inline">target/prepare.sql</span> and <span class="inline">target/check.sql</span>, then switches to the suite's container.</td></tr>
+            <tr><td><span class="inline">target/self.sql</span></td><td class="def"><span class="inline">CDB$ROOT</span> (or a non-CDB)</td><td class="def">Stops before any change unless the session is SYSDBA in the root (or a non-CDB) and the suite's container is clear: the one open PDB, or the one <code>container</code> names. Derives the target name (<code>DB_UNIQUE_NAME</code>), the loopback address and the global name. A new reader gets a random password held in a bind variable; an existing one keeps its own when the owner's link through it answers, and otherwise the script stops before any change (<a href="#installer">Standalone keys</a>). Then it runs <span class="inline">target/prepare.sql</span> and <span class="inline">target/check.sql</span>, then switches to the suite's container.</td></tr>
             <tr><td><span class="inline">create_owner.sql</span></td><td class="def">the PDB</td><td class="def">The owner, <span class="inline">AWRCAP</span> by default (<a href="#owner">A dedicated owner</a>).</td></tr>
-            <tr><td><span class="inline">repository/self.sql</span></td><td class="def">the owner</td><td class="def">Before the first install it does nothing. On a re-run it rebuilds the link the new password broke, so the preflight finds it working, and collects.</td></tr>
+            <tr><td><span class="inline">repository/self.sql</span></td><td class="def">the owner</td><td class="def">Before the first install it does nothing. On a re-run it checks the link (rebuilding it when <code>reader_reset</code> gave the reader a new password), so the preflight finds it working, and collects.</td></tr>
             <tr><td><span class="inline">doctor.sql</span>, <span class="inline">install.sql</span></td><td class="def">the owner</td><td class="def">The preflight gate, then <span class="inline">deploy_mode = repository</span>.</td></tr>
-            <tr><td><span class="inline">repository/self.sql</span></td><td class="def">the owner</td><td class="def"><span class="inline">cap_repo.add_target</span> over the loopback link (passing the global name, for a database with <code>GLOBAL_NAMES = TRUE</code>), or <span class="inline">set_link_password</span> for a target an earlier run registered with the same reader and address, then <span class="inline">cap_repo.collect</span>.</td></tr>
+            <tr><td><span class="inline">repository/self.sql</span></td><td class="def">the owner</td><td class="def"><span class="inline">cap_repo.add_target</span> over the loopback link (passing the global name, for a database with <code>GLOBAL_NAMES = TRUE</code>), (a failure names <code>SELF_CONNECT</code> / <code>CAP_SELF_CONNECT</code>), or keeps a target an earlier run registered with the same reader while its link answers (<span class="inline">set_link_password</span> when it does not and the reader got a new password), then <span class="inline">cap_repo.collect</span>.</td></tr>
           </tbody>
         </table>
       </div>
@@ -846,7 +868,7 @@
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">output</span><span class="term__tag out">expect</span></div>
 <pre> target name     = CDB1
- loopback link   = //localhost:1521/cdb1.example.com  (reader C##AWRRDR)
+ loopback link   = //db-prod-01.example.com:1521/cdb1.example.com  (reader C##AWRRDR)
  suite container = PDB1
 ...
   Reader C##AWRRDR is ready for this database's own repository.
@@ -870,7 +892,7 @@ schema     = AWRCAP
 Install complete (deploy_mode = repository, schema = AWRCAP).
 Next: repository/self.sql  (registers this database as target CDB1)
 ...
-==== repository/self.sql: target CDB1 over //localhost:1521/cdb1.example.com ====
+==== repository/self.sql: target CDB1 over //db-prod-01.example.com:1521/cdb1.example.com ====
   DBID 1234567890 registered for CDB1
   target CDB1 registered over link CAP_CDB1; containers visible: CDB$ROOT, PDB$SEED, PDB1
   CDB1 DBID 1234567890: snap_id 1..4023, 164998 rows (3.8 s)</pre>
@@ -902,13 +924,20 @@ Next: repository/self.sql  (registers this database as target CDB1)
         <code>SELECT</code> on the twenty-eight AWR views and on
         <span class="inline">CDB_TABLESPACE_USAGE_METRICS</span>, and <code>CONTAINER_DATA = ALL</code> (without it a
         common user in <span class="inline">CDB$ROOT</span> sees the root's rows only). The repository
-        needs an owner with <code>CREATE DATABASE LINK</code> (<a href="#owner">create_owner.sql</a>):</p>
+        needs an owner with <code>CREATE DATABASE LINK</code> (<a href="#owner">create_owner.sql</a>),
+        <span class="inline">AWRCAP</span> in a PDB by default (<code>./install.sh --profile repository</code> picks
+        the one open PDB). A target that already has the reader keeps its password: run
+        <span class="inline">target/prepare.sql</span> with <span class="inline">DEFINE reader_reset = Y</span>
+        only to change it, and <span class="inline">cap_repo.set_link_password</span> in every repository
+        that reads through it afterwards. <span class="inline">target/unprepare.sql</span> drops the reader
+        again (<a href="start.html#remove">Remove completely</a>).</p>
       <div class="term in">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">sqlplus · repository</span><span class="term__tag in">you run</span></div>
 <pre>sqlplus / as sysdba
-<span class="c-prompt">SQL&gt;</span> @create_owner.sql                  <span class="c-cmt">-- C##AWRCAP with CREATE DATABASE LINK</span>
-<span class="c-prompt">SQL&gt;</span> ALTER SESSION SET CURRENT_SCHEMA = C##AWRCAP;
+<span class="c-prompt">SQL&gt;</span> ALTER SESSION SET CONTAINER = PDB1;
+<span class="c-prompt">SQL&gt;</span> @create_owner.sql                  <span class="c-cmt">-- AWRCAP with CREATE DATABASE LINK</span>
+<span class="c-prompt">SQL&gt;</span> ALTER SESSION SET CURRENT_SCHEMA = AWRCAP;
 <span class="c-prompt">SQL&gt;</span> DEFINE deploy_mode = 'repository'
 <span class="c-prompt">SQL&gt;</span> @install.sql
 <span class="c-prompt">SQL&gt;</span> @install_jobs.sql                  <span class="c-cmt">-- adds CAP_COLLECT_JOB and the PURGE step here</span></pre>

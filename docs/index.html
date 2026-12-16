@@ -290,11 +290,15 @@
           queries over AWR history, and for Tier 2 one ESM build per series. Nothing runs in the
           background unless you enable the jobs.</li>
         <li>Licensing: <code>DBA_HIST_*</code> requires the Diagnostics Pack on every measured database
-          (<span class="inline">target/check.sql</span> checks <code>CONTROL_MANAGEMENT_PACK_ACCESS</code>).
+          (<span class="inline">target/prepare.sql</span> stops without it in
+          <code>CONTROL_MANAGEMENT_PACK_ACCESS</code>, and <span class="inline">target/check.sql</span> checks it).
           Oracle Machine Learning has been included with the database license since December 2019.</li>
       </ul>
       <p>Re-running <span class="inline">@install.sql</span> keeps the tables and the models.
-        <span class="inline">@uninstall.sql</span> drops every object, the models and the jobs.</p>
+        <span class="inline">@uninstall.sql</span> drops every object, the models, the jobs and the links. It
+        drops no user: it prints the <code>DROP USER</code> for the owner and the
+        <span class="inline">target/unprepare.sql</span> call for each reader
+        (<a href="start.html#remove">Remove completely</a>).</p>
 
       <h3 id="fleet-impact">On a measured database</h3>
       <p>A measured database, the repository's own one included, gets one read-only common user,

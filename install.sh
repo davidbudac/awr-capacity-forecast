@@ -27,9 +27,12 @@
 #   CAP_OWNER_PW  password for a new owner (empty: NO AUTHENTICATION, the
 #                 schema-only user you install into as SYSDBA)
 #   CAP_READER_PW password for the read-only reader (ROLE=target; required,
-#                 the repository's DB link logs in with it). ROLE=standalone
-#                 needs none: the run gives the reader a random password that
-#                 never leaves the SQL*Plus session.
+#                 the repository's DB link logs in with it). An existing
+#                 reader keeps its password unless READER_RESET=Y.
+#                 ROLE=standalone needs none: a new reader gets a random
+#                 password, made in the database and passed in a bind
+#                 variable; the CREATE USER and CREATE DATABASE LINK
+#                 statements carry it, as Oracle requires.
 #
 # The answers become one SQL*Plus driver, written next to this script (the @@
 # includes resolve relative to the outermost script) with mode 600, run with
@@ -37,6 +40,10 @@
 # reports/install_<timestamp>.log. Exits with the sqlplus exit status.
 # Needs bash 4+ (associative arrays) and sqlplus on PATH (on the DB host: . oraenv).
 set -euo pipefail
+if ((BASH_VERSINFO[0] < 4)); then
+  echo "install.sh: needs bash 4 or newer, this is $BASH_VERSION (macOS: brew install bash, then run it with that bash)" >&2
+  exit 2
+fi
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 cd "$HERE"
 
@@ -46,14 +53,15 @@ cd "$HERE"
 KEYS=(
 "ROLE|standalone|choice:standalone/target/repository/fixture|What this database is: standalone (the suite here, reading this database as its own target), target (only a read-only AWR reader for a repository), repository (the suite reads AWR copied from registered targets), fixture (test data)"
 "CONNECT|/ as sysdba|text|SQL*Plus connect string (no password; '/ as sysdba' for OS auth)"
-"CONTAINER||name|Container to switch to after connecting (empty = stay where you land, e.g. CDB\$ROOT). Standalone: the PDB the suite lives in (empty = the one open PDB)"
-"INTO|self|choice:self/schema|Install into the connected schema (self) or into another schema via CURRENT_SCHEMA (schema)"
+"CONTAINER||name|Container to switch to after connecting. Standalone, and repository / fixture into a schema: the PDB the suite lives in (empty in CDB\$ROOT = the one open PDB; CDB\$ROOT = the root itself). Target: empty, it stays in CDB\$ROOT"
+"INTO|schema|choice:self/schema|Install into the connected schema (self) or into another schema via CURRENT_SCHEMA (schema)"
 "OWNER||name|Owner schema (empty = C##AWRCAP in CDB\$ROOT, AWRCAP elsewhere, e.g. in the standalone PDB)"
-"OWNER_CREATE|N|yn|Create or refresh that owner with create_owner.sql (needs SYSDBA)"
+"OWNER_CREATE|Y|yn|Create or refresh that owner with create_owner.sql (needs SYSDBA)"
 "OWNER_TS||name|Owner default tablespace (empty = the database default)"
 "OWNER_QUOTA|1G|text|Owner quota on that tablespace (e.g. 1G, UNLIMITED)"
 "READER||name|Read-only AWR reader to create on the target, the user the repository's DB link connects as (empty = C##AWRRDR in a CDB, AWRRDR in a non-CDB)"
-"SELF_CONNECT||text|Standalone: the address the loopback link connects to (empty = //localhost:<listener port>/<the root's default service>)"
+"READER_RESET|N|yn|Give an existing reader a new password (Y breaks every other repository's link through it until cap_repo.set_link_password runs there; N keeps it)"
+"SELF_CONNECT||text|Standalone: the address the loopback link connects to (empty = //<local listener host>:<port>/<the root's default service>)"
 "FIXTURE_DATA|test|choice:none/test/demo|Fixture data to load first: none (keep existing), test (assertion fixture), demo (150-day ECOMPRD story)"
 "DOCTOR|Y|yn|Run the doctor.sql preflight before installing"
 "FORCE_INSTALL|N|yn|Install even when doctor reports FAIL lines"
@@ -68,7 +76,7 @@ KEYS=(
 "APEX_WORKSPACE|AWRCAP|name|APEX workspace"
 "APEX_APP_ID|110|int|APEX application id"
 "REPORTS|text|list:text/html/brief/csv|Reports to write into reports/ after install (comma list, or none)"
-"RUN_TESTS|N|yn|Run the fixture assertion suite (test/run_test.sql, + run_test_ml.sql with ML; ~20 min)"
+"RUN_TESTS|N|yn|Run the fixture assertion suite (test/run_test.sql, + run_test_ml.sql with ML; about 80 min on 2 vCPUs)"
 )
 
 declare -A CFG DEFAULT KIND QUESTION
@@ -79,6 +87,21 @@ for row in "${KEYS[@]}"; do
 done
 
 die() { echo "install.sh: $*" >&2; exit 2; }
+
+# The suite goes into the one open PDB when the session lands in CDB$ROOT
+# with CONTAINER empty: repository and fixture into a schema (standalone
+# does the same in target/self.sql).
+pdb_rule() { [[ ${CFG[ROLE]} == repository || ${CFG[ROLE]} == fixture ]] && [[ ${CFG[INTO]} == schema ]]; }
+
+reader_step() {
+  if [[ ${CFG[READER_RESET]} == Y ]]; then
+    echo "an existing one gets a new password"
+  elif [[ ${CFG[ROLE]} == standalone ]]; then
+    echo "a new one gets a random password; an existing one keeps its own when the owner's link answers, else stop"
+  else
+    echo "an existing one keeps its password"
+  fi
+}
 
 # ROLE -> install.sql deploy_mode (target installs no suite)
 deploy_mode() {
@@ -201,7 +224,7 @@ EOF
     section "Reader"
     echo "  Run in CDB\$ROOT (or a non-CDB) as SYSDBA. Creates the reader with direct SELECT on"
     echo "  the AWR views the suite reads. Nothing else on this database changes."
-    ask READER
+    ask READER; ask READER_RESET
     if [[ -z ${CAP_READER_PW+x} ]]; then
       read -r -s -p "  Reader password: " CAP_READER_PW </dev/tty; echo
       export CAP_READER_PW
@@ -213,7 +236,7 @@ EOF
     section "This database as its own target"
     echo "  Connect as SYSDBA in CDB\$ROOT (or a non-CDB). The run creates the reader there with a"
     echo "  random password, then installs the suite into a dedicated owner in the PDB (CONTAINER)."
-    ask READER; ask SELF_CONNECT
+    ask READER; ask READER_RESET; ask SELF_CONNECT
   fi
 
   section "Where the suite lives"
@@ -221,10 +244,10 @@ EOF
     CFG[INTO]=schema
   else
     cat <<EOF
-  self    install into the schema you connect as (SYS for '/ as sysdba': fine for
-          a first look, but everything ends up in the dictionary schema)
-  schema  a dedicated owner, the production path; installed as SYSDBA through
+  schema  a dedicated owner (the default); installed as SYSDBA through
           ALTER SESSION SET CURRENT_SCHEMA
+  self    install into the schema you connect as (not SYS or SYSTEM:
+          install.sql refuses a dictionary schema)
 EOF
     ask INTO
   fi
@@ -272,9 +295,9 @@ normalise() {
              APEX_WORKSPACE APEX_APP_ID REPORTS RUN_TESTS; do
       CFG[$k]=${DEFAULT[$k]}
     done
-    CFG[FIXTURE_DATA]=none; CFG[REPORTS]=none
+    CFG[FIXTURE_DATA]=none; CFG[REPORTS]=none; CFG[OWNER_CREATE]=N
   elif [[ ${CFG[ROLE]} != standalone ]]; then
-    CFG[READER]=${DEFAULT[READER]}
+    CFG[READER]=${DEFAULT[READER]}; CFG[READER_RESET]=N
   fi
   [[ ${CFG[ROLE]} == standalone ]] || CFG[SELF_CONNECT]=""
   [[ ${CFG[ROLE]} == standalone ]] && CFG[INTO]=schema
@@ -295,9 +318,9 @@ normalise() {
 
 skip_key() {
   case ${CFG[ROLE]} in
-    target)     [[ ! " ROLE CONNECT CONTAINER READER " =~ " $1 " ]] ;;
+    target)     [[ ! " ROLE CONNECT CONTAINER READER READER_RESET " =~ " $1 " ]] ;;
     standalone) [[ $1 == INTO ]] ;;
-    *)          [[ $1 == READER || $1 == SELF_CONNECT ]] ;;
+    *)          [[ $1 == READER || $1 == READER_RESET || $1 == SELF_CONNECT ]] ;;
   esac
 }
 
@@ -319,12 +342,14 @@ steps() {
   p() { echo "$n. $*"; n=$((n + 1)); }
   if [[ ${CFG[ROLE]} == standalone ]]; then
     p "connect as '${CFG[CONNECT]}'"
-    p "target/self.sql: reader ${CFG[READER]:-(default name)} with a random password (target/prepare.sql, target/check.sql), then switch to the PDB ${CFG[CONTAINER]:-(the one open PDB)}"
+    p "target/self.sql: reader ${CFG[READER]:-(default name)} ($(reader_step)); target/prepare.sql, target/check.sql; then switch to the PDB ${CFG[CONTAINER]:-(the one open PDB)}"
+  elif [[ -z ${CFG[CONTAINER]} ]] && pdb_rule; then
+    p "connect as '${CFG[CONNECT]}'; in CDB\$ROOT: switch to the one open PDB (several or none: stop)"
   else
     p "connect as '${CFG[CONNECT]}'${CFG[CONTAINER]:+, container ${CFG[CONTAINER]}}"
   fi
   if [[ ${CFG[ROLE]} == target ]]; then
-    p "target/prepare.sql (reader ${CFG[READER]:-(default name)})"
+    p "target/prepare.sql (reader ${CFG[READER]:-(default name)}; $(reader_step))"
     p "target/check.sql"
     return 0
   fi
@@ -398,21 +423,50 @@ EOF
 PROMPT ==== install.sh: target/self.sql (this database as its own target) ====
 DEFINE container    = '${CFG[CONTAINER]}'
 DEFINE reader       = '${CFG[READER]}'
+DEFINE reader_reset = '${CFG[READER_RESET]}'
 DEFINE self_connect = '${CFG[SELF_CONNECT]}'
+DEFINE owner        = '${CFG[OWNER]}'
 @@target/self.sql
 $STRICT
 SET SERVEROUTPUT ON SIZE UNLIMITED FORMAT WRAPPED
 EOF
   elif [[ -n ${CFG[CONTAINER]} ]]; then
     echo "ALTER SESSION SET CONTAINER = ${CFG[CONTAINER]};"
+  elif pdb_rule; then
+    cat <<'EOF'
+
+-- CONTAINER empty and connected to CDB$ROOT: the suite goes into the one
+-- open PDB, as on the standalone path (CONTAINER=CDB$ROOT keeps the root).
+DECLARE
+    v_n    NUMBER;
+    v_pdb  VARCHAR2(128);
+    v_list VARCHAR2(4000);
+BEGIN
+    IF SYS_CONTEXT('USERENV', 'CON_ID') = '1' THEN
+        SELECT COUNT(*), MIN(name), LISTAGG(name, ', ') WITHIN GROUP (ORDER BY name)
+        INTO   v_n, v_pdb, v_list
+        FROM   v$pdbs WHERE con_id > 2 AND open_mode = 'READ WRITE';
+        IF v_n <> 1 THEN
+            RAISE_APPLICATION_ERROR(-20001, 'install.sh: connected to CDB$ROOT with CONTAINER empty,'
+                || ' and this CDB has ' || v_n || ' PDBs open READ WRITE (' || NVL(v_list, 'none')
+                || '). Name the PDB for the suite with CONTAINER=<pdb>, or CONTAINER=CDB$ROOT for'
+                || ' the root. Nothing was changed.');
+        END IF;
+        EXECUTE IMMEDIATE 'ALTER SESSION SET CONTAINER = ' || DBMS_ASSERT.SIMPLE_SQL_NAME(v_pdb);
+    END IF;
+END;
+/
+SET SERVEROUTPUT ON SIZE UNLIMITED FORMAT WRAPPED
+EOF
   fi
 
   if [[ ${CFG[ROLE]} == target ]]; then
     cat <<EOF
 
 PROMPT ==== install.sh: target/prepare.sql ====
-DEFINE reader    = '${CFG[READER]}'
-DEFINE reader_pw = '$rpw'
+DEFINE reader       = '${CFG[READER]}'
+DEFINE reader_reset = '${CFG[READER_RESET]}'
+DEFINE reader_pw    = '$rpw'
 @@target/prepare.sql
 $STRICT
 UNDEFINE reader_pw
@@ -456,10 +510,13 @@ EOF
   cat <<EOF
 SET TERMOUT OFF
 COLUMN cap_target_v NEW_VALUE cap_target NOPRINT
-SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS cap_target_v FROM dual;
+COLUMN cap_con_v    NEW_VALUE cap_con    NOPRINT
+SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS cap_target_v,
+       NVL(SYS_CONTEXT('USERENV', 'CON_NAME'), '(non-CDB)') AS cap_con_v FROM dual;
 COLUMN cap_target_v CLEAR
+COLUMN cap_con_v    CLEAR
 SET TERMOUT ON
-PROMPT install.sh: target schema &cap_target
+PROMPT install.sh: target schema &cap_target in container &cap_con
 EOF
 
   case ${CFG[FIXTURE_DATA]} in

@@ -63,16 +63,20 @@ WHENEVER SQLERROR CONTINUE
 
 VARIABLE cap_doctor_fail_n NUMBER
 VARIABLE cap_doctor_mode_v VARCHAR2(30)
+VARIABLE cap_doctor_sys_v  VARCHAR2(1)
 
 -- Optional cap_doctor_mode, read without prompting: a zero-row NEW_VALUE
 -- query defines an unset variable as empty and leaves a set one alone.
 SET DEFINE '&'
 SET TERMOUT OFF
 COLUMN cap_mode_in NEW_VALUE cap_doctor_mode NOPRINT
-SELECT NULL AS cap_mode_in FROM dual WHERE 1 = 0;
+COLUMN cap_sys_in  NEW_VALUE cap_allow_sys   NOPRINT
+SELECT NULL AS cap_mode_in, NULL AS cap_sys_in FROM dual WHERE 1 = 0;
 COLUMN cap_mode_in CLEAR
+COLUMN cap_sys_in  CLEAR
 SET TERMOUT ON
 EXEC :cap_doctor_mode_v := LOWER(TRIM('&cap_doctor_mode'))
+EXEC :cap_doctor_sys_v  := UPPER(SUBSTR(TRIM('&cap_allow_sys'), 1, 1))
 SET DEFINE OFF
 
 DECLARE
@@ -322,8 +326,13 @@ BEGIN
     -- 1. Target schema
     -- =================================================================
     hdr(' 1. Target schema (where install.sql would create objects)');
-    IF v_schema = 'SYS' THEN
-        emit('WARN', 'current schema', 'SYS -- every CAP* object would be owned by SYS');
+    IF v_schema IN ('SYS', 'SYSTEM') THEN
+        IF :cap_doctor_sys_v = 'Y' THEN
+            emit('WARN', 'current schema', v_schema || ' -- every CAP* object would be owned by '
+                 || v_schema || ' (cap_allow_sys = Y)');
+        ELSE
+            emit('FAIL', 'current schema', v_schema || ' -- install.sql refuses a dictionary schema');
+        END IF;
         note('Install into a dedicated owner instead: run @create_owner.sql as SYSDBA,');
         note('then install as that user (or under ALTER SESSION SET CURRENT_SCHEMA).');
     ELSE
@@ -374,6 +383,75 @@ BEGIN
                 emit('WARN', 'direct MINING MODEL', v_schema
                      || ' lacks a direct CREATE MINING MODEL; Tier 2 training will fail');
             END IF;
+        END;
+    END IF;
+
+    -- Installed by another session user (SYSDBA under CURRENT_SCHEMA), the
+    -- objects are created with that user's privileges, but the owner's
+    -- definer's-rights code runs with its own: cap_results.build_snap_tables
+    -- creates the SNAPSHOT tables at the end of install.sql, and every
+    -- table's first row needs the owner's quota.
+    IF v_schema <> v_session AND v_schema NOT IN ('SYS', 'SYSTEM') THEN
+        FOR i IN 1 .. 4 LOOP
+            DECLARE
+                v_p VARCHAR2(40) := CASE i WHEN 1 THEN 'CREATE TABLE' WHEN 2 THEN 'CREATE VIEW'
+                                           WHEN 3 THEN 'CREATE PROCEDURE' ELSE 'CREATE TYPE' END;
+                v_g NUMBER := direct_sys_priv(v_p);
+            BEGIN
+                IF v_g IS NULL THEN
+                    emit('WARN', 'direct ' || SUBSTR(v_p, 8), 'cannot read DBA_SYS_PRIVS for ' || v_schema);
+                ELSIF v_g = 1 THEN
+                    emit('PASS', 'direct ' || SUBSTR(v_p, 8), 'granted directly to ' || v_schema);
+                ELSIF i = 1 THEN
+                    emit('FAIL', 'direct TABLE', v_schema || ' lacks a direct CREATE TABLE: install.sql'
+                         || ' fails at its end (cap_results.build_snap_tables). GRANT CREATE TABLE TO '
+                         || v_schema || ' (create_owner.sql grants it)');
+                ELSE
+                    emit('WARN', 'direct ' || SUBSTR(v_p, 8), v_schema || ' lacks a direct ' || v_p
+                         || ': installs work only from a privileged session (create_owner.sql grants it)');
+                END IF;
+            END;
+        END LOOP;
+    END IF;
+    IF v_schema NOT IN ('SYS', 'SYSTEM') THEN
+        DECLARE
+            v_ts    VARCHAR2(128);
+            v_unl   NUMBER;
+            v_max   NUMBER;
+            v_used  NUMBER;
+        BEGIN
+            BEGIN
+                EXECUTE IMMEDIATE 'SELECT default_tablespace FROM dba_users WHERE username = :u'
+                    INTO v_ts USING v_schema;
+                EXECUTE IMMEDIATE 'SELECT MAX(max_bytes), MAX(bytes) FROM dba_ts_quotas'
+                                  || ' WHERE username = :u AND tablespace_name = :t'
+                    INTO v_max, v_used USING v_schema, v_ts;
+            EXCEPTION
+                WHEN OTHERS THEN
+                    IF v_schema <> v_session THEN RAISE; END IF;
+                    EXECUTE IMMEDIATE 'SELECT default_tablespace FROM user_users' INTO v_ts;
+                    EXECUTE IMMEDIATE 'SELECT MAX(max_bytes), MAX(bytes) FROM user_ts_quotas'
+                                      || ' WHERE tablespace_name = :t'
+                        INTO v_max, v_used USING v_ts;
+            END;
+            v_unl := direct_sys_priv('UNLIMITED TABLESPACE');
+            IF v_unl = 1 OR v_max = -1 THEN
+                emit('PASS', 'quota', 'unlimited on ' || v_ts);
+            ELSIF NVL(v_max, 0) = 0 THEN
+                emit('FAIL', 'quota', v_schema || ' has no quota on its default tablespace ' || v_ts
+                     || ': install.sql fails at its first insert (ORA-01950). ALTER USER ' || v_schema
+                     || ' QUOTA UNLIMITED ON ' || v_ts);
+            ELSIF v_max - NVL(v_used, 0) < 100 * 1048576 THEN
+                emit('WARN', 'quota', ROUND((v_max - NVL(v_used, 0)) / 1048576) || ' MB left of '
+                     || ROUND(v_max / 1048576) || ' MB on ' || v_ts
+                     || ': the copies and the results grow; raise it');
+            ELSE
+                emit('PASS', 'quota', ROUND(v_max / 1048576) || ' MB on ' || v_ts || ', '
+                     || ROUND(NVL(v_used, 0) / 1048576) || ' MB used (the copies grow with every collect)');
+            END IF;
+        EXCEPTION
+            WHEN OTHERS THEN
+                emit('WARN', 'quota', 'cannot read DBA_USERS / DBA_TS_QUOTAS for ' || v_schema || ': ' || err);
         END;
     END IF;
 

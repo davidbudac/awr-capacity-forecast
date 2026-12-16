@@ -3,14 +3,21 @@
 -- =====================================================================
 -- Removes the opt-in scheduler jobs first (uninstall_jobs.sql), then the OML
 -- models (via the package, which needs the registry), then all views, then
--- the persisted tables, the two types and the two packages, then the grants a
--- local-mode install (retired in M25) gave the owner: revoked as SYSDBA,
--- printed as statements otherwise (revoke_local_grants.sql). Idempotent: safe
+-- the persisted tables, the two types and the two packages, then prints the
+-- REVOKEs for grants a local-mode install (retired in M25) would have given
+-- the owner (revoke_local_grants.sql; executed only with DEFINE revoke_local
+-- = Y, as SYSDBA). Idempotent: safe
 -- to run against a partial or already-removed install. "Does not exist" is
 -- silent; any other error is printed and the script carries on, except one
--- while writing the config replay file (below), which ends the run before
--- anything is dropped. The last block counts what is left in the current
--- schema (0 expected).
+-- while writing the config replay file (below): an error building it, a
+-- file that cannot be written (WHENEVER OSERROR) or one that is empty
+-- afterwards ends the run before anything is dropped. The last block counts
+-- what is left in the current schema (0 expected).
+--
+-- It drops no user. It ends by printing the statements that remove the
+-- accounts too, to run by hand: DROP USER for the owner (with the number of
+-- other objects the schema holds) and, per target this repository read, the
+-- target/unprepare.sql call that drops its reader.
 --
 -- CAP_FIXTURE_* test tables are not the suite's; test/fixture_remove.sql
 -- drops them. The closing count lists them separately.
@@ -38,6 +45,7 @@ PROMPT -- writing the config replay file (knobs off their default, tablespace ov
 VARIABLE cap_replay      CLOB
 VARIABLE cap_replay_n    NUMBER
 VARIABLE cap_replay_file VARCHAR2(200)
+VARIABLE cap_readers     VARCHAR2(4000)
 DECLARE
     v_out   CLOB;
     v_n     PLS_INTEGER := 0;
@@ -187,6 +195,20 @@ BEGIN
             END;
         END IF;
     END LOOP;
+    -- The targets' readers, for the closing advice (CAP_TARGET is dropped below).
+    BEGIN
+        EXECUTE IMMEDIATE q'[SELECT LISTAGG(target_name || ': reader ' || NVL(link_user, '(a link the DBA made)')
+                                         || ' at ' || NVL(connect_string, db_link), CHR(10) ON OVERFLOW TRUNCATE)
+                                   WITHIN GROUP (ORDER BY target_name)
+                            FROM cap_target]'
+            INTO v_row;
+        :cap_readers := v_row;
+    EXCEPTION
+        WHEN OTHERS THEN
+            IF SQLCODE <> -942 THEN
+                :cap_readers := '(targets not listed: ' || SQLERRM || ')';
+            END IF;
+    END;
     put('COMMIT;');
     put('PROMPT -- config replayed (' || (v_n - v_knobs) || ' operator row(s): tablespace overrides, family rows, disk overrides).');
     put('WHENEVER SQLERROR CONTINUE');
@@ -202,10 +224,12 @@ SET TERMOUT OFF
 COLUMN cap_r_spool_termout  NEW_VALUE cap_replay_spool_termout  NOPRINT
 COLUMN cap_r_mkdir NEW_VALUE cap_replay_mkdir NOPRINT
 COLUMN cap_r_spool NEW_VALUE cap_replay_spool NOPRINT
+COLUMN cap_r_test  NEW_VALUE cap_replay_test  NOPRINT
 COLUMN cap_r_note  NEW_VALUE cap_replay_note  NOPRINT
 SELECT CASE WHEN :cap_replay_n > 0 THEN 'ON' ELSE 'OFF' END AS cap_r_spool_termout,
        CASE WHEN :cap_replay_n > 0 THEN 'mkdir -p reports' ELSE ':' END AS cap_r_mkdir,
        CASE WHEN :cap_replay_n > 0 THEN :cap_replay_file ELSE 'OFF' END AS cap_r_spool,
+       CASE WHEN :cap_replay_n > 0 THEN 'test -s ' || :cap_replay_file ELSE ':' END AS cap_r_test,
        CASE WHEN :cap_replay_n > 0
             THEN '-- config replay file: ' || :cap_replay_file || ' (' || :cap_replay_n
                  || ' statement(s)), run it in the new owner after install.sql'
@@ -214,7 +238,11 @@ FROM   dual;
 COLUMN cap_r_spool_termout  CLEAR
 COLUMN cap_r_mkdir CLEAR
 COLUMN cap_r_spool CLEAR
+COLUMN cap_r_test  CLEAR
 COLUMN cap_r_note  CLEAR
+-- A replay file that cannot be written (or is empty afterwards) ends the run
+-- here, before anything is dropped: HOST and SPOOL failures are OS errors.
+WHENEVER OSERROR EXIT FAILURE
 SET TERMOUT &cap_replay_spool_termout
 HOST &cap_replay_mkdir
 SPOOL &cap_replay_spool
@@ -238,8 +266,10 @@ END;
 /
 SPOOL OFF
 SET TERMOUT ON
+HOST &cap_replay_test
+WHENEVER OSERROR CONTINUE
 PROMPT &cap_replay_note
-UNDEFINE cap_replay_spool_termout cap_replay_mkdir cap_replay_spool cap_replay_note
+UNDEFINE cap_replay_spool_termout cap_replay_mkdir cap_replay_spool cap_replay_test cap_replay_note
 SET DEFINE OFF
 
 PROMPT -- removing scheduler jobs + cap_report_spool (uninstall_jobs.sql) ...
@@ -385,9 +415,33 @@ BEGIN
 END;
 /
 
-PROMPT -- left outside the schema's objects (remove them by hand where you made them):
+PROMPT -- uninstall complete. The accounts stay; to remove them too, run by hand:
+DECLARE
+    v_owner VARCHAR2(128) := SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA');
+    v_other PLS_INTEGER;
+BEGIN
+    IF v_owner IN ('SYS', 'SYSTEM') THEN
+        DBMS_OUTPUT.PUT_LINE('  (the suite was in ' || v_owner || ': no owner to drop)');
+    ELSE
+        SELECT COUNT(*) INTO v_other FROM all_objects WHERE owner = v_owner;
+        DBMS_OUTPUT.PUT_LINE('  the owner, as SYSDBA in ' || NVL(SYS_CONTEXT('USERENV', 'CON_NAME'), 'this database')
+                             || CASE WHEN v_other > 0
+                                     THEN ' (it still holds ' || v_other || ' object(s): look first)' END
+                             || ':');
+        DBMS_OUTPUT.PUT_LINE('    DROP USER ' || v_owner || ' CASCADE;');
+    END IF;
+    IF :cap_readers IS NOT NULL THEN
+        DBMS_OUTPUT.PUT_LINE('  the reader on each target, unless another repository reads through it,'
+                             || ' as SYSDBA in its CDB$ROOT (or non-CDB):');
+        DBMS_OUTPUT.PUT_LINE('    DEFINE reader = <reader>');
+        DBMS_OUTPUT.PUT_LINE('    @target/unprepare.sql');
+        DBMS_OUTPUT.PUT_LINE('  targets this repository read:');
+        DBMS_OUTPUT.PUT_LINE('    ' || REPLACE(:cap_readers, CHR(10), CHR(10) || '    '));
+    END IF;
+END;
+/
+PROMPT -- also left, outside the schema's objects (remove them by hand where you made them):
 PROMPT --   the ORDS module awrcap, its privilege, role and OAuth2 clients: @grafana/ords/awrcap_module_drop.sql <schema>
 PROMPT --   an APEX application imported by apex/install.sql: delete it in App Builder or with APEX_INSTANCE_ADMIN.REMOVE_APPLICATION
 PROMPT --   an EM metric extension over oem/awrcap_alerts.sql and the dashboards of elk/ and grafana/
-PROMPT -- uninstall complete.
 SET FEEDBACK ON

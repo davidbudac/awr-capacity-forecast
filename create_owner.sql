@@ -35,9 +35,11 @@
 --           repository/cap_repo.sql, creates the links it reads targets over)
 --   quota   owner_quota on owner_ts.
 -- No DBA_HIST_* grant: the reader on each target holds those
--- (target/prepare.sql). An owner that a local-mode install left with them
--- (SELECT on DBA_HIST_* and V_$PARAMETER, CONTAINER_DATA = ALL) loses them
--- here, through revoke_local_grants.sql.
+-- (target/prepare.sql). When the owner holds SELECT on DBA_HIST_* or
+-- V_$PARAMETER or CONTAINER_DATA (what a local-mode install, retired in M25,
+-- granted), revoke_local_grants.sql prints the statements that take them back
+-- and runs none: an existing user named as owner may hold them for another
+-- tool. DEFINE revoke_local = Y executes them.
 --
 -- Idempotent: an existing user (ORA-01920) is kept as is, password and default
 -- tablespace untouched; the quota and grants are re-applied. Exits non-zero if

@@ -232,7 +232,8 @@ cd awr-capacity-forecast
 
       <p><span class="inline">quickstart.sh</span> runs six steps.
         <span class="inline">target/self.sql</span>: the read-only reader <span class="inline">C##AWRRDR</span>
-        in the root, with a random password the session keeps to itself, and a check of its grants
+        in the root, with a random password made in the database (an existing reader keeps its own),
+        and a check of its grants
         and AWR retention. <span class="inline">create_owner.sql</span>: the schema-only owner
         <span class="inline">AWRCAP</span> in the PDB. <span class="inline">doctor.sql</span>: read-only
         preflight of that owner; a FAIL line stops the quickstart before install.
@@ -283,7 +284,9 @@ sqlplus / as sysdba
       </div>
 
       <p>The suite writes only to its own <span class="inline">CAP_*</span> tables.
-        <span class="inline">@uninstall.sql</span> removes everything.</p>
+        <span class="inline">@uninstall.sql</span> removes the suite's objects, jobs, models and links;
+        it drops no user and prints how to drop the owner and the reader
+        (<a href="start.html#remove">Remove completely</a>).</p>
 
       <p>To measure many databases from one place, register more targets: give each measured
         database only a read-only user and add it to a repository

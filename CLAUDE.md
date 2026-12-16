@@ -109,7 +109,10 @@ for making changes safely.
   override and family rows to `reports/cap_config_replay_<schema>_<ts>.sql`, to run in
   the new owner after the next install, M25.6, then drops the links
   `add_target` made, through a throwaway definer's-rights procedure: only
-  the owner can drop them). `CAP_TBSPC_OVERRIDE` holds operator-set tablespace
+  the owner can drop them; a replay file it cannot write, or an empty one,
+  stops it before any drop, WHENEVER OSERROR + `test -s`; it drops no user
+  and ends by printing DROP USER for the owner and `target/unprepare.sql`
+  per target's reader). `CAP_TBSPC_OVERRIDE` holds operator-set tablespace
   ceilings, exclusions and per-tablespace `dtf_warn` / `dtf_crit` /
   `nearfull_warn_pct` / `nearfull_crit_pct` (NULL = the knob), applied once in
   `CAPD_TBSPC_DAILY`; `dbid`/`con_dbid` `0` are wildcards and the most
@@ -259,30 +262,46 @@ explain it, and README diagrams current).
 driver per run, log in `reports/install_<ts>.log`); `profiles/*.env` are its
 answer files: `standalone` (this database as its own target: the reader
 and a PDB owner, ML, jobs), `target`, `repository`, plus `quickstart`,
-`demo`, `fixture-test`. Keys `READER` and `SELF_CONNECT` name the reader
-(empty: `C##AWRRDR`, `AWRRDR` in a non-CDB) and the loopback address
-(empty: `//localhost:<local listener port>/<the root's default service>`).
+`demo` (own owner `AWRCAP_DEMO`), `fixture-test`. Defaults `INTO=schema`
+`OWNER_CREATE=Y`; repository / fixture into a schema with `CONTAINER` empty
+in CDB$ROOT go into the one open PDB (`CONTAINER=CDB$ROOT` = the root).
+Keys `READER`, `READER_RESET` and `SELF_CONNECT` name the reader (empty:
+`C##AWRRDR`, `AWRRDR` in a non-CDB), whether an existing one gets a new
+password, and the loopback address (empty: `//<local listener TCP host,
+localhost for none or a wildcard>:<its port>/<the root's default service>`).
 `docs/start.html` presents "Measure one database" and "Measure a fleet" as
 two paths of one install (the first is the second with the repository as its
 own target); reference.html `#installer` / `#repository` hold the detail.
 The standalone path is two scripts: `target/self.sql` (SYSDBA in CDB$ROOT or a
 non-CDB: picks the one open PDB or `container`, else stops before any change;
-gives the reader a random password held only in the bind `:cap_self_pw`; runs
-target/prepare.sql + check.sql; ends in the suite's container) and
-`repository/self.sql` (in the owner, once before doctor and once after
-install; dynamic, so before the first install it does nothing: add_target
-over the loopback, or set_link_password when ping fails, then collect).
+a new reader (or `reader_reset = Y`) gets a DBMS_CRYPTO password held only
+in the bind `:cap_self_pw`, handed to prepare.sql as the bind's NAME
+(`DEFINE reader_pw_bind`: redeclaring a VARIABLE resets its value); an
+existing reader is kept when the owner's `cap_repo.ping` answers, else it
+stops before any change; runs target/prepare.sql + check.sql; ends in the
+suite's container) and `repository/self.sql` (in the owner, once before
+doctor and once after install; dynamic, so before the first install it does
+nothing: add_target over the loopback, a failure naming SELF_CONNECT, or a
+registered target kept while its link answers, set_link_password when it
+does not and a new password exists, then collect). target/prepare.sql keeps
+an existing reader's password unless `reader_reset = Y` and stops before
+CREATE USER without DIAGNOSTIC in CONTROL_MANAGEMENT_PACK_ACCESS unless
+`license_ack = Y`; `target/unprepare.sql` drops a reader that owns nothing
+and holds only CREATE SESSION.
 Opt-in extras outside install.sql: `create_owner.sql` (run once as SYSDBA:
 a dedicated owner, `AWRCAP` in a PDB (the default home) or a non-CDB,
 `C##AWRCAP` in CDB$ROOT, with direct system grants including CREATE DATABASE
 LINK and no DBA_HIST grant; views and the definer's-rights packages ignore
 role grants; it and uninstall.sql include `revoke_local_grants.sql`, which
-takes back a pre-M25 owner's SELECT on DBA_HIST_* / V_$PARAMETER and its
-CONTAINER_DATA as SYSDBA, or prints the REVOKEs), `quickstart.sql` /
+prints the REVOKEs of a pre-M25 owner's SELECT on DBA_HIST_* / V_$PARAMETER
+and its CONTAINER_DATA, executed only with `DEFINE revoke_local = Y`: an
+existing user named as owner may hold them for another tool), `quickstart.sql` /
 `quickstart.sh` (SYSDBA only: target/self.sql → create_owner (schema-only
 `AWRCAP`) → repository/self.sql → doctor → install repository →
 repository/self.sql → report/report.sql, in one run; `CAP_OWNER` /
-`CAP_READER` / `CAP_CONTAINER` / `CAP_SELF_CONNECT` override the defaults;
+`CAP_READER` / `CAP_READER_RESET` / `CAP_CONTAINER` / `CAP_SELF_CONNECT`
+override the defaults; quickstart.sh connects through `sqlplus /nolog` +
+CONNECT on stdin;
 the docs' "Getting started" path), `doctor.sql` (preflight), `install_jobs.sql` / `uninstall_jobs.sql`
 (DBMS_SCHEDULER, all created disabled: CAP_NIGHTLY_JOB daily 01:00 runs
 procedure `cap_nightly`, the steps PURGE (repository) → RETRAIN → REFRESH →
@@ -544,9 +563,11 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
 
 ## Install, doctor and jobs (schema-aware)
 
-- **Target schema = `CURRENT_SCHEMA`.** `install.sql` prints it and warns when
-  it is SYS (everything would be owned by SYS in that container; use
-  `create_owner.sql` and install as that user). Before its closing check it
+- **Target schema = `CURRENT_SCHEMA`.** `install.sql` prints it and refuses
+  SYS / SYSTEM before any DDL unless `DEFINE cap_allow_sys = Y` (use
+  `create_owner.sql` and install as that user). doctor.sql FAILs the same
+  schemas, and under SYSDBA + CURRENT_SCHEMA an owner without a direct
+  CREATE TABLE (build_snap_tables is definer's rights) or without quota. Before its closing check it
   recompiles INVALID `CAP*` objects of that schema in two passes (a dependent
   such as `CAP_REPORT_SPOOL` would otherwise abort a re-install). Both steps
   read `ALL_OBJECTS` on `owner = CURRENT_SCHEMA`; under SYSDBA + `ALTER
@@ -1089,9 +1110,11 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   taken (`AWRCAP` holds someone's install, `C##AWRRDR` is CAPX2's reader), so
   pass a throwaway owner and the test reader: `CAP_OWNER=CAPMn
   CAP_READER=C##AWRM25 ./quickstart.sh` (install.sh: `--set OWNER=CAPMn
-  --set READER=C##AWRM25`). Each run gives the reader a new random password:
-  afterwards rotate it yourself and run `cap_repo.set_link_password` in every
-  CAPM schema with target CDB1 (CAPM1, CAPM3..CAPM6; CAPM2 has none).
+  --set READER=C##AWRM25`). A run keeps an existing reader's password when
+  the owner's link answers and stops otherwise; with `CAP_READER_RESET=Y` it
+  gives a new one: afterwards rotate it yourself and run
+  `cap_repo.set_link_password` in every CAPM schema with target CDB1 (CAPM1,
+  CAPM3..CAPM6; CAPM2 has none).
   `INSUFFICIENT_HISTORY` is normal for a feature whose need exceeds the days
   AWR still held at the first collect.
 - **Fixture harness + ML** need `CREATE TABLE/VIEW/TYPE/PROCEDURE` and (for ML)
@@ -1261,9 +1284,12 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   root's) and, when the `CAP_<NAME>` probe raises ORA-02085, recreates the
   link as `<global_name>@CAP_<NAME>`; without it that case is ORA-20074 and
   no link is left. The qualified name works unquoted in every `@link` use,
-  CLOSE_DATABASE_LINK and DROP. The loopback address: `//localhost:<port of
-  the LOCAL LISTENER in V$LISTENER_NETWORK>/<the root's default service,
-  DB_UNIQUE_NAME[.DB_DOMAIN]>` (dbmint: `//localhost:1521/cdb1.world`).
+  CLOSE_DATABASE_LINK and DROP. The loopback address: `//<HOST>:<PORT of
+  the LOCAL LISTENER's TCP row in V$LISTENER_NETWORK, localhost when it names
+  no host or a wildcard>/<the root's default service,
+  DB_UNIQUE_NAME[.DB_DOMAIN]>` (dbmint: `//ol9-19-dg1.localdomain:1521/cdb1.world`;
+  the CAPM schemas were registered at `//localhost:1521/cdb1.world`, which a
+  re-run keeps while the link answers).
 - **Fleet identity (M24.6).** `CAPV_TARGET` (one row per target and dbid:
   name, `feed`, AWR host, and in repository mode link, `enabled`, high-water
   mark and collect health from `CAP_COLLECT_LOG` since `added_at`) is in

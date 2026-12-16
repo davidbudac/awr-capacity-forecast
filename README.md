@@ -71,7 +71,9 @@ cd awr-capacity-forecast
 It creates the read-only reader `C##AWRRDR` and the schema-only owner
 `AWRCAP` in the one open PDB, registers this database as its own target over
 a loopback DB link and copies its AWR. It needs SYSDBA and never installs
-into SYS.
+into SYS. An existing reader keeps its password: when it is not this
+owner's, the run stops before any change and names the two ways on
+(`CAP_READER_RESET=Y` or another `CAP_READER`).
 
 AWR keeps 8 days by default, so the first report says `INSUFFICIENT_HISTORY`.
 The copies keep 400 days and grow with every collect, so schedule the hourly
@@ -86,6 +88,10 @@ For a lasting install, `./install.sh --profile standalone` does the same,
 trains the Tier 2 models and creates the scheduler jobs (disabled).
 `./install.sh` alone runs a wizard.
 
+To try the suite without reading any AWR, `./install.sh --profile demo`
+installs it over a made-up 150-day story into its own owner `AWRCAP_DEMO`
+in the one open PDB and writes every report kind.
+
 ### A fleet
 
 ```bash
@@ -93,7 +99,8 @@ trains the Tier 2 models and creates the scheduler jobs (disabled).
 export CAP_READER_PW='<reader password>'
 ./install.sh --profile target
 
-# 2. the repository (any 19c database or PDB that reaches the targets)
+# 2. the repository (any 19c database that reaches the targets): owner
+#    AWRCAP in the one open PDB (CONTAINER=<pdb> picks another)
 ./install.sh --profile repository
 ```
 
@@ -102,9 +109,18 @@ export CAP_READER_PW='<reader password>'
 EXEC cap_repo.add_target('CDB1', '//db1.example.com:1521/cdb1', 'C##AWRRDR', '<reader password>')
 EXEC cap_repo.collect('CDB1')
 -- 4. enable the hourly copy and the nightly job
-EXEC DBMS_SCHEDULER.ENABLE('C##AWRCAP.CAP_COLLECT_JOB')
-EXEC DBMS_SCHEDULER.ENABLE('C##AWRCAP.CAP_NIGHTLY_JOB')
+EXEC DBMS_SCHEDULER.ENABLE('AWRCAP.CAP_COLLECT_JOB')
+EXEC DBMS_SCHEDULER.ENABLE('AWRCAP.CAP_NIGHTLY_JOB')
 ```
+
+### Remove completely
+
+`@uninstall.sql`, as the owner or as SYSDBA under its `CURRENT_SCHEMA`,
+drops the jobs, the models, the links and every suite object, and writes
+the operator's settings to a replay file first. It drops no user. It ends
+by printing what removes the accounts: `DROP USER <owner> CASCADE` and, on
+each target, `@target/unprepare.sql` (as SYSDBA in `CDB$ROOT`, with
+`DEFINE reader`), which drops the reader.
 
 ### No install: one tablespace query
 
