@@ -1429,9 +1429,15 @@ BEGIN
     chk_close('SESSIONS proj_30 = 440 + 2 * 30', v_num, meta_n('SESS_CUR') + 2 * 30, 0.000001);
     SELECT COUNT(*) INTO v_n FROM capf_series_forecast
       WHERE slope_per_day IS NOT NULL
-        AND (ABS(proj_30 - (cur_val + slope_per_day * 30)) > 0.000001
-          OR ABS(proj_90 - (cur_val + slope_per_day * 90)) > 0.000001);
-    chk_int('SERIES rows off the anchored projection', v_n, 0);
+        AND (ABS(proj_30 - (anchor_value + slope_per_day * 30)) > 0.000001
+          OR ABS(proj_90 - (anchor_value + slope_per_day * 90)) > 0.000001);
+    chk_int('SERIES rows off the anchored projection (anchor_value)', v_n, 0);
+    -- On a straight line (or a constant) the anchor is the last day's value.
+    SELECT COUNT(*) INTO v_n FROM capf_series_forecast
+      WHERE dbid = v_dbid AND con_dbid = v_dbid
+        AND series IN ('SESSIONS', 'PROCESSES', 'ASM_DG:+DATA', 'IOPS', 'IO_MBPS', 'PGA_ALLOC_GB')
+        AND ABS(anchor_value - cur_val) <= 0.000001 * GREATEST(1, ABS(cur_val));
+    chk_int('SERIES anchor_value = cur_val on the six straight-line series', v_n, 6);
 
     DBMS_OUTPUT.PUT_LINE('=== complete-day fits (is_complete = Y only) ===');
     SELECT train_n, train_start INTO v_n, d_tstart FROM capf_cpu_trend
@@ -2549,6 +2555,51 @@ BEGIN
         chk_close('ASM_DG:+FRA cur_limit', v_num2, meta_n('ASM_FRA_LIMIT'), 0.000001);
         chk_str  ('ASM_DG:+FRA quality (constant -> FLAT)', v_str, 'FLAT');
         chk_true ('ASM_DG:+FRA days_to_limit IS NULL', v_n IS NULL);
+
+        -- The anchor on a weekly shape (ddl/35, header "Anchor"). +DATA reads
+        -- 200 + 5i GiB, 40 GiB lower once a week on the last day's weekday:
+        -- the last day is such a dip. Fit i = i_last - 89 .. i_last
+        -- (train_days 90). Of the last 7 days (shift_days) the dip is the
+        -- lowest, so the median value is day i_last - 4's (780 GiB), the
+        -- median day i_last - 3: anchor = 780 + 3 x slope. The last day's
+        -- 760 GiB would start every projection 35 GiB low.
+        SAVEPOINT u3b_anchor;
+        DECLARE
+            i_last  PLS_INTEGER := d_last - meta_d('BASE_DAY');
+            c_dip   CONSTANT NUMBER := 40;
+            sx NUMBER := 0; sy NUMBER := 0; sxx NUMBER := 0; sxy NUMBER := 0; k NUMBER := 0; y NUMBER;
+            e_slope NUMBER;
+            e_anc   NUMBER;
+        BEGIN
+            FOR i IN 0 .. i_last LOOP
+                IF MOD(i_last - i, 7) = 0 THEN
+                    UPDATE cap_fixture_asm_diskgroup SET free_mb = free_mb + c_dip * 1024
+                     WHERE dbid = v_dbid AND group_name = 'DATA' AND snap_id IN (2000 + 2 * i, 2001 + 2 * i);
+                END IF;
+            END LOOP;
+            FOR i IN i_last - 89 .. i_last LOOP
+                y  := 200 + 5 * i - CASE WHEN MOD(i_last - i, 7) = 0 THEN c_dip ELSE 0 END;
+                k  := k + 1; sx := sx + i; sy := sy + y; sxx := sxx + i * i; sxy := sxy + i * y;
+            END LOOP;
+            e_slope := (sxy - sx * sy / k) / (sxx - sx * sx / k);
+            e_anc   := 200 + 5 * (i_last - 4) + 3 * e_slope;
+            SELECT cur_val, pct_of_limit, slope_per_day, anchor_value, proj_30, days_to_limit
+              INTO v_num, v_num2, v_num3, v_a, v_b, v_n
+              FROM capf_series_forecast WHERE dbid = v_dbid AND series = 'ASM_DG:+DATA';
+            chk_close('anchor: +DATA cur_val = the dip day, 200 + 5 x 120 - 40 GiB', v_num, 200 + 5 * i_last - c_dip, 1e-9);
+            chk_close('anchor: +DATA pct_of_limit judges the last day (76)', v_num2,
+                      ROUND(100 * (200 + 5 * i_last - c_dip) / meta_n('ASM_DATA_LIMIT'), 1), 1e-9);
+            chk_close('anchor: +DATA slope = OLS over the weekly dips', v_num3, e_slope, 1e-9);
+            chk_close('anchor: +DATA anchor_value = 780 + 3 x slope', v_a, e_anc, 1e-9);
+            chk_close('anchor: +DATA proj_30 = anchor_value + 30 x slope', v_b, e_anc + 30 * e_slope, 1e-9);
+            chk_int  ('anchor: +DATA days_to_limit from the anchor (21, not 28 from the dip)', v_n,
+                      FLOOR((0.9 * meta_n('ASM_DATA_LIMIT') - e_anc) / e_slope));
+            chk_true ('anchor: the last day would have anchored 35 GiB low (got ' || ROUND(v_a - v_num, 3) || ')',
+                      v_a - v_num > 30 AND FLOOR((0.9 * meta_n('ASM_DATA_LIMIT') - v_num) / e_slope) <> v_n);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u3b_anchor; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u3b_anchor;
 
         DBMS_OUTPUT.PUT_LINE('=== TEMP / UNDO peaks ===');
         SELECT value, limit_value, unit INTO v_num, v_num2, v_str
@@ -7905,6 +7956,84 @@ BEGIN
         END;
         ROLLBACK TO SAVEPOINT u10_family;
         chk_int('families: two again after the rollback', n_fam, 2);
+
+        -- ---- the trend test at few degrees of freedom (exact t) ----
+        -- FIXM_202307 flat at 1040 MiB: finals 1040 / 1036 / 1201 / 1396,
+        -- b = 123.3 MiB a member. 1.96 + 2.4 / 2 = 3.16 standard errors
+        -- would call it a trend, the exact t of 2 degrees of freedom (4.303)
+        -- does not: next member = median and maximum of the finals.
+        SAVEPOINT u3b_family;
+        DECLARE
+            TYPE num_t IS TABLE OF NUMBER INDEX BY PLS_INTEGER;
+            f   num_t;
+            kk  CONSTANT PLS_INTEGER := 4;
+            sx NUMBER := 0; sy NUMBER := 0; sxx NUMBER := 0; sxy NUMBER := 0; syy NUMBER := 0;
+            bxx NUMBER; bxy NUMBER; byy NUMBER; b NUMBER; se NUMBER;
+            v_fy2 VARCHAR2(30) := 'FIXY_' || TO_CHAR(TO_NUMBER(SUBSTR(v_fy, 6)) + 1);
+        BEGIN
+            UPDATE cap_fixture_tbspc_usage
+               SET tablespace_size = 1040 * 128, tablespace_usedsize = 1040 * 128
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 40;
+            f(1) := 1040 * mib; f(2) := 1036 * mib; f(3) := 1201 * mib; f(4) := 1396 * mib;
+            FOR i IN 1 .. kk LOOP
+                sx := sx + i; sy := sy + f(i); sxx := sxx + i * i; sxy := sxy + i * f(i); syy := syy + f(i) * f(i);
+            END LOOP;
+            bxx := sxx - sx * sx / kk; bxy := sxy - sx * sy / kk; byy := syy - sy * sy / kk;
+            b   := bxy / bxx;
+            se  := SQRT((byy - bxy * bxy / bxx) / (kk - 2)) / SQRT(bxx);
+            chk_true('exact t: 1.96 + 2.4 / 2 would call 123.3 MiB a member a trend, 4.303 does not',
+                     ABS(b) > (1.96 + 2.4 / 2) * se AND ABS(b) <= 4.303 * se);
+            fam('FIXM_#');
+            chk_close('exact t: trend_bpm = 123.3 MiB', r.trend_bpm, 123.3 * mib, 1e-9);
+            chk_close('exact t: trend_bpm = b', r.trend_bpm, b, 1e-9);
+            chk_str  ('exact t: trend_sig', r.trend_sig, 'N');
+            chk_close('exact t: next_member_bytes = median(1040, 1036, 1201, 1396) = 1120.5 MiB',
+                      r.next_member_bytes, 1120.5 * mib, 1e-9);
+            chk_close('exact t: next_member_hi_bytes = 1396 MiB', r.next_member_hi_bytes, 1396 * mib, 1e-9);
+            chk_close('exact t: expected_final_hi_bytes = 531 + 20 x 53 MiB (own rate beats 1396 / 30)',
+                      r.expected_final_hi_bytes, 1591 * mib, 1e-9);
+            chk_str  ('exact t: fits', r.fits, 'Y');
+            ROLLBACK TO SAVEPOINT u3b_family;
+
+            -- ---- FILLING: the member of the current period ----
+            -- A member for next year created ahead: 1 MiB, the same rows as
+            -- FIXY_2023. On the last 5 days a job adds 8 MiB to it: under
+            -- abs_floor_bytes (100 MiB), no growth day, so it stays EMPTY.
+            -- Then 200 MiB: a growth day, but the load year's member holds
+            -- the last day in its period and keeps FILLING. Before, either
+            -- step made the new member FILLING and the real one DONE.
+            INSERT INTO cap_fixture_tablespace VALUES (v_dbid, v_dbid, 51, v_fy2, 'PERMANENT', 8192);
+            INSERT INTO cap_fixture_tbspc_usage
+            SELECT dbid, con_dbid, snap_id, 51,
+                   128 + CASE WHEN snap_id >= 2001 + 2 * (d_last - d_base - 4) THEN 8 * 128 ELSE 0 END,
+                   tablespace_maxsize,
+                   128 + CASE WHEN snap_id >= 2001 + 2 * (d_last - d_base - 4) THEN 8 * 128 ELSE 0 END
+              FROM cap_fixture_tbspc_usage
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 46;
+            chk_str('created ahead, +8 MiB: FIXY_# states', states('FIXY_#'),
+                    'FIXY_2023:DONE FIXY_2024:DONE ' || v_fy || ':FILLING ' || v_fy2 || ':EMPTY');
+            SELECT grow_days INTO v_n FROM capf_tbspc_family_member WHERE tablespace_name = v_fy2;
+            chk_int('created ahead, +8 MiB: no growth day (window rise under abs_floor_bytes)', v_n, 0);
+            fam('FIXY_#');
+            chk_str('created ahead, +8 MiB: filling_member', r.filling_member, v_fy);
+            chk_str('created ahead, +8 MiB: members by state',
+                    r.n_members || '/' || r.n_done || '/' || r.n_filling || '/' || r.n_empty, '4/2/1/1');
+            UPDATE cap_fixture_tbspc_usage
+               SET tablespace_size = 128 + 200 * 128, tablespace_usedsize = 128 + 200 * 128
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 51 AND tablespace_usedsize > 128;
+            SELECT grow_days INTO v_n FROM capf_tbspc_family_member WHERE tablespace_name = v_fy2;
+            chk_int('created ahead, +200 MiB: one growth day', v_n, 1);
+            chk_str('created ahead, +200 MiB: the current period''s member keeps FILLING', states('FIXY_#'),
+                    'FIXY_2023:DONE FIXY_2024:DONE ' || v_fy || ':FILLING ' || v_fy2 || ':EMPTY');
+            fam('FIXY_#');
+            chk_close('created ahead, +200 MiB: expected_final_bytes unchanged', r.expected_final_bytes,
+                      meta_n('FAM_Y_EXP'), 1e-9);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u3b_family; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u3b_family;
+        chk_str('FIXY_# states again after the rollback', states('FIXY_#'),
+                'FIXY_2023:DONE FIXY_2024:DONE ' || v_fy || ':FILLING');
     EXCEPTION
         WHEN OTHERS THEN
             fail('tablespace family block raised ' || SQLERRM);

@@ -922,15 +922,18 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   minimum. A check constraint evaluates the expression, so an invalid one
   never reaches the views (it would raise in every report).
 - **States.** `member_seq` = period order (token), then first growth day.
-  FILLING = the newest member with a growth day (ddl/30's notion, over
-  `train_days`) unless its fit says STOP. DONE = every member before it
-  (as soon as the successor grows, not after `quiet_days`), or growth
-  stopped. EMPTY = after the newest grown one. `final_bytes` = the window's
-  largest used size.
+  FILLING = the member whose calendar period holds the family's last day
+  when it has a growth day (ddl/30's notion, over `train_days`), else the
+  newest member with one, unless its fit says STOP. A member whose window
+  rise is not above `abs_floor_bytes` has no growth day (a member created
+  ahead and touched by a job). DONE = every member before it (as soon as
+  the successor grows, not after `quiet_days`), or growth stopped. EMPTY =
+  after the filling one. `final_bytes` = the window's largest used size.
 - **Numbers.** `next_member_bytes` / `_hi_bytes` = median / maximum of the
   newest `family_recent_members` (6) DONE finals, each carried to the next
   position along the trend across members when it is significant (k >= 3,
-  the M9.1 t). The filling member's period ends `period_days` (the token's
+  the exact t for 1 .. 9 degrees of freedom from a table in the view, the
+  M9.1 t from 10: the approximation is far too small at df 1 .. 4). The filling member's period ends `period_days` (the token's
   calendar length) after its first growth day, or on the calendar period end
   when it grew into the window. `expected_final_bytes` = `cur_used +
   GREATEST(own rate, next / period_days) x days_left`, `_hi` with the

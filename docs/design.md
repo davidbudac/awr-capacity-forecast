@@ -894,6 +894,14 @@ answers them from the group. Its header holds every formula. The decisions:
 - **A member is DONE when its successor grows.** Waiting for the fit's
   `STOP` (`quiet_days`, 14) would leave last month's member "growing" for
   two weeks of every month.
+- **The member of the current period fills, when it grows.** A member
+  created ahead gets segments (a partition job) before its period: any
+  increase was a growth day by the relative rule, and it took FILLING from
+  the member that really fills, early in the month when the family alert
+  matters most. Two guards: a member needs a window rise above
+  `abs_floor_bytes` to grow at all, and the member whose calendar period
+  holds the family's last day fills whenever it grows. Without such a
+  member (late fills, names without a token) the newest grown one fills.
 - **The final size is the window's maximum**, not the current size: a member
   that is compressed after its period still needed its peak.
 - **The period is counted from the first growth day** and is as long as the
@@ -1010,8 +1018,10 @@ same M9.1 prediction bands (`t ≈ 1.96 + 2.4/df`) and the same quality ladder a
 
 ```
 sat_value     = limit_value · series_sat_pct/100        (knob, default 90)
-days_to_limit = FLOOR((sat_value − cur_val) / slope)    NULL if no limit or slope <= 0
-proj_h        = cur_val + slope · h                     anchored at today, as in Layer 3
+anchor_value  = MEDIAN(val) + slope · (last_day − MEDIAN(day))   over the complete
+                days of the last shift_days days
+days_to_limit = FLOOR((sat_value − anchor_value) / slope)   NULL if no limit or slope <= 0
+proj_h        = anchor_value + slope · h                anchored at today, as in Layer 3
 ```
 
 `days_to_limit_lo/_hi` bound it with the 95% CI on the slope (lo = worst case);

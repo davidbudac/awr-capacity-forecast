@@ -482,7 +482,10 @@
         <span class="inline">proj_h = cur_value + slope · h</span>, with the fit's band half-width
         around that anchor, so the +30 column and <span class="inline">days_to_full</span> agree. For
         CPU the anchor is <span class="inline">anchor_value</span>, the median of the last
-        <span class="inline">shift_days</span> complete days.</p>
+        <span class="inline">shift_days</span> complete days. The fixed-ceiling series anchor at the
+        same median, carried to the last day along the slope (the last value on a straight line), so
+        a weekend day does not pull a weekday flow down; their <span class="inline">pct_of_limit</span>
+        stays the last day's value.</p>
       <p><span class="inline">days_to_full</span> and its range clamp at 0;
         <span class="inline">limit_below_used = 'Y'</span> marks a ceiling below usage (e.g. an
         override set too low). Every CAPF view carries <span class="inline">newest_day</span> and
@@ -1056,14 +1059,16 @@
       <h3>Members</h3>
       <p>A family is ordered by the period its tokens name. Growth is the fit's notion
         (<a href="#quality">STOP / START</a>): a growth day is a new high of the member's last
-        <span class="inline">train_days</span> days.</p>
+        <span class="inline">train_days</span> days. A member whose rise in that window is not above
+        <span class="inline">abs_floor_bytes</span> (100 MiB) has no growth day: the segments a job
+        adds to a member created ahead are not growth.</p>
       <div class="tablewrap">
         <table>
           <thead><tr><th>State</th><th>Meaning</th></tr></thead>
           <tbody>
-            <tr><td><span class="k">FILLING</span></td><td class="def">The newest member with a growth day in the window, unless its fit says growth stopped (<code>restart_reason = 'STOP'</code>). At most one per family.</td></tr>
+            <tr><td><span class="k">FILLING</span></td><td class="def">The member whose calendar period holds the family's last day, when it has a growth day. Else the newest member with a growth day in the window, so a family whose members fill late stays right. Not when its fit says growth stopped (<code>restart_reason = 'STOP'</code>). At most one per family.</td></tr>
             <tr><td><span class="k">DONE</span></td><td class="def">Every member before it, as soon as the successor grows, and the newest grown member once its growth stopped. <code>final_bytes</code> is its largest used size in the window, also when it was compressed afterwards.</td></tr>
-            <tr><td><span class="k">EMPTY</span></td><td class="def">A member after the newest grown one: created ahead, no growth yet.</td></tr>
+            <tr><td><span class="k">EMPTY</span></td><td class="def">A member after the filling one: created ahead.</td></tr>
           </tbody>
         </table>
       </div>
@@ -1072,7 +1077,8 @@
         median of the final sizes of the newest <span class="inline">family_recent_members</span> (6)
         DONE members, <span class="inline">next_member_hi_bytes</span> their maximum, the cautious
         value. When the finals rise or fall from member to member and that trend is significant
-        (three members or more, slope outside its 95% interval), each final is first carried along
+        (three members or more, slope outside its 95% interval, with the exact <em>t</em> value for
+        the few degrees of freedom a family has), each final is first carried along
         the trend to the next member's position. A falling trend never lowers the cautious value, and never takes the next member's size below 0.</p>
       <p><b>Whether the filling member fits.</b> Its period is as long as the calendar period of its
         token and is counted from its first growth day, so a family whose members fill a month late

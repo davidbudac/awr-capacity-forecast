@@ -14,7 +14,7 @@
 --                            filling member's expected final size
 --
 -- Knobs: family_auto 1, family_min_members 3, family_recent_members 6, and
--- the fit's train_days, growth_floor, stale_days. Operator rows:
+-- the fit's train_days, growth_floor, abs_floor_bytes, stale_days. Operator rows:
 -- CAP_TBSPC_FAMILY (ddl/05). The fit file ddl/30 is read, not changed.
 --
 -- ---------------------------------------------------------------------
@@ -60,19 +60,26 @@
 -- Growth is the fit's notion (ddl/30, "STOP / START"), over the member's last
 -- train_days days: a GROWTH DAY is a new high of used_bytes above every
 -- earlier day of that window by more than growth_floor x the window's rise.
--- Purges are not treated here: a member that is purged in the window keeps
--- its earlier highs.
+-- Unlike the fit, a member whose window rise (max - min) is not above
+-- abs_floor_bytes has no growth day: the segments a job adds to a member
+-- created ahead are no growth. Purges are not treated here: a member that is
+-- purged in the window keeps its earlier highs.
 --
---   FILLING  the newest member (highest member_seq) with a growth day in
---            the window, unless the fit says its growth stopped
+--   FILLING  the member whose calendar period holds the family's last day,
+--            when it has a growth day and its growth did not stop. Else the
+--            newest member (highest member_seq) with a growth day in the
+--            window. Either way not when the fit says its growth stopped
 --            (CAPF_TBSPC_FORECAST.restart_reason = STOP)
 --   DONE     every member before that one, the newest grown member once its
 --            growth stopped, and every member of a family without a growth
 --            day in the window
---   EMPTY    a member after the newest grown one: created ahead, no growth
+--   EMPTY    a member after that one: created ahead
 --
 -- So at most one member is FILLING, and a member is DONE as soon as its
--- successor grows, before quiet_days have passed. A name without a token
+-- successor grows, before quiet_days have passed. The calendar rule keeps a
+-- member created ahead from taking over while the member of the current
+-- period fills. The fallback keeps a family right whose members fill late,
+-- after their period. A name without a token
 -- that never grew sorts first and reads DONE: an operator family whose names
 -- carry no period cannot show EMPTY members.
 --
@@ -98,7 +105,10 @@
 -- members, numbered i = 1 .. k oldest first:
 --
 --     b      = REGR_SLOPE(final, i)                     growth per member
---     ci     = (1.96 + 2.4 / (k - 2)) x resid_se / SQRT(SXX)   (the M9.1 t)
+--     ci     = t(k - 2) x resid_se / SQRT(SXX)
+--              t = the two-sided 95% t value: exact for 1 .. 9 degrees of
+--              freedom (12.706 .. 2.262, a table in the view), the M9.1
+--              1.96 + 2.4 / df from 10 on
 --     step   = b when k >= 3 and |b| > ci, else 0       (trend_sig Y / N)
 --     adj_i  = final_i + step x (k + 1 - i)             carried to member k + 1
 --     next_member_bytes    = GREATEST(0, MEDIAN(adj_i)): a steep falling
@@ -294,6 +304,9 @@ WITH fam AS (
                          > cfg.growth_floor
                            * (MAX(d.used_bytes) OVER (PARTITION BY d.dbid, d.con_dbid, d.tablespace_name)
                             - MIN(d.used_bytes) OVER (PARTITION BY d.dbid, d.con_dbid, d.tablespace_name))
+                     AND MAX(d.used_bytes) OVER (PARTITION BY d.dbid, d.con_dbid, d.tablespace_name)
+                       - MIN(d.used_bytes) OVER (PARTITION BY d.dbid, d.con_dbid, d.tablespace_name)
+                         > cfg.abs_floor_bytes
                     THEN 1 ELSE 0 END                                                AS is_grow
         FROM   capd_tbspc_daily d
         JOIN   fam f ON f.dbid = d.dbid AND f.con_dbid = d.con_dbid
@@ -321,6 +334,7 @@ WITH fam AS (
                CASE WHEN a.rn_first >= 3 THEN 1 ELSE 0 END                           AS begin_shown,
                t.cur_used, t.limit_bytes, t.limit_source, t.pct_used,
                t.slope_bpd, t.quality, t.restart_reason,
+               MAX(m.last_day) OVER (PARTITION BY m.dbid, m.con_dbid, m.family_name)  AS fam_last_day,
                ROW_NUMBER() OVER (PARTITION BY m.dbid, m.con_dbid, m.family_name
                                   ORDER BY m.period_start NULLS FIRST,
                                            a.grow_first   NULLS FIRST,
@@ -332,16 +346,24 @@ WITH fam AS (
           ON   t.dbid = m.dbid AND t.con_dbid = m.con_dbid
          AND   t.tablespace_name = m.tablespace_name
      ),
+     -- seq_fill = the member the FILLING rule names (header), the period's
+     -- member first, else the newest grown one.
      st AS (
         SELECT s.*,
-               CASE WHEN s.seq_grown IS NULL       THEN 'DONE'
-                    WHEN s.member_seq > s.seq_grown THEN 'EMPTY'
-                    WHEN s.member_seq < s.seq_grown THEN 'DONE'
-                    WHEN s.restart_reason = 'STOP'  THEN 'DONE'
+               CASE WHEN s.seq_fill IS NULL        THEN 'DONE'
+                    WHEN s.member_seq > s.seq_fill THEN 'EMPTY'
+                    WHEN s.member_seq < s.seq_fill THEN 'DONE'
+                    WHEN s.restart_reason = 'STOP' THEN 'DONE'
                     ELSE 'FILLING' END                                               AS state
         FROM  (SELECT j.*,
-                      MAX(CASE WHEN j.grow_days > 0 THEN j.member_seq END)
-                          OVER (PARTITION BY j.dbid, j.con_dbid, j.family_name)      AS seq_grown
+                      COALESCE(MAX(CASE WHEN j.grow_days > 0
+                                         AND NVL(j.restart_reason, '-') <> 'STOP'
+                                         AND j.fam_last_day BETWEEN j.period_start AND j.period_end
+                                        THEN j.member_seq END)
+                                   OVER (PARTITION BY j.dbid, j.con_dbid, j.family_name),
+                               MAX(CASE WHEN j.grow_days > 0 THEN j.member_seq END)
+                                   OVER (PARTITION BY j.dbid, j.con_dbid, j.family_name))
+                                                                                     AS seq_fill
                FROM   j) s
      )
 SELECT s.dbid,
@@ -397,13 +419,23 @@ WITH m AS (
         CROSS  JOIN cap_cfg cfg
         WHERE  d.rk <= cfg.family_recent_members
      ),
+     -- The two-sided 95% t value for 1 .. 9 degrees of freedom. A family
+     -- has few DONE members, and 1.96 + 2.4 / df is far too small there
+     -- (4.36 for 12.706 at df 1).
+     tq AS (
+        SELECT 1 AS df, 12.706 AS t FROM dual UNION ALL SELECT 2, 4.303 FROM dual
+        UNION ALL SELECT 3, 3.182 FROM dual UNION ALL SELECT 4, 2.776 FROM dual
+        UNION ALL SELECT 5, 2.571 FROM dual UNION ALL SELECT 6, 2.447 FROM dual
+        UNION ALL SELECT 7, 2.365 FROM dual UNION ALL SELECT 8, 2.306 FROM dual
+        UNION ALL SELECT 9, 2.262 FROM dual
+     ),
      -- The trend across them and whether it counts (header, "Next member").
      tr AS (
         SELECT t.dbid, t.con_dbid, t.family_name, t.b,
                -- Two WHENs, not one AND chain: CASE stops at the first match,
                -- an AND may evaluate the divisions first (k = 2, sxx = 0).
                CASE WHEN t.k < 3 OR NVL(t.sxx, 0) <= 0 THEN 0
-                    WHEN ABS(t.b) > (1.96 + 2.4 / (t.k - 2))
+                    WHEN ABS(t.b) > COALESCE(q.t, 1.96 + 2.4 / (t.k - 2))
                                     * SQRT(GREATEST(0, t.syy - t.sxy * t.sxy / t.sxx) / (t.k - 2))
                                     / SQRT(t.sxx)
                     THEN t.b ELSE 0 END                                              AS step
@@ -415,6 +447,7 @@ WITH m AS (
                       REGR_SXY(final_bytes, i)   AS sxy
                FROM   rc
                GROUP  BY dbid, con_dbid, family_name) t
+        LEFT   JOIN tq q ON q.df = t.k - 2
      ),
      nx AS (
         SELECT r.dbid, r.con_dbid, r.family_name,

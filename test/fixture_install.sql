@@ -1596,7 +1596,8 @@ BEGIN
         END LOOP;
         bxx := sxx - sx * sx / k; bxy := sxy - sx * sy / k; byy := syy - sy * sy / k;
         b   := bxy / bxx;                                                    -- 192 MiB a member
-        ci  := (1.96 + 2.4 / (k - 2)) * SQRT((byy - bxy * bxy / bxx) / (k - 2)) / SQRT(bxx);
+        -- 4.303 = the exact two-sided 95% t of k - 2 = 2 degrees of freedom (ddl/32).
+        ci  := 4.303 * SQRT((byy - bxy * bxy / bxx) / (k - 2)) / SQRT(bxx);
         IF ABS(b) <= ci THEN
             RAISE_APPLICATION_ERROR(-20001, 'fixture: the FIXM_ trend must be significant');
         END IF;
