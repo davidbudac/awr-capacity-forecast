@@ -312,18 +312,18 @@ Config   : days-to-full WARN&lt;=90 CRIT&lt;=30 ; CPU saturation 80%
 Source   : LIVE (CAPR views evaluated now)
 
 == 0. AT A GLANCE (from CAPR_ALERTS, or CAPR_ALERTS_LATEST when the source is SNAPSHOT) ==
-ECOMPRD (dbid 3141592653): current, 151 days of AWR, 33 series (21 OK, 1 low confidence, 10 flat, 0 short history, 1 cyclic), 0 not current
+ECOMPRD (dbid 3141592653): current, 151 days of AWR, 33 series (21 OK, 2 low confidence, 9 flat, 0 short history, 1 cyclic), 0 not current
 
 SEV  KIND             DB/PDB               MESSAGE
 ---- ---------------- -------------------- -----------------------------------------------------------------------
-     TOTAL                                 CRIT 1, WARN 12, INFO 0
+     TOTAL                                 CRIT 1, WARN 13, INFO 2
 <span class="c-crit">CRIT TBSPC_FULL       ECOMPRD/SHOP_PDB     Tablespace AUDIT_TRAIL forecast full in 17 days (92.0% used, 613.7 MiB/day)</span>
-<span class="c-warn">WARN CPU_ANOM         ECOMPRD              Host CPU 69.8% busy on 2026-11-05 vs usual 46.8% for that weekday, robust z +7.7 (+49% vs median)</span>
-<span class="c-warn">WARN CPU_SAT          ECOMPRD              Host CPU (busy-hour p95) forecast to reach 80% busy in 51 days (now 70.2% busy)</span>
-<span class="c-warn">WARN DBCPU_ANOM       ECOMPRD/SHOP_PDB     13 consecutive days, latest 2026-11-13, peak robust z +6.0: DB CPU 23.1% of logical CPUs ...</span>
-<span class="c-warn">WARN SERIES_LIMIT     ECOMPRD/SHOP_PDB     SESSIONS forecast to reach 90% of its limit (1300 COUNT) in 34 days (now 1094, 84.2% of limit)</span>
+<span class="c-warn">WARN CPU_ANOM         ECOMPRD              Host CPU 69.8% busy on 2026-12-09 vs usual 46.8% for that weekday, robust z +7.7 (+49% vs median)</span>
+<span class="c-warn">WARN CPU_SAT          ECOMPRD              Host CPU (busy-hour p95) forecast to reach 80% busy in 52 days (now 70.2% busy)</span>
+<span class="c-warn">WARN DBCPU_ANOM       ECOMPRD/SHOP_PDB     13 consecutive days, latest 2026-12-17, peak robust z +6.0: DB CPU 23.1% of logical CPUs ...</span>
+<span class="c-warn">WARN SERIES_LIMIT     ECOMPRD/SHOP_PDB     SESSIONS forecast to reach 90% of its limit (1300 COUNT) in 31 days (now 1094, 84.2% of limit)</span>
 <span class="c-warn">WARN TBSPC_NEARFULL   ECOMPRD/SHOP_PDB     Tablespace CUSTOMER_DATA is 95.0% full now (152.02 of 160.00 GiB; forecast quality OK)</span>
-<span class="c-dim">... 7 more WARN rows (DISK_FULL and TBSPC_FAMILY among them)</span></pre>
+<span class="c-dim">... 8 more WARN rows (DISK_FULL and TBSPC_FAMILY among them) and 2 INFO rows</span></pre>
       </div>
 
       <p>Alert row columns:</p>
@@ -675,7 +675,7 @@ robust z    (69.59 − 46.36) / 3.00 = +7.7   → |z| &gt; 3 → HIGH</div>
             <tr><td class="kt">TBSPC_NEARFULL</td><td class="def">used ≥ nearfull_warn_pct (90%)</td><td class="def">≥ nearfull_crit_pct (97%)</td><td class="def">CUSTOMER_DATA, 95.0%: WARN</td></tr>
             <tr><td class="kt">CPU_SAT · DBCPU_SAT</td><td class="def">days to 80% ≤ 90</td><td class="def">≤ 30</td><td class="def">host BUSY_P95, 52 days: WARN</td></tr>
             <tr><td class="kt">CPU_HOT · DBCPU_HOT</td><td class="def">median of the recent daily p95 (<span class="inline">recent_p95_med</span>) at or above <span class="inline">cpu_sat_pct</span> (80%)</td><td class="def">no CRIT level</td><td class="def">HOT N everywhere</td></tr>
-            <tr><td class="kt">SERIES_LIMIT</td><td class="def">days to 90% of the limit ≤ 90</td><td class="def">≤ 30</td><td class="def">SESSIONS, 34 days: WARN</td></tr>
+            <tr><td class="kt">SERIES_LIMIT</td><td class="def">days to 90% of the limit ≤ 90</td><td class="def">≤ 30</td><td class="def">SESSIONS, 31 days: WARN</td></tr>
             <tr><td class="kt">*_ANOM</td><td class="def">a HIGH day or episode</td><td class="def">no CRIT level</td><td class="def">CPU_ANOM, robust z +7.7: WARN</td></tr>
           </tbody>
         </table>
