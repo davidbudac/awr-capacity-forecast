@@ -37,22 +37,24 @@ The first rule that matches wins.
 |---|---|---|---|
 | 1 | Percent is 95 or more | `CRIT` | `pct >= 95` |
 | 2 | Percent is 90 or more, and the size is under 1024 GB | `CRIT` | `pct >= 90, under 1024 GB` |
-| 3 | Percent is 90 or more, and quality is not `OK` or `FLAT` (so `INSUFFICIENT_HISTORY`, `CYCLIC` or `LOW_CONFIDENCE`) | `CRIT` | `pct >= 90, no trusted forecast` |
-| 4 | Percent is 90 or more, and `DTF_SHARED_WORST` is 30 days or less | `CRIT` | `pct >= 90, worst dtf <= 30` |
-| 5 | Percent is 90 or more, and `DTF_SHARED_WORST` is more than 30 days | `WATCH` | `pct >= 90, worst dtf > 30` |
-| 6 | Percent is 90 or more, and there is no worst case because the tablespace is not growing (`FLAT`, or `OK` and shrinking) | `WATCH` | `pct >= 90, not growing` |
-| 7 | Otherwise | no row | |
+| 3 | Percent is 90 or more, and the newest AWR snapshot is more than 3 days old (`stale_days`) | `CRIT` | `pct >= 90, AWR <n> days old` |
+| 4 | Percent is 90 or more, and quality is not `OK` or `FLAT` (so `INSUFFICIENT_HISTORY`, `CYCLIC` or `LOW_CONFIDENCE`) | `CRIT` | `pct >= 90, no trusted forecast` |
+| 5 | Percent is 90 or more, and `DTF_SHARED_WORST` is 30 days or less | `CRIT` | `pct >= 90, worst dtf <= 30` |
+| 6 | Percent is 90 or more, and `DTF_SHARED_WORST` is more than 30 days | `WATCH` | `pct >= 90, worst dtf > 30` |
+| 7 | Percent is 90 or more, and there is no worst case because the tablespace is not growing (`FLAT`, or `OK` and shrinking) | `WATCH` | `pct >= 90, not growing` |
+| 8 | Otherwise | no row | |
 
 Notes:
 
 - Only a large tablespace can be held back. Under 1024 GB the answer stays `CRIT` at 90%, as with a plain alarm.
 - Even a large tablespace is `CRIT` from 95%, whatever the forecast says.
 - The rule fails closed. Only a forecast of quality `OK` or `FLAT` is trusted enough to hold an alarm back. Any other quality is `CRIT` from 90%, as with a plain alarm.
+- A forecast from old AWR is not trusted either. When the newest AWR snapshot is more than `stale_days` (3) days before today, every row at 90% or more is `CRIT` (rule 3). `LIVE_PCT` is read now, but the forecast would describe the past. Today is `SYSDATE`; the setting `as_of` replaces it.
 - A tablespace that does not grow at all is `FLAT`. Its fitted growth is exactly 0. That includes one whose growth stopped: a month's tablespace after its month, or one that got a single bulk load and nothing in the 14 days since (`README.md`, step 4). This is not a low-quality forecast. It is a confident "no growth", so it is held back as `WATCH`.
 - A `LOW_CONFIDENCE` fit is a line that explains the history poorly. It fires at 90% like a plain alarm.
-- Rule 6 means there is no worst case because the tablespace does not grow. Either the quality is `FLAT`, or it is `OK` and the fitted growth is negative, so the tablespace shrinks on a line that fits well. After rule 3 an empty raw `DTF_SHARED_WORST` can mean nothing else.
-- The rule uses the raw worst case. A tablespace whose worst case is more than 100 years away shows an empty `DTF_SHARED_WORST`, but it is rule 5, not rule 6. `ALERT_WHY` tells the two apart.
-- The limits are settings (`alert_pct`, `alert_pct_max`, `alert_big_gb`, `alert_dtf`). The numbers in `ALERT_WHY` follow them.
+- Rule 7 means there is no worst case because the tablespace does not grow. Either the quality is `FLAT`, or it is `OK` and the fitted growth is negative, so the tablespace shrinks on a line that fits well. After rule 4 an empty raw `DTF_SHARED_WORST` can mean nothing else.
+- The rule uses the raw worst case. A tablespace whose worst case is more than 100 years away shows an empty `DTF_SHARED_WORST`, but it is rule 6, not rule 7. `ALERT_WHY` tells the two apart.
+- The limits are settings (`alert_pct`, `alert_pct_max`, `alert_big_gb`, `alert_dtf`, `stale_days`). The numbers in `ALERT_WHY` follow them.
 
 ## What each column means
 
@@ -83,16 +85,17 @@ A tablespace whose last sample is more than 3 days older than the newest AWR sna
 `DTF_SHARED_WORST` is the number of days until the tablespace is stuck, when things go badly:
 
 - The tablespace is stuck when it reaches its own limit, or when the disk it shares with the others is full and it has to extend.
-- Every tablespace grows at the top of its 95% range at the same time. That is its fitted growth per day plus the uncertainty of that growth.
+- Every tablespace grows at its worst-case rate at the same time. That is its fitted growth per day plus the uncertainty of that growth, and at least its recent rate when it is accelerating (`README.md`, step 7).
 - So the shared disk fills sooner, and every tablespace is stuck sooner.
 
-All tablespaces at the top of their range together is less likely than any single one doing so. Read it as the cautious edge, not as a 95% statement. That is the point of using it here: a large tablespace is held back only when its quality is `OK` and even this cautious date is more than 30 days away, or when it does not grow at all.
+All tablespaces at their worst-case rate together is less likely than any single one doing so. Read it as the cautious edge, not as a 95% statement. That is the point of using it here: a large tablespace is held back only when its quality is `OK` and even this cautious date is more than 30 days away, or when it does not grow at all.
 
 The formulas are in `README.md`, steps 7 and 8 and "Worst-case formulas".
 
 ## Fail-closed cases and notes
 
 - **No trusted forecast.** Rows at 90% or more whose quality is not `OK` or `FLAT` (`INSUFFICIENT_HISTORY`, `CYCLIC`, `LOW_CONFIDENCE`) are `CRIT`, as with a plain alarm. Only an `OK` or `FLAT` forecast is trusted enough to hold an alarm back.
+- **Old AWR.** When snapshots stopped (AWR disabled, the instance was down, the snapshot job is broken), the forecast holds nothing back: rows at 90% or more are `CRIT` with `AWR <n> days old`.
 - **No live row.** If `CDB_TABLESPACE_USAGE_METRICS` has no row for a tablespace, the AWR percent is used and `LIVE_PCT` is empty.
 - **No access to the live view.** Give the `live` CTE the empty body shown in its comment. The query then works from AWR alone, and `LIVE_PCT` is empty on every row.
 - **Free space on the shared disk.** It is derived from the live view, as in `README.md`. If it is not known, the shared-disk step has no effect and `DTF_SHARED_WORST` is the worst case of the tablespace alone. Set `disk_free_gb` in the settings to supply it.
@@ -124,6 +127,8 @@ The defaults sit at the top of the query in the `prm` block and can be edited th
 | `alert_big_gb` | 1024 | Only a tablespace of this many GB or more, with quality `OK` or `FLAT`, can be held back from `CRIT` by its forecast |
 | `alert_dtf` | 30 | ... while `DTF_SHARED_WORST` is above this many days it is `WATCH`, else `CRIT` |
 | `alerts_only` | 1 | 1 = return only the rows that have an alert. 0 = every tablespace. |
+| `stale_days` | 3 | A newest AWR snapshot more than this many days before today holds nothing back. It also hides a tablespace not sampled for this long. |
+| `as_of` | empty | Today, for the age of the AWR data. Empty = `SYSDATE`. |
 
 The forecast settings (fit window, history needed, purge and growth-stop detection, `disk_free_gb`, `dbid`) are the same as in `tbspc_capacity.sql`, with the same defaults. They are described in the settings table of `README.md`.
 

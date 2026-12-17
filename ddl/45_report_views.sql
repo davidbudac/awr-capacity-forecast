@@ -547,7 +547,8 @@ WITH src AS (
                         || TO_CHAR(f.peak_slope_bpd * f.cycle_days / 1073741824, 'FM99999990.00')
                         || ' GiB per cycle and the peak reaches the limit in '
                         || TO_CHAR(f.days_to_full, 'FM9999990') || ' days (last peak '
-                        || TO_CHAR(f.cycle_peak_pct, 'FM990.0') || '% of the limit)'
+                        || TO_CHAR(ROUND(100 * f.last_peak_bytes / NULLIF(f.limit_bytes, 0), 1), 'FM990.0')
+                        || '% of the limit)'
                     ELSE
                         'Tablespace ' || f.tablespace_name || ' forecast full in '
                         || TO_CHAR(f.days_to_full, 'FM9999990') || ' days ('

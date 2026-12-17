@@ -44,7 +44,7 @@ The limit is the size the tablespace can reach before it is full.
 
 | Case | Limit | `LIM` shows |
 |---|---|---|
-| Autoextend is on | The autoextend maximum size recorded by AWR | `AUTO` |
+| Autoextend is on | The autoextend maximum size recorded by AWR, or the allocated size when that is larger (a datafile resized past its maximum by hand) | `AUTO` |
 | Autoextend is off | The allocated size | `ALLOC` |
 | The live ceiling is lower than either of the above | The live ceiling | `LIVE` |
 
@@ -71,7 +71,7 @@ A purge can spread over two days: it ran past midnight, or the delete was follow
 What happens next depends on how many purges the 90-day window holds:
 
 - **One purge:** the fit restarts at its last cliff day. Only the data after the purge is used.
-- **Two or more purges:** the tablespace fills and is purged regularly. It is graded `CYCLIC` and judged on its peak fill level, not on a growth line.
+- **Two or more purges:** the tablespace fills and is purged regularly. It is graded `CYCLIC` and judged on its peak fill level, not on a growth line. That needs at least 3 cycle peaks in the window (the highest fill before each purge, one per purge, one less when the window begins on a purge day). With fewer peaks the latest purge restarts the fit, as for one purge.
 
 ### 4. Detect growth that stopped or began
 
@@ -142,13 +142,17 @@ The growth rate from step 5 is an estimate. The worst case asks how much faster 
 
 Way 1 alone is too optimistic. Tablespace size is a running total: today's size is yesterday's size plus today's growth. A running total always looks smooth, like a car's odometer that climbs steadily even when the speed swings between 0 and 150. Way 2 looks at the speed itself.
 
+Neither way is a calibrated 95% interval. Read the worst case as "the wider of the regression band and the daily-rate model".
+
+**Acceleration.** A straight line through 90 days averages a tablespace that has sped up. When the slope of the last 28 days is at least 1.5 times the slope of the whole fit (and that slope is at least 1 MB a day), the worst case grows at least at the recent slope. `DTF_WORST` is then never later than the recent rate allows, and `ADD_GB_90` covers the recent rate for 90 days.
+
 The exact formulas are in the section "Worst-case formulas" below.
 
 ### 8. Share the disk
 
 Steps 1 to 7 look at each tablespace alone. In reality the datafiles sit on one disk, and a tablespace that could still grow by its own limit is stuck once the disk is full. This step forecasts all tablespaces together, on the assumption that every datafile is on the same filesystem or disk group and that no storage is added.
 
-- **Each tablespace keeps growing at its own `MB_DAY`.** A shrinking, flat or `CYCLIC` tablespace counts as not growing. A datafile never gives space back to the disk on its own.
+- **Each tablespace keeps growing at its own `MB_DAY`.** A shrinking, flat or `CYCLIC` tablespace counts as not growing. A datafile never gives space back to the disk on its own. An `INSUFFICIENT_HISTORY` tablespace takes nothing from the disk: a rate from a few days, such as one bulk load, is no long-run take. Its own `DTF_SHARED` is still shown.
 - **Growth first fills the free space inside the datafiles** (allocated size minus used). That costs no disk space.
 - **Only when its files are full does a tablespace take space from the disk,** until it reaches its own limit.
 - **The disk is full on the day all those takes add up to the free space on the disk.** This day is `DISK_DTF`.
@@ -180,9 +184,9 @@ worst rate       = growth per day + uncertainty of the growth rate     for every
 DTF_SHARED_WORST = DTF_SHARED, calculated with the worst rates
 ```
 
-All tablespaces growing at the top of their range together is less likely than any single one doing so. Read `DTF_SHARED_WORST` as the cautious edge for planning, not as a 95% statement about the disk.
+All tablespaces growing at their worst-case rate together is less likely than any single one doing so. Read `DTF_SHARED_WORST` as the cautious edge for planning, not as a 95% statement about the disk.
 
-The difference between `LIMIT_SHARED_GB` and the allocated size is the tablespace's share of the free disk space. Over all tablespaces these shares add up to `DISK_FREE_GB`. A fast-growing tablespace gets a large share, a slow one a small share. A tablespace that is not growing gets none: by the time the disk is full it holds what it has allocated.
+The difference between `LIMIT_SHARED_GB` and the allocated size is the tablespace's share of the free disk space. Over the tablespaces that take from the disk these shares add up to `DISK_FREE_GB`. An `INSUFFICIENT_HISTORY` row's share is its own forecast, outside that sum. A fast-growing tablespace gets a large share, a slow one a small share. A tablespace that is not growing gets none: by the time the disk is full it holds what it has allocated.
 
 **Where the free disk space comes from.** Oracle has no general view for filesystem free space. But when it caps a tablespace by storage (`LIM = LIVE`), the live ceiling minus the allocated size is the free space on the disk, for a tablespace with one datafile or with several. The query takes the smallest such value and shows it as `DISK_FREE_GB`. Compare it with `df`. If no tablespace is capped, the free space is not known: `DISK_FREE_GB` and `DISK_DTF` are empty and `DTF_SHARED` equals `DTF`. In that case, or to correct the value, set `disk_free_gb` in the settings.
 
@@ -208,10 +212,10 @@ GB and MB are binary units: 1 GB = 1024 x 1024 x 1024 bytes, 1 MB = 1024 x 1024 
 | `DTF` | Days to full, expected | `(limit - used) / growth per day`, rounded down. Empty when not growing, when `CYCLIC`, or when more than 100 years away. |
 | `DTF_SHARED` | Days until the tablespace is stuck when all tablespaces share one disk | The earlier of `DTF` and the first day it has to extend after the disk is full, see step 8. Same empty rules as `DTF`, except that it can show a value where `DTF` is more than 100 years away. |
 | `LIMIT_SHARED_GB` | The largest size the tablespace reaches when all tablespaces share one disk | Its size on the day it is stuck, see step 8. Equal to `LIMIT_GB` when the disk does not fill or `DISK_FREE_GB` is empty. |
-| `DTF_WORST` | Days to full, worst case | `(limit - used) / (growth per day + uncertainty of the growth rate)`, rounded down. Same empty rules as `DTF`. |
+| `DTF_WORST` | Days to full, worst case | `(limit - used) / worst-case rate`, rounded down. The worst-case rate is the growth per day plus the uncertainty of the growth rate, or the recent rate of an accelerating tablespace when that is higher (step 7). Same empty rules as `DTF`. |
 | `DTF_SHARED_WORST` | Days until the tablespace is stuck on the shared disk, worst case | `DTF_SHARED` with every tablespace at its worst-case rate at once, see step 8. Empty when not growing or when the history is too short for an uncertainty. |
 | `FULL_BY` | Worst-case date the tablespace reaches its own limit | Newest sampled day + `DTF_WORST`. It does not include the shared disk. |
-| `ADD_GB_90` | Space to add so that even the worst case stays under the limit for 90 days | `(used + growth per day x 90 + uncertainty at 90 days) - limit`, never below 0. 0 = nothing to add. Empty for `CYCLIC`. |
+| `ADD_GB_90` | Space to add so that even the worst case stays under the limit for 90 days | `(used + growth per day x 90 + uncertainty at 90 days) - limit`, never below 0. For an accelerating tablespace the uncertainty is at least the recent rate's lead over 90 days (step 7). 0 = nothing to add. Empty for `CYCLIC`. |
 | `PEAK_PCT` | Highest fill level in the window, percent of the limit | `100 x highest used / limit`. Shown for `CYCLIC` only. |
 | `QUALITY` | How far the forecast can be trusted | See "Quality grades". |
 | `STATUS` | `CRIT`, `WARN` or `OK` | See "Status rules". |
@@ -231,7 +235,7 @@ The first rule that matches wins.
 | Grade | Rule | What it tells you |
 |---|---|---|
 | `INSUFFICIENT_HISTORY` | Fewer than 14 days in the fit | Too little data. Trust `PCT`, not the forecast. |
-| `CYCLIC` | Two or more purges in the window | Fills and is purged regularly. Look at `PEAK_PCT`. |
+| `CYCLIC` | Two or more purges and at least 3 cycle peaks in the window | Fills and is purged regularly. Look at `PEAK_PCT`. |
 | `FLAT` | Growth is exactly 0 | Not growing. With `RESTART` = `STOP`: it grew earlier in the window and has stopped. |
 | `LOW_CONFIDENCE` | `R2` below 0.60 | The history does not follow a line well. Treat `DTF` as a rough hint. |
 | `OK` | None of the above | The forecast is usable. |
@@ -328,11 +332,17 @@ half_2(h)  = t x ( sd x SQRT(h) + h x se )
 uncertainty of the growth rate = GREATEST(slope_ci_1, slope_ci_2)
 uncertainty at 90 days         = GREATEST(half_1(90), half_2(90))
 
-DTF_WORST = FLOOR( (limit - used) / (slope + uncertainty of the growth rate) )
-ADD_GB_90 = GREATEST(0, used + slope x 90 + uncertainty at 90 days - limit)
+recent     = slope of the last 28 days (recent_days)
+fast       = recent when recent / slope >= 1.5 (accel_ratio_min)
+             and slope >= 1 MB a day (accel_slope_floor_bpd), else slope
+worst rate = GREATEST(slope + uncertainty of the growth rate, fast)
+
+DTF_WORST = FLOOR( (limit - used) / worst rate )
+ADD_GB_90 = GREATEST(0, used + slope x 90
+                        + GREATEST(uncertainty at 90 days, (fast - slope) x 90) - limit)
 ```
 
-`SXX`, `SYY`, `SXY` are Oracle's `REGR_SXX`, `REGR_SYY`, `REGR_SXY`. The factor `t` is a close approximation of the Student t value for a 95% interval.
+`SXX`, `SYY`, `SXY` are Oracle's `REGR_SXX`, `REGR_SYY`, `REGR_SXY`. The factor `t` is a close approximation of the Student t value for a 95% interval. The two models still are not one: the result is the wider of two, not a calibrated 95% bound.
 
 ## Settings
 
@@ -347,6 +357,9 @@ The defaults sit at the top of the query in the `prm` block and can be edited th
 | `abs_floor_bytes` | 100 MB | ... and larger than this |
 | `cyclic_min_cliffs` | 2 | This many purges = `CYCLIC`. Below 2 turns the grade off. |
 | `cliff_merge_days` | 1 | Cliff days at most this many days apart are one purge. 0 = every cliff day is a purge of its own. |
+| `recent_days` | 28 | Days of the recent slope (step 7) |
+| `accel_slope_floor_bpd` | 1 MB | The recent slope is compared only when the slope is at least this |
+| `accel_ratio_min` | 1.5 | Recent slope / slope at or above this = accelerating: the worst case grows at least at the recent slope |
 | `quiet_days` | 14 | Growth stopped or began = a pause of at least this many days. 0 turns step 4 off. |
 | `quiet_ratio` | 2 | ... and at least this many times the longest other pause |
 | `quiet_chance` | 0.01 | ... and less likely than this to be chance |
@@ -361,7 +374,7 @@ The defaults sit at the top of the query in the `prm` block and can be edited th
 
 - **It assumes steady growth.** A straight line cannot foresee a one-off bulk load, a new application or a planned purge.
 - **A growth stop shows after 14 quiet days, not sooner.** Until then the tablespace still has a forecast. If its growth began inside the window, that forecast uses the full recent rate.
-- **A change of rate without a pause is averaged.** A tablespace that slows from 1 GB to 100 MB per day keeps a rate between the two until the fast days leave the window.
+- **A change of rate without a pause is averaged.** A tablespace that slows from 1 GB to 100 MB per day keeps a rate between the two until the fast days leave the window. One that speeds up keeps the average as its expected rate; only the worst case follows the recent rate (step 7).
 - **A one-off load and a rare regular load look the same.** A tablespace loaded once a quarter reads `STOP` and `FLAT` between two loads, like one that will never grow again. So does any tablespace with a single growth day in the 90 days, from 14 days after it. `PCT` still warns when it is nearly full. Set `quiet_days` to 0 if you have such tablespaces.
 - **Short history, weak forecast.** With 14 to 30 days the growth rate is uncertain. `DTF_WORST` reflects that; `DTF` does not.
 - **The limit is only as real as the storage.** `LIM = LIVE` corrects a single tablespace. `DTF_SHARED` is the column that accounts for several tablespaces competing for the same disk.

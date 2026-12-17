@@ -282,10 +282,26 @@ BEGIN
     chk_close('ZIGZAG slope_bpd',       v_num,  meta_n('ZZ_SLOPE'),  0.000001);
     chk_close('ZIGZAG proj_30_bytes',   v_num2, meta_n('ZZ_P30'),    0.000001);
     chk_str  ('ZIGZAG quality', v_str, 'OK');
+    -- worst_case_model 0: the OLS band (ZZ_). Uncommitted, then reset.
+    knob('worst_case_model', 0);
     SELECT proj_30_lo, proj_30_hi INTO v_num, v_num2
       FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
-    chk_close('ZIGZAG proj_30_lo',      v_num,  meta_n('ZZ_P30_LO'), 0.000001);
-    chk_close('ZIGZAG proj_30_hi',      v_num2, meta_n('ZZ_P30_HI'), 0.000001);
+    chk_close('ZIGZAG proj_30_lo (worst_case_model 0)', v_num,  meta_n('ZZ_P30_LO'), 0.000001);
+    chk_close('ZIGZAG proj_30_hi (worst_case_model 0)', v_num2, meta_n('ZZ_P30_HI'), 0.000001);
+    SELECT days_to_full_lo, days_to_full_hi, slope_ci_bpd INTO v_num, v_num2, v_num3
+      FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
+    chk_int('ZIGZAG days_to_full_lo (worst_case_model 0)', v_num,  meta_n('ZZ_DTF_LO'));
+    chk_int('ZIGZAG days_to_full_hi (worst_case_model 0)', v_num2, meta_n('ZZ_DTF_HI'));
+    knob('worst_case_model', 1);
+    -- The default, 1: the daily-rate model is wider for a zigzag (its rates
+    -- swing by 40 MiB a day), so the band and the slope CI are its (ZZ1_).
+    SELECT proj_30_lo, proj_30_hi, slope_ci_bpd INTO v_num, v_num2, v_num3
+      FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
+    chk_close('ZIGZAG proj_30_lo',      v_num,  meta_n('ZZ1_P30_LO'), 0.000001);
+    chk_close('ZIGZAG proj_30_hi',      v_num2, meta_n('ZZ1_P30_HI'), 0.000001);
+    chk_close('ZIGZAG slope_ci_bpd (the daily-rate CI)', v_num3, meta_n('ZZ1_CI'), 0.000001);
+    chk_true ('ZIGZAG model 1 band wider than model 0',
+              meta_n('ZZ1_P30_HI') - meta_n('ZZ1_P30_LO') > meta_n('ZZ_P30_HI') - meta_n('ZZ_P30_LO'));
     -- The anchor is the last actual (an even day, +20 MiB off the line); icept
     -- is still the fitted intercept, so the fitted line still reaches the old
     -- +30 value and the gap between the two is the last day's residual.
@@ -310,8 +326,10 @@ BEGIN
     SELECT days_to_full, days_to_full_lo, days_to_full_hi INTO v_num, v_num2, v_num3
       FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
     chk_int('ZIGZAG days_to_full',    v_num,  meta_n('ZZ_DTF'));
-    chk_int('ZIGZAG days_to_full_lo', v_num2, meta_n('ZZ_DTF_LO'));
-    chk_int('ZIGZAG days_to_full_hi', v_num3, meta_n('ZZ_DTF_HI'));
+    chk_int('ZIGZAG days_to_full_lo', v_num2, meta_n('ZZ1_DTF_LO'));
+    chk_int('ZIGZAG days_to_full_hi', v_num3, meta_n('ZZ1_DTF_HI'));
+    SELECT worst_slope_bpd INTO v_num FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
+    chk_close('ZIGZAG worst_slope_bpd = slope + CI', v_num, meta_n('ZZ_SLOPE') + meta_n('ZZ1_CI'), 0.000001);
     chk_int('ZIGZAG anomaly count (TRAILING)', anom_n('TBSPC', 'FIX_ZIGZAG', 'TRAILING', 'ANY', v_dbid), 0);
 
     DBMS_OUTPUT.PUT_LINE('=== M9.4 backtest (REGR engine, pure SQL) ===');
@@ -679,6 +697,11 @@ BEGIN
         SELECT slope_method, slope_bpd INTO v_str, v_num
           FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_SPIKE';
         chk_str  ('SPIKE slope_method with knob=1', v_str, 'THEILSEN');
+        -- The worst case is never later than the expected case, even where
+        -- the Theil-Sen line is steeper than OLS + its CI.
+        SELECT COUNT(*) INTO v_n FROM capf_tbspc_forecast
+          WHERE days_to_full_lo > days_to_full OR worst_slope_bpd < slope_bpd;
+        chk_int  ('THEILSEN rows whose worst case is later than the expected one', v_n, 0);
         chk_close('SPIKE slope_bpd with knob=1 (robust 5 MiB/day)',
                   v_num, meta_n('SPIKE_RATE'), 0.01);
         SELECT days_to_full INTO v_num2
@@ -777,22 +800,23 @@ BEGIN
     chk_int('CYCLIC cycle_n = its cliffs (one-day purges)', v_n, meta_n('CYC0_N'));
     chk_int('CYCLIC cycle_days', v_num, meta_n('CYC0_DAYS'));
     -- cliff_merge_days = 0: every cliff day is an event again. Two cliffs one
-    -- day apart, so CYCLIC, no reset, no full date. Uncommitted, then reset.
+    -- day apart are two events, but they leave two cycle peaks, under the 3
+    -- that CYCLIC needs: the latest cliff day resets the window, as under the
+    -- default. Uncommitted, then reset.
     SAVEPOINT u05_merge;
     BEGIN
         knob('cliff_merge_days', 0);
         SELECT quality, reset_day, train_n, cycle_n, cycle_days, cycle_peak_bytes,
-               days_to_full, days_to_full_lo
+               days_to_full, last_peak_bytes
           INTO v_str, d_reset, v_n, v_num, v_num2, v_num3, v_r2, n_aux
           FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_PURGE2';
-        chk_str ('cliff_merge_days = 0: PURGE2 quality', v_str, 'CYCLIC');
-        chk_true('cliff_merge_days = 0: PURGE2 reset_day IS NULL', d_reset IS NULL);
-        chk_int ('cliff_merge_days = 0: PURGE2 train_n (the whole window)', v_n, 90);
+        chk_str ('cliff_merge_days = 0: PURGE2 quality (two peaks, not CYCLIC)', v_str, 'OK');
+        chk_int ('cliff_merge_days = 0: PURGE2 reset_day - the second cliff day', d_reset - meta_d('PURGE2_DAY'), 0);
+        chk_int ('cliff_merge_days = 0: PURGE2 train_n (the days from the second cliff day)', v_n, meta_n('PURGE2_TRAIN_N'));
         chk_int ('cliff_merge_days = 0: PURGE2 cycle_n', v_num, 2);
-        chk_int ('cliff_merge_days = 0: PURGE2 cycle_days', v_num2, 1);
-        chk_int ('cliff_merge_days = 0: PURGE2 cycle_peak_bytes (the day before the purge)',
-                 v_num3, meta_n('PURGE2_PEAK'));
-        chk_true('cliff_merge_days = 0: PURGE2 days_to_full / _lo NULL', v_r2 IS NULL AND n_aux IS NULL);
+        chk_true('cliff_merge_days = 0: PURGE2 cycle_days / cycle_peak_bytes / last_peak_bytes NULL',
+                 v_num2 IS NULL AND v_num3 IS NULL AND n_aux IS NULL);
+        chk_int ('cliff_merge_days = 0: PURGE2 days_to_full off the post-purge line', v_r2, meta_n('PURGE2_DTF'));
         SELECT quality, reset_day INTO v_str, d_reset
           FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_PURGE';
         chk_str ('cliff_merge_days = 0: PURGE quality unchanged', v_str, 'OK');
@@ -920,6 +944,36 @@ BEGIN
         chk_close('quiet_days = 0: STARTED r2', v_num2, meta_n('STARTED_Q0_R2'), 0.000001);
         chk_str  ('quiet_days = 0: STARTED quality', v_str2, 'LOW_CONFIDENCE');
         chk_int  ('quiet_days = 0: STARTED days_to_full', v_num3, meta_n('STARTED_Q0_DTF'));
+        -- Accelerating (accel_ratio_min): the last recent_days days climb at
+        -- STARTED_Q0_RECENT, 5 x the window's slope, so the worst case grows
+        -- at least that fast. Slope + CI alone would allow 690 days (856
+        -- with the OLS CI of worst_case_model 0).
+        SELECT accel_ratio, recent_slope_bpd, worst_slope_bpd, days_to_full_lo
+          INTO v_num, v_num2, v_num3, v_r2
+          FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_STARTED';
+        chk_close('quiet_days = 0: STARTED recent_slope_bpd', v_num2, meta_n('STARTED_Q0_RECENT'), 0.000001);
+        chk_close('quiet_days = 0: STARTED accel_ratio', v_num,
+                  meta_n('STARTED_Q0_RECENT') / meta_n('STARTED_Q0_SLOPE'), 0.000001);
+        chk_close('quiet_days = 0: STARTED worst_slope_bpd = the recent slope', v_num3, meta_n('STARTED_Q0_RECENT'), 0.000001);
+        chk_int  ('quiet_days = 0: STARTED days_to_full_lo at the recent slope', v_r2, meta_n('STARTED_Q0_LO_ACC'));
+        knob('accel_ratio_min', 10);
+        SELECT days_to_full_lo INTO v_n FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_STARTED';
+        chk_int  ('accel_ratio_min = 10: STARTED days_to_full_lo (slope + the daily-rate CI)', v_n, meta_n('STARTED_Q0_LO_M1'));
+        knob('worst_case_model', 0);
+        SELECT days_to_full_lo INTO v_n FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_STARTED';
+        chk_int  ('accel_ratio_min = 10, worst_case_model 0: STARTED days_to_full_lo (slope + OLS CI)', v_n, meta_n('STARTED_Q0_LO_M0'));
+        knob('worst_case_model', 1);
+        knob('accel_ratio_min', 1.5);
+        -- The sizing ask follows the recent line: against a 4000 MiB ceiling
+        -- it is short at +180 days, not at +90.
+        INSERT INTO cap_tbspc_override (dbid, con_dbid, tablespace_name, limit_bytes, exclude_flag, note)
+        VALUES (v_dbid, v_dbid, 'FIX_STARTED', 4000 * 1048576, 'N', 'run_test accel probe');
+        SELECT need_gib_180, need_gib_90 INTO v_num, v_num2
+          FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_STARTED';
+        chk_close('quiet_days = 0, ceiling 4000 MiB: STARTED need_gib_180 (cur + recent x 180)', v_num,
+                  meta_n('STARTED_Q0_NEED180_4000'), 0.000001);
+        chk_int  ('quiet_days = 0, ceiling 4000 MiB: STARTED need_gib_90', v_num2, 0);
+        DELETE FROM cap_tbspc_override WHERE note = 'run_test accel probe';
         SELECT COUNT(CASE WHEN restart_reason IN ('STOP', 'START') THEN 1 END),
                COUNT(CASE WHEN restart_reason = 'PURGE' THEN 1 END)
           INTO v_n, v_num FROM capf_tbspc_forecast;
@@ -1101,8 +1155,9 @@ BEGIN
         SELECT COUNT(*) INTO v_n FROM capf_tbspc_forecast WHERE dbid = v_dbid AND is_current = 'Y';
         chk_int ('n_tbspc = the current tablespaces', k_nts, v_n);
         SELECT COUNT(*) INTO v_n FROM capf_tbspc_forecast
-          WHERE dbid = v_dbid AND is_current = 'Y' AND quality <> 'CYCLIC' AND slope_bpd > 0;
-        chk_int ('n_growing = current, not CYCLIC, slope > 0', k_ngr, v_n);
+          WHERE dbid = v_dbid AND is_current = 'Y' AND quality NOT IN ('CYCLIC', 'INSUFFICIENT_HISTORY')
+            AND slope_bpd > 0;
+        chk_int ('n_growing = current, not CYCLIC or INSUFFICIENT_HISTORY, slope > 0', k_ngr, v_n);
         chk_true('disk fills after dtf_warn (got ' || k_dtf || '): no DISK_FULL as loaded',
                  k_dtf > 90 AND k_sev = 'OK' AND k_raw = 'OK' AND k_msg IS NULL AND k_gate IS NULL);
         chk_true('disk_dtf_worst <= disk_dtf (got ' || k_dtfw || ')', k_dtfw <= k_dtf);
@@ -1240,6 +1295,28 @@ BEGIN
             chk_int ('1408 MiB: DISK_FULL con_dbid = dbid', n_aux, v_dbid);
             chk_str ('1408 MiB: DISK_FULL state_key', k_msg, 'DISK_FULL|' || v_dbid || '|' || v_dbid || '|DISK:/u02|-');
             chk_int ('1408 MiB: DISK_FULL day_dt = newest day', d_rsd - meta_last_day, 0);
+
+            -- FIX_LINEAR with its last 10 days only: INSUFFICIENT_HISTORY,
+            -- it takes nothing. The disk gives 26 MiB/day to day 20 (520
+            -- MiB), then 16: full on day 20 + (1408 - 520) / 16 = 75.5.
+            -- LINEAR's own row still meets that day (its files are full on
+            -- day 10.5).
+            SAVEPOINT u3a_insuff;
+            DELETE FROM cap_fixture_tbspc_usage
+             WHERE dbid = v_dbid AND tablespace_id = 10
+               AND snap_id < (SELECT MAX(snap_id) - 18 FROM cap_fixture_tbspc_usage
+                              WHERE dbid = v_dbid AND tablespace_id = 10);
+            load;
+            chk_str ('LINEAR, 10 days: quality', t('FIX_LINEAR').quality, 'INSUFFICIENT_HISTORY');
+            chk_true('LINEAR, 10 days: takes nothing (grow_bpd NULL), 2 growing (got ' || k_ngr || ')',
+                     t('FIX_LINEAR').grow IS NULL AND k_ngr = 2 AND k_nok = 2);
+            chk_close('LINEAR, 10 days: grow_mb = 10 + 16', k_grow, 26, 0.000000001);
+            chk_int ('LINEAR, 10 days: disk_dtf = FLOOR(20 + (1408 - 520) / 16) = FLOOR(75.5)', k_dtf, 75);
+            chk_int ('LINEAR, 10 days: STARTED dtf_shared', t('FIX_STARTED').dtf_sh, 75);
+            chk_close('LINEAR, 10 days: takes 200 + 1208 MiB = the free space', k_take, 1408 * c_mib, 0.000000001);
+            chk_int ('LINEAR, 10 days: LINEAR dtf_shared (its own forecast, stuck on the disk day)', t('FIX_LINEAR').dtf_sh, 75);
+            ROLLBACK TO SAVEPOINT u3a_insuff;
+            load;
 
             -- 758 MiB: 615 by day 20, then 26 MiB/day for 5.5 days. CRIT.
             free_mib(758);
@@ -1567,6 +1644,61 @@ BEGIN
         END;
         UPDATE cap_config SET cfg_value = cfg_default WHERE cfg_name = 'cyclic_min_cliffs';
         COMMIT;
+    END;
+
+    DBMS_OUTPUT.PUT_LINE('=== CYCLIC needs 3 cycle peaks; its message prints the last one ===');
+    DECLARE
+        v_lpk NUMBER; v_pp NUMBER; v_blk NUMBER; v_rd DATE; v_dtf NUMBER; v_msg VARCHAR2(4000);
+    BEGIN
+        SELECT last_peak_bytes INTO v_lpk FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC';
+        chk_int('CYCLIC last_peak_bytes', v_lpk, meta_n('CYC0_LPK'));
+        SELECT last_peak_bytes INTO v_lpk FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC_UP';
+        chk_int('CYCLIC_UP last_peak_bytes', v_lpk, meta_n('CYC1_LPK'));
+        SELECT COUNT(*) INTO v_n FROM capf_tbspc_forecast
+          WHERE quality <> 'CYCLIC' AND last_peak_bytes IS NOT NULL;
+        chk_int('last_peak_bytes NULL off CYCLIC rows', v_n, 0);
+        SAVEPOINT u3a_cyc;
+        BEGIN
+            -- A window that begins on a cliff day holds three cliffs, but the
+            -- first closes no peak inside it: two peaks, so the latest cliff
+            -- resets the window. One day more and the first peak is in.
+            knob('train_days', meta_n('CYC0_LEGACY_N') + 60);
+            SELECT quality, reset_day, train_n, days_to_full INTO v_str, v_rd, v_n, v_dtf
+              FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC';
+            chk_str('train_days ' || (meta_n('CYC0_LEGACY_N') + 60) || ': FIX_CYCLIC quality (two peaks)', v_str, 'OK');
+            chk_int('train_days ' || (meta_n('CYC0_LEGACY_N') + 60) || ': FIX_CYCLIC reset_day = the last cliff',
+                    v_rd - meta_d('CYC0_LAST_CLIFF'), 0);
+            chk_int('train_days ' || (meta_n('CYC0_LEGACY_N') + 60) || ': FIX_CYCLIC train_n', v_n, meta_n('CYC0_LEGACY_N'));
+            chk_int('train_days ' || (meta_n('CYC0_LEGACY_N') + 60) || ': FIX_CYCLIC days_to_full', v_dtf, meta_n('CYC0_LEGACY_DTF'));
+            knob('train_days', meta_n('CYC0_LEGACY_N') + 61);
+            SELECT quality, reset_day INTO v_str, v_rd FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC';
+            chk_true('train_days ' || (meta_n('CYC0_LEGACY_N') + 61) || ': FIX_CYCLIC CYCLIC, no reset (three peaks)',
+                     v_str = 'CYCLIC' AND v_rd IS NULL);
+            knob('train_days', 90);
+            -- The cycle in progress 5 GiB above the last completed peak: the
+            -- window maximum is that day, but the peak line and the message
+            -- stay on the last completed peak.
+            v_blk := meta_n('CYC1_LPK') / 8192 + 5 * 131072;
+            UPDATE cap_fixture_tbspc_usage SET tablespace_usedsize = v_blk, tablespace_size = v_blk
+             WHERE dbid = v_dbid AND tablespace_id = 23
+               AND snap_id = (SELECT MAX(snap_id) FROM cap_fixture_tbspc_usage
+                              WHERE dbid = v_dbid AND tablespace_id = 23);
+            SELECT quality, cycle_peak_pct, last_peak_bytes, days_to_full INTO v_str, v_pp, v_lpk, v_dtf
+              FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC_UP';
+            chk_str ('CYCLIC_UP, cycle above its last peak: quality', v_str, 'CYCLIC');
+            chk_true('CYCLIC_UP, cycle above its last peak: cycle_peak_pct (' || v_pp || ') above the last peak''s',
+                     v_pp > meta_n('CYC1_LPCT'));
+            chk_int ('CYCLIC_UP, cycle above its last peak: last_peak_bytes', v_lpk, meta_n('CYC1_LPK'));
+            chk_int ('CYCLIC_UP, cycle above its last peak: days_to_full off the peak line', v_dtf, meta_n('CYC1_DTF'));
+            SELECT MAX(message) INTO v_msg FROM capr_severity
+             WHERE dbid = v_dbid AND kind = 'TBSPC_FULL' AND series_key = 'FIX_CYCLIC_UP';
+            chk_true('CYCLIC_UP TBSPC_FULL message prints the last peak, '
+                     || TO_CHAR(meta_n('CYC1_LPCT'), 'FM990.0') || '% (got ' || SUBSTR(v_msg, 1, 200) || ')',
+                     INSTR(v_msg, '(last peak ' || TO_CHAR(meta_n('CYC1_LPCT'), 'FM990.0') || '% of the limit)') > 0);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u3a_cyc; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u3a_cyc;
     END;
 
     DBMS_OUTPUT.PUT_LINE('=== DRIFT estimator (slope_method = 2) ===');
@@ -6878,12 +7010,24 @@ BEGIN
     UPDATE cap_config SET cfg_value = 2 WHERE cfg_name = 'cpu_deseason';
     SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'cpu_deseason';
     chk_str('CAP_CFG_CHECK cpu_deseason = 2', v_str, 'BAD');
+    SELECT COUNT(*) INTO v_n FROM cap_config
+      WHERE (cfg_name = 'worst_case_model' AND cfg_value = 1 AND cfg_default = 1)
+         OR (cfg_name = 'accel_ratio_min'  AND cfg_value = 1.5 AND cfg_default = 1.5);
+    chk_int('knobs worst_case_model 1 / accel_ratio_min 1.5', v_n, 2);
+    UPDATE cap_config SET cfg_value = 2 WHERE cfg_name = 'worst_case_model';
+    SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'worst_case_model';
+    chk_str('CAP_CFG_CHECK worst_case_model = 2', v_str, 'BAD');
+    UPDATE cap_config SET cfg_value = 0.9 WHERE cfg_name = 'accel_ratio_min';
+    SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'accel_ratio_min';
+    chk_str('CAP_CFG_CHECK accel_ratio_min = 0.9', v_str, 'BAD');
     UPDATE cap_config SET cfg_value = cfg_default
-     WHERE cfg_name IN ('cyclic_min_cliffs', 'slope_method', 'cpu_quality_gate', 'cpu_deseason');
+     WHERE cfg_name IN ('cyclic_min_cliffs', 'slope_method', 'cpu_quality_gate', 'cpu_deseason',
+                        'worst_case_model', 'accel_ratio_min');
     COMMIT;
     SELECT COUNT(*) INTO v_n FROM cap_cfg_check
-      WHERE knob IN ('cyclic_min_cliffs', 'slope_method', 'cpu_quality_gate', 'cpu_deseason') AND status = 'OK';
-    chk_int('new knobs OK after reset', v_n, 4);
+      WHERE knob IN ('cyclic_min_cliffs', 'slope_method', 'cpu_quality_gate', 'cpu_deseason',
+                     'worst_case_model', 'accel_ratio_min') AND status = 'OK';
+    chk_int('new knobs OK after reset', v_n, 6);
     -- Zero must not raise ORA-01476 in the views, and the rules grade it.
     UPDATE cap_config SET cfg_value = 0 WHERE cfg_name = 'mad_k';
     SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'mad_k';

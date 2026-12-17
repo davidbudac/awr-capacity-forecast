@@ -1300,7 +1300,7 @@ BEGIN
     ELSIF t_act.COUNT = 0 THEN
       p('<p class="quiet">Nothing to do. Every forecast stays clear of its limit for at least ' || fx0(dtf_warn) || ' days.</p>');
     ELSE
-      p('<p class="sub">Each item has a worst-case date, taken from the upper 95% band of its forecast.</p>');
+      p('<p class="sub">Each item has a worst-case date, taken from the high edge of the forecast band (for a tablespace the wider of the regression band and the daily-rate model).</p>');
       p('<ol class="todo">');
       FOR j IN 1 .. LEAST(t_act.COUNT, top_n) LOOP
         p('<li class="' || LOWER(t_act(j).sev) || '"><span class="by">' || when_txt(j) || '</span><p>' || t_act(j).sent

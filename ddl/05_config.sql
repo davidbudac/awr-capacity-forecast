@@ -111,6 +111,8 @@ USING (
     UNION ALL SELECT 'backtest_holdout_days',28,        'Holdout window (days) CAPF_BACKTEST fits before and scores against; <=30 lets ESM cover it on 19c.'    FROM dual
     UNION ALL SELECT 'report_min_gb',         1,        'Report sections 2/6a print a tablespace only if it is growing, near-full, or at least this many GiB used.' FROM dual
     UNION ALL SELECT 'accel_slope_floor_bpd', 1048576,  'Minimum |slope| (bytes/day, default 1 MiB) before accel_ratio is computed; below it a near-flat series gets NULL.' FROM dual
+    UNION ALL SELECT 'accel_ratio_min',        1.5,      'A tablespace whose accel_ratio is at or above this is accelerating: its worst case grows at least at the recent_days slope (days_to_full_lo, add_by_day, need_gib_*, the shared disk worst case).' FROM dual
+    UNION ALL SELECT 'worst_case_model',        1,        'Tablespace worst case and bands under slope_method 0 / 1: 0 = the OLS band and slope CI, 1 = the wider of those and the daily-rate (DRIFT) error model around the chosen slope.' FROM dual
     UNION ALL SELECT 'slope_method',           0,        'Slope estimator for the CAPF_* fits. NUMERIC ENCODING: 0 = OLS (REGR_SLOPE, default), 1 = THEILSEN (median pairwise slope), 2 = DRIFT (median day-over-day rate, random-walk bands).' FROM dual
     UNION ALL SELECT 'reset_on_shrink',        1,        'M9.3: 1 = restart a tablespace training window at the most recent large negative used_bytes step (post-purge fit); 0 = fit across the cliff.' FROM dual
     UNION ALL SELECT 'shrink_mad_k',           6,        'M9.3 MAD multiplier: a daily delta below -GREATEST(k*MAD_sigma of the window deltas, abs_floor_bytes) is a shrink change-point.' FROM dual
@@ -239,6 +241,8 @@ SELECT MAX(CASE WHEN cfg_name = 'train_days'             THEN cfg_value END) AS 
        MAX(CASE WHEN cfg_name = 'backtest_holdout_days'  THEN cfg_value END) AS backtest_holdout_days,
        MAX(CASE WHEN cfg_name = 'report_min_gb'          THEN cfg_value END) AS report_min_gb,
        MAX(CASE WHEN cfg_name = 'accel_slope_floor_bpd'  THEN cfg_value END) AS accel_slope_floor_bpd,
+       MAX(CASE WHEN cfg_name = 'accel_ratio_min'        THEN cfg_value END) AS accel_ratio_min,
+       MAX(CASE WHEN cfg_name = 'worst_case_model'       THEN cfg_value END) AS worst_case_model,
        MAX(CASE WHEN cfg_name = 'slope_method'           THEN cfg_value END) AS slope_method,
        MAX(CASE WHEN cfg_name = 'reset_on_shrink'        THEN cfg_value END) AS reset_on_shrink,
        MAX(CASE WHEN cfg_name = 'shrink_mad_k'           THEN cfg_value END) AS shrink_mad_k,
@@ -362,7 +366,8 @@ WITH u AS (
                weekly_min_hist, esm_prediction_step, esm_tbspc_model,
                esm_select_by_backtest, nearfull_warn_pct, nearfull_crit_pct,
                peak_hour_from, peak_hour_to, cpu_sat_on_p95, backtest_holdout_days,
-               report_min_gb, accel_slope_floor_bpd, slope_method, reset_on_shrink,
+               report_min_gb, accel_slope_floor_bpd, accel_ratio_min, worst_case_model,
+               slope_method, reset_on_shrink,
                shrink_mad_k, cpu_gap_hours, shift_days, shift_baseline_days,
                shift_min_pct, series_sat_pct, esm_max_age_days, esm_auto_tie_pct,
                complete_day_pct, stale_days, cyclic_min_cliffs, cliff_merge_days,
@@ -422,6 +427,10 @@ WITH u AS (
                         THEN 'must be > 0: the anomaly threshold is mad_k x sigma'
                    WHEN u.knob = 'accel_slope_floor_bpd' AND u.value < 0
                         THEN 'must be >= 0'
+                   WHEN u.knob = 'accel_ratio_min'     AND u.value < 1
+                        THEN 'must be >= 1: accel_ratio = recent slope / window slope'
+                   WHEN u.knob = 'worst_case_model'    AND u.value NOT IN (0, 1)
+                        THEN 'must be 0 (OLS band) or 1 (the wider of OLS and the daily-rate model)'
                    WHEN u.knob IN ('alert_modes_tbspc', 'alert_modes_cpu', 'alert_modes_series')
                         AND (u.value <> TRUNC(u.value) OR u.value NOT BETWEEN 0 AND 7)
                         THEN 'must be a bitmask 0..7: 1=TRAILING 2=SAME_DOW 4=HOUR_OF_WEEK'

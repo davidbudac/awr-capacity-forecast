@@ -26,14 +26,15 @@ PROMPT     low-q / short = the fit is not OK, cyclic = a purge cycle judged on i
 PROMPT     stale = no longer reported (is_current N), lim<used = the limit is already under
 PROMPT     the usage (1b pages it). ACCEL>1.5 = growth accelerating. Trust the estimate per
 PROMPT     QUALITY (only OK is reliable).
-PROMPT     WORST/BEST: days-to-full range from the 95% CI on the growth slope
-PROMPT     (WORST = plausibly fastest fill; BEST empty = might never fill).
+PROMPT     WORST/BEST: days-to-full range from the CI on the growth slope, the wider
+PROMPT     of the regression and the daily-rate model (WORST = plausibly fastest fill,
+PROMPT     at least the recent rate when accelerating. BEST empty = might never fill).
 PROMPT     CYCLIC = a recurring purge cycle (CYC_D days apart), ranked after the rows with a
 PROMPT     DAYS_FULL when it has none, and judged on its peaks: PEAK% = highest fill in the
 PROMPT     window, DAYS_FULL = when the peak line reaches the limit (empty when the peaks
 PROMPT     do not grow).
-PROMPT     NEED_90_GIB = space to add so the worst case (upper 95% band) stays under the
-PROMPT     limit for 90 days. ADD_BY = the worst-case fill date (last day + WORST).
+PROMPT     NEED_90_GIB = space to add so the worst case (the band's high edge) stays under
+PROMPT     the limit for 90 days. ADD_BY = the worst-case fill date (last day + WORST).
 PROMPT     RESTART = why the fit uses less than the whole window: PURGE (since a purge
 PROMPT     cliff), START (since growth began). Section 2 lists the stopped ones (STOP).
 

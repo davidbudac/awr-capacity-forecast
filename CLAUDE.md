@@ -28,11 +28,16 @@ for making changes safely.
   `standalone/` is outside the suite and its seam: one SELECT over
   `DBA_HIST_*` for a database with nothing installed, re-deriving the Tier 1
   tablespace fit with the knob defaults inlined. Mirror a change to the
-  ddl/20 / ddl/30 tablespace fit there. Its two deliberate departures: the
+  ddl/20 / ddl/30 tablespace fit there. Its one deliberate departure: the
   limit is `LEAST(AWR limit, live CDB_TABLESPACE_USAGE_METRICS ceiling)`
-  (`LIM LIVE`), and `dtf_worst` / `add_gb_90` use the wider of the OLS and
-  DRIFT error models around the OLS slope (the median rate is 0 for most
-  real tablespaces, so the slope is never DRIFT's). `dtf_shared`
+  (`LIM LIVE`). `dtf_worst` / `add_gb_90` are the suite's worst case at its
+  defaults: `worst_case_model` 1 (the wider of the OLS and DRIFT error
+  models around the OLS slope; the median rate is 0 for most real
+  tablespaces, so the slope is never DRIFT's) and the acceleration rule
+  (`recent_days`, `accel_slope_floor_bpd`, `accel_ratio_min` in `prm`: an
+  accelerating tablespace's worst case grows at least at its recent slope).
+  An INSUFFICIENT_HISTORY tablespace takes nothing from the shared disk in
+  both. `dtf_shared`
   / `dtf_shared_worst` / `limit_shared_gb` / `disk_dtf` forecast every tablespace against one shared disk (free
   space derived from the `LIVE` caps or `prm.disk_free_gb`: the view's
   ceiling is `LEAST(sum of maxbytes, allocated + device free)` per tablespace
@@ -69,8 +74,9 @@ for making changes safely.
   `dtf_shared_worst` is above `alert_dtf` (or absent: not growing), then
   WATCH. The forecast holds a tablespace back only at quality OK or FLAT:
   any other quality (LOW_CONFIDENCE, INSUFFICIENT_HISTORY, CYCLIC) is CRIT
-  from `alert_pct`.
-  `alerts_only` 1 by default.
+  from `alert_pct`, and so is every row when the newest AWR day is more than
+  `stale_days` before `as_of` (`prm`, NULL = SYSDATE; the lever edits it to
+  the fixture's day). `alerts_only` 1 by default.
 - **Every seam source read carries the session scope (M24.11).** Each
   `FROM dba_hist_x` / `cap_fixture_x` in repository/seam.sql and ddl/12 (and
   ddl/13, generated) keeps `dbid = NVL(<the CAP_SCOPE expression, inline>, dbid)`:
@@ -811,18 +817,25 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   the view and the assertions together.
 - **Projections are anchored at today:** `proj_h = cur_value + slope x h`
   (CPU: `anchor_value`, the median of the last `shift_days` complete days),
-  bands = the OLS half-widths around that anchor, so +30 and days_to_full
-  agree. TBSPC days_to_full / _lo / _hi clamp at 0 and `limit_below_used`
+  bands = the OLS half-widths around that anchor (TBSPC under
+  `worst_case_model` 1: the wider of those and the DRIFT ones), so +30 and
+  days_to_full agree. TBSPC `worst_slope_bpd` is the rate behind
+  days_to_full_lo / add_by_day: slope + CI, never below the slope, and at
+  least `recent_slope_bpd` when `accel_ratio` >= `accel_ratio_min`
+  (need_gib_h is raised to that line too). TBSPC days_to_full / _lo / _hi clamp at 0 and `limit_below_used`
   flags a ceiling under usage. Every `days_to_full` / `days_to_sat` /
   `days_to_limit` (and `_lo` / `_hi`, and `add_by_day`) reads NULL when
   `last_day + days` would pass 9999-12-31: a near-zero slope under a large
   headroom made `add_by_day` raise ORA-01841 and fail `cap_results.refresh`
   (found by the M24.10 scale data). Every CAPF view carries `newest_day` /
   `is_current` (`stale_days` 3); forecast alert kinds and `CPU_SHIFT` need `is_current = 'Y'` (`CAPA_CPU_SHIFT` carries `newest_day` / `is_current` per dbid and reads complete, non-gap days only).
-- **CYCLIC:** `cyclic_min_cliffs` (2) or more M9.3 shrink cliffs in the
-  training window grade a tablespace CYCLIC instead of resetting; it is judged
-  on its per-cycle peaks (`cycle_peak_pct`, `peak_slope_bpd`), and TBSPC_FULL
-  fires only when the peak line reaches the ceiling inside `dtf_warn`.
+- **CYCLIC:** `cyclic_min_cliffs` (2) or more M9.3 shrink cliffs AND 3 cycle
+  peaks (a cliff on the window's first day closes none) in the training
+  window grade a tablespace CYCLIC instead of resetting; with fewer peaks the
+  latest cliff resets the window. It is judged on its per-cycle peaks
+  (`cycle_peak_pct`, `peak_slope_bpd`, anchored at `last_peak_bytes`, which
+  the TBSPC_FULL message prints), and TBSPC_FULL fires only when the peak
+  line reaches the ceiling inside `dtf_warn`.
 - **CPU gate (M18.2):** `cpu_quality_gate` 1 grades a CPU fit OK when |slope| >
   slope CI (`slope_sig`), and `cpu_deseason` 1 subtracts the weekday /
   weekend mean first (`deseasoned`); both default on. `hot_now` = the recent
@@ -996,10 +1009,11 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   `ALLOCATED` limit says nothing about the disk), else `NONE`. Fresh =
   `TRUNC(collected_at) >= newest_day - stale_days`.
 - **Rates.** E = `slope_bpd` when > 0 and the window is not CYCLIC
-  (`cycle_peak_bytes IS NULL`), at any quality. W = `GREATEST(E, ci_slope +
-  slope_ci_bpd)`, `ci_slope` = the OLS slope (DRIFT: the drift), the rate
-  behind `days_to_full_lo`. Only `is_current = 'Y'` rows take part; the
-  shared columns of the others are NULL.
+  (`cycle_peak_bytes IS NULL`), at any quality but INSUFFICIENT_HISTORY
+  (it takes nothing: `grow_bpd` NULL, its own shared columns stay). W =
+  `GREATEST(E, worst_slope_bpd)`, ddl/30's rate behind `days_to_full_lo`.
+  Only `is_current = 'Y'` rows take part; the shared columns of the others
+  are NULL.
 - **DISK_FULL** judges `disk_dtf` (expected case) against `dtf_warn` /
   `dtf_crit` and needs one growing tablespace at quality OK (`gated_by`
   `NO OK FIT`). `series_key` `DISK:<disk_name>`, `con_dbid = dbid`, so a
@@ -1213,12 +1227,13 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   creates views named `DBA_HIST_*` / `CDB_TABLESPACE_USAGE_METRICS` in
   CURRENT_SCHEMA over designed series (`SA_TS` / `SA_DAY`; it refuses an
   Oracle-maintained schema and qualifies every DDL with the schema).
-  `SA_CTX (world, asof_i)` picks what they show: world W1 the growth shapes,
+  `SA_CTX (world, asof_i, clock_i)` picks what they show: world W1 the growth shapes,
   W2 one shared disk, W3 the monitoring rule, and "today" as a day index
-  (the queries take today from the newest snapshot, never SYSDATE). The
+  (the queries take today from the newest snapshot, never SYSDATE; the
+  monitor's stale-AWR clock is `clock_i`, else `asof_i`). The
   script cuts each file's SELECT into a view at test time (`SA_CAP_V`,
-  `SA_MON_V`, plus three with one `prm` knob edited by sed), so the shipped
-  text runs. `test/standalone_test.sql` asserts closed forms and prints
+  `SA_MON_V`, plus three with one `prm` knob edited by sed; both monitor
+  views get `as_of` edited to read `SA_CTX`), so the shipped text runs. `test/standalone_test.sql` asserts closed forms and prints
   `RESULT:`. The script also diffs the `db` .. `res` chain of the two files
   and runs both as they are against the fixture. Design every days-to-full
   quotient with a fraction (x.5): an exact integer flips with the last

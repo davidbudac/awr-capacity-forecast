@@ -6,15 +6,15 @@
 -- changes nothing. It is the suite's Tier 1 tablespace forecast (ddl/20
 -- CAPD_TBSPC_DAILY + ddl/30 CAPF_TBSPC_FORECAST, slope_method 0) cut down
 -- to one SELECT, with its defaults inlined in the prm CTE instead of
--- CAP_CONFIG. No ML, no CAP_TBSPC_OVERRIDE, no anomaly scoring. Three
--- things differ from the suite: the limit takes the live ceiling when that
--- is lower, the worst case takes the wider of two error models, and every
--- tablespace is also forecast against the one disk they share (all below).
--- The purge and STOP / START restarts are the suite's.
+-- CAP_CONFIG. No ML, no CAP_TBSPC_OVERRIDE, no anomaly scoring. One thing
+-- differs from the suite: the limit takes the live ceiling when that is
+-- lower (below). The purge and STOP / START restarts, the worst case and
+-- the shared disk are the suite's at its default knobs.
 --
 -- One row per (container, permanent tablespace) still sampled by AWR:
---   used / limit / pct    newest day's sample. limit = autoextend maxsize
---                         (LIM AUTO) or the allocated size (LIM ALLOC), or
+--   used / limit / pct    newest day's sample. limit = autoextend maxsize,
+--                         or the allocated size when that is larger (LIM
+--                         AUTO), or the allocated size (LIM ALLOC), or
 --                         the live ceiling when that is lower (LIM LIVE):
 --                         CDB_TABLESPACE_USAGE_METRICS caps autoextend by
 --                         the free space of the filesystem / ASM diskgroup
@@ -30,9 +30,8 @@
 --                         (growth began inside the window). All below.
 --   gb_30 / gb_90         used projected 30 / 90 days ahead from today
 --   dtf / dtf_worst       days until used reaches the limit at the fitted
---                         rate / at the top of its 95% CI (worst case,
---                         below). Empty = not growing, or more than 100
---                         years away.
+--                         rate / at the worst-case rate (below). Empty =
+--                         not growing, or more than 100 years away.
 --   dtf_shared            days until the tablespace is stuck when all
 --                         tablespaces grow on one shared disk: its own
 --                         limit, or the first day it has to extend after
@@ -43,14 +42,15 @@
 --                         A tablespace that is not growing keeps the
 --                         size it has allocated. Equal to limit_gb when
 --                         the disk does not fill or disk_free_gb is empty.
---   dtf_shared_worst      dtf_shared when every tablespace grows at the
---                         top of its 95% CI at once (below). Empty = not
+--   dtf_shared_worst      dtf_shared when every tablespace grows at its
+--                         worst-case rate at once (below). Empty = not
 --                         growing, or too few days for a CI.
 --   full_by               newest day + dtf_worst (the worst-case fill date)
---   add_gb_90             space to add so the high edge of the 95% band
---                         stays under the limit through +90 days
+--   add_gb_90             space to add so the worst case's high edge stays
+--                         under the limit through +90 days
 --   quality               INSUFFICIENT_HISTORY (< min_train_days days),
---                         CYCLIC (>= 2 purges, judged on peak_pct only),
+--                         CYCLIC (>= 2 purges and 3 cycle peaks, judged
+--                         on peak_pct only),
 --                         FLAT, LOW_CONFIDENCE (R^2 < r2_gate), OK
 --   status / why          CRIT / WARN from pct used (any quality) or from
 --                         dtf_shared (quality OK only), else OK. why reads
@@ -66,7 +66,9 @@
 -- of the window's deltas, abs_floor_bytes). Cliff days at most
 -- cliff_merge_days days apart are one purge (1 = adjacent days: a purge
 -- that ran past midnight). One purge restarts the fit at its last cliff
--- day.
+-- day. cyclic_min_cliffs purges are CYCLIC when the window holds 3 cycle
+-- peaks (the maximum before each purge: one per purge, less one when the
+-- window begins on a purge). With fewer, the latest purge restarts the fit.
 --
 -- Growth that stopped or began (restart STOP / START): one line through
 -- the whole window is wrong when the tablespace grew in only a part of it.
@@ -99,16 +101,25 @@
 --          sd of the rates, se = sd / SQRT(rates), t ~ 1.96 + 2.4/(rates-1),
 --          slope CI = t x se, half-width at h = t x (sd x SQRT(h) + h x se).
 -- used is a cumulative level, so its OLS residuals are autocorrelated and
--- the OLS model alone is too narrow. The suite uses OLS under slope_method
--- 0, so dtf_worst here is never later than the suite's days_to_full_lo.
--- The slope stays OLS: a tablespace grows an extent at a time, and the
--- median daily rate DRIFT fits is 0 for most real series.
+-- the OLS model alone is too narrow. Neither is a calibrated 95% interval:
+-- read the worst case as the regression band or the daily-rate model,
+-- whichever is wider. The worst-case rate is mb_day + the wider slope CI,
+-- and for an accelerating tablespace (the slope of the last recent_days
+-- days at least accel_ratio_min times mb_day, mb_day at least
+-- accel_slope_floor_bpd) at least that recent slope: an accelerating
+-- tablespace is never given more time than its recent rate leaves.
+-- add_gb_90 takes the high edge likewise. The suite does the same under its
+-- default worst_case_model 1. The slope stays OLS: a tablespace grows an
+-- extent at a time, and the median daily rate DRIFT fits is 0 for most
+-- real series.
 --
 -- Shared disk (dtf_shared, dtf_shared_worst, limit_shared_gb, disk_dtf):
 -- every datafile is
 -- taken to sit on one filesystem / diskgroup that gets no more storage.
 -- Each tablespace grows at its own mb_day (any quality. CYCLIC and
--- shrinking ones count as not growing, a datafile never gives space back).
+-- shrinking ones count as not growing, a datafile never gives space back.
+-- An INSUFFICIENT_HISTORY one takes nothing from the disk: a slope from a
+-- few days, such as a fresh bulk load, is no long-run take).
 -- Growth first fills the free space inside the tablespace's files
 -- (allocated - used) and only then takes from the disk, until the
 -- tablespace reaches its own limit. The disk is full on the day those
@@ -119,7 +130,7 @@
 -- free space. Everything else on the disk (UNDO, TEMP, redo, other files
 -- and databases) is taken as constant.
 -- dtf_shared_worst repeats the whole simulation with every tablespace at
--- mb_day + its slope CI (the rate behind dtf_worst), all at the same time:
+-- its worst-case rate (the rate behind dtf_worst), all at the same time:
 -- the disk fills sooner and each tablespace is stuck sooner. All of them
 -- at the top of their range together is less likely than any one of them,
 -- so read it as the cautious edge, not as a 95% bound for the disk.
@@ -197,6 +208,9 @@ WITH prm AS (
                90        AS nearfull_warn_pct,  -- pct used at/above = WARN
                97        AS nearfull_crit_pct,  -- pct used at/above = CRIT
                3         AS stale_days,         -- unsampled this long = dropped, hidden
+               28        AS recent_days,        -- recent fit window, days ...
+               1048576   AS accel_slope_floor_bpd, -- ... compared when the slope is at least 1 MiB a day ...
+               1.5       AS accel_ratio_min,    -- ... accelerating at recent / slope this or more
                CAST(NULL AS NUMBER) AS disk_free_gb, -- free GB on the shared disk, NULL = from the live view
                CAST(NULL AS NUMBER) AS dbid     -- NULL = the dbid of the newest snapshot
         FROM   dual
@@ -277,7 +291,8 @@ WITH prm AS (
                l.day_dt - DATE '2020-01-01'  AS day_n,
                l.used_blk * t.block_size      AS used_b,
                l.size_blk * t.block_size      AS alloc_b,
-               CASE WHEN l.max_blk > 0 THEN l.max_blk ELSE l.size_blk END * t.block_size AS limit_b,
+               CASE WHEN l.max_blk > 0 THEN GREATEST(l.max_blk, l.size_blk)
+                    ELSE l.size_blk END * t.block_size                                  AS limit_b,
                CASE WHEN l.max_blk > 0 THEN 'AUTO' ELSE 'ALLOC' END                        AS lim,
                MAX(l.day_dt) OVER (PARTITION BY l.con_dbid, l.tablespace_id)              AS last_day,
                l.used_blk * t.block_size
@@ -288,7 +303,8 @@ WITH prm AS (
         WHERE  t.block_size IS NOT NULL
      ),
      tw AS (
-        SELECT d.* FROM d CROSS JOIN prm
+        SELECT d.*, MIN(d.day_dt) OVER (PARTITION BY d.con_dbid, d.tablespace_id) AS tw_first
+        FROM   d CROSS JOIN prm
         WHERE  d.day_dt > d.last_day - prm.train_days
      ),
      dmed AS (
@@ -307,10 +323,10 @@ WITH prm AS (
      -- The cliff days. is_ev = 1 on the first of each purge: cliff days at
      -- most cliff_merge_days days apart are one purge.
      cday AS (
-        SELECT c.con_dbid, c.tablespace_id, c.day_dt,
+        SELECT c.con_dbid, c.tablespace_id, c.day_dt, c.tw_first,
                CASE WHEN c.prev_days IS NULL OR c.prev_days > prm.cliff_merge_days
                     THEN 1 ELSE 0 END AS is_ev
-        FROM  (SELECT t.con_dbid, t.tablespace_id, t.day_dt,
+        FROM  (SELECT t.con_dbid, t.tablespace_id, t.day_dt, t.tw_first,
                       t.day_dt - LAG(t.day_dt) OVER (PARTITION BY t.con_dbid, t.tablespace_id
                                                      ORDER BY t.day_dt) AS prev_days
                FROM   tw t
@@ -320,12 +336,16 @@ WITH prm AS (
         CROSS  JOIN prm
      ),
      -- last_cliff = the last cliff day of the latest purge, where used is
-     -- the level after it.
+     -- the level after it. CYCLIC also needs 3 cycle peaks, the maxima
+     -- before each purge: one per purge, less one when the window begins on
+     -- a purge.
      cliff AS (
         SELECT c.con_dbid, c.tablespace_id,
                MAX(c.day_dt)  AS last_cliff,
                CASE WHEN MAX(prm.cyclic_min_cliffs) >= 2
                      AND SUM(c.is_ev) >= MAX(prm.cyclic_min_cliffs)
+                     AND SUM(c.is_ev)
+                         - MAX(CASE WHEN c.is_ev = 1 AND c.day_dt = c.tw_first THEN 1 ELSE 0 END) >= 3
                     THEN 1 ELSE 0 END AS is_cyclic
         FROM   cday c
         CROSS  JOIN prm
@@ -436,8 +456,12 @@ WITH prm AS (
                REGR_SXY(used_b, day_n)                              AS sxy,
                REGR_AVGX(used_b, day_n)                             AS xbar,
                STDDEV_SAMP(rate)                                    AS rate_sd,
-               COUNT(rate)                                          AS rate_n
+               COUNT(rate)                                          AS rate_n,
+               -- The slope of the last recent_days days of the window.
+               REGR_SLOPE(CASE WHEN day_dt > last_day - prm.recent_days THEN used_b END,
+                          CASE WHEN day_dt > last_day - prm.recent_days THEN day_n END) AS recent_slope
         FROM   w
+        CROSS  JOIN prm
         GROUP  BY con_dbid, tablespace_id
      ),
      lim AS (
@@ -458,13 +482,20 @@ WITH prm AS (
                     THEN SQRT(GREATEST(0, f.syy - f.sxy * f.sxy / f.sxx) / (f.n - 2)) END AS resid_se,
                CASE WHEN f.n > 2 THEN 1.96 + 2.4 / (f.n - 2) END                         AS tval,
                CASE WHEN f.rate_n > 1 THEN f.rate_sd / SQRT(f.rate_n) END                AS rate_se,
-               CASE WHEN f.rate_n > 1 THEN 1.96 + 2.4 / (f.rate_n - 1) END               AS rate_t
+               CASE WHEN f.rate_n > 1 THEN 1.96 + 2.4 / (f.rate_n - 1) END               AS rate_t,
+               CASE WHEN f.is_cyclic = 0 AND f.slope <> 0
+                     AND ABS(f.slope) >= prm.accel_slope_floor_bpd
+                    THEN f.recent_slope / f.slope END                                    AS accel
         FROM   lim f
+        CROSS  JOIN prm
      ),
      -- The wider of the OLS and the rate model (header, "Worst case"). n > 2
      -- days leave at least two rates, so both sides exist together.
+     -- fast_slope = the recent slope when accelerating, else the slope.
      band AS (
         SELECT s.*,
+               CASE WHEN s.accel >= prm.accel_ratio_min
+                    THEN s.recent_slope ELSE s.slope END                 AS fast_slope,
                CASE WHEN s.resid_se IS NOT NULL THEN GREATEST(
                  s.tval * s.resid_se * SQRT(1 + 1/s.n + POWER(s.last_day_n + 90 - s.xbar, 2) / s.sxx),
                  s.rate_t * (s.rate_sd * SQRT(90) + 90 * s.rate_se)) END AS h90,
@@ -472,13 +503,14 @@ WITH prm AS (
                  s.tval * s.resid_se / SQRT(s.sxx),
                  s.rate_t * s.rate_se) END                               AS slope_ci
         FROM   se s
+        CROSS  JOIN prm
      ),
      -- Every forecast below runs twice. E: each tablespace grows at its
-     -- fitted rate. W: each grows at the top of its 95% CI, all at once.
+     -- fitted rate. W: each grows at its worst-case rate, all at once.
      scen AS (
-        SELECT 'E' AS scen, 0 AS ci_k FROM dual
+        SELECT 'E' AS scen FROM dual
         UNION  ALL
-        SELECT 'W', 1 FROM dual
+        SELECT 'W' FROM dual
      ),
      -- Per tablespace and scenario: its rate, and at that rate the days
      -- until its files are full (ext_days) and until its own limit
@@ -487,10 +519,12 @@ WITH prm AS (
         SELECT p.*,
                (p.alloc_b - p.cur_b) / p.rate AS ext_days,
                (p.limit_b - p.cur_b) / p.rate AS own_days
-        FROM  (SELECT b.con_dbid, b.tablespace_id, b.is_current, b.cur_b, b.alloc_b, b.limit_b,
+        FROM  (SELECT b.con_dbid, b.tablespace_id, b.is_current, b.n, b.cur_b, b.alloc_b, b.limit_b,
                       sc.scen,
                       CASE WHEN b.is_cyclic = 0 AND b.slope > 0
-                           THEN b.slope + sc.ci_k * NVL(b.slope_ci, 0) END AS rate
+                           THEN CASE WHEN sc.scen = 'E' OR b.slope_ci IS NULL THEN b.slope
+                                     ELSE GREATEST(b.slope + b.slope_ci, b.fast_slope) END
+                      END AS rate
                FROM   band b
                CROSS  JOIN scen sc) p
      ),
@@ -505,10 +539,12 @@ WITH prm AS (
      ),
      -- A growing tablespace takes from the disk from the day its files are
      -- full (ext_days) to the day it reaches its own limit (own_days).
+     -- One with fewer than min_train_days days takes nothing.
      grower AS (
         SELECT p.scen, p.rate, GREATEST(0, p.ext_days) AS t_from, p.own_days AS t_to
         FROM   path p
-        WHERE  p.is_current = 1
+        CROSS  JOIN prm
+        WHERE  p.is_current = 1 AND p.n >= prm.min_train_days
           AND  p.own_days > GREATEST(0, p.ext_days)
      ),
      -- The disk's daily take changes only on those days. One row per stretch
@@ -637,7 +673,9 @@ SELECT c.con_name                                               AS container,
        v.dtf_shared_worst,
        TO_CHAR(v.last_day + v.dtf_worst, 'YYYY-MM-DD')          AS full_by,
        CASE WHEN v.quality <> 'CYCLIC' AND v.h90 IS NOT NULL
-            THEN ROUND(GREATEST(0, v.cur_b + v.slope * 90 + v.h90 - v.limit_b) / 1073741824, 3) END AS add_gb_90,
+            THEN ROUND(GREATEST(0, v.cur_b + v.slope * 90
+                                   + GREATEST(v.h90, (v.fast_slope - v.slope) * 90) - v.limit_b) / 1073741824, 3)
+       END                                                      AS add_gb_90,
        CASE WHEN v.quality = 'CYCLIC' THEN v.peak_pct END       AS peak_pct,
        v.quality,
        v.status,

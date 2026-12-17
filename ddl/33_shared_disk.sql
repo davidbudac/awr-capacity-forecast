@@ -40,7 +40,11 @@
 -- The simulation, per database and scenario:
 --   * A tablespace grows at slope_bpd (the row's estimator). CYCLIC, FLAT,
 --     stopped and shrinking ones count as not growing: a datafile never
---     gives space back. Any other quality counts.
+--     gives space back. Any other quality counts, but an
+--     INSUFFICIENT_HISTORY tablespace takes nothing from the disk (a slope
+--     from a few days, such as a fresh bulk load, is no long-run take): its
+--     own days are forecast against the disk the others fill, and its
+--     grow_bpd / grow_worst_bpd read NULL.
 --   * Growth first fills the free space inside the files (allocated - used,
 --     ext_days at its rate) and only then takes from the disk, until the
 --     tablespace reaches its own limit (own_days).
@@ -52,9 +56,10 @@
 --     allocated size. Disk does not fill or is not known: limit_own_bytes).
 --   * Scenario E uses slope_bpd. Scenario W (dtf_shared_worst,
 --     disk_dtf_worst) gives every tablespace the rate behind
---     days_to_full_lo at the same time: ci_slope + slope_ci_bpd, ci_slope =
---     the OLS slope (DRIFT: the drift). A tablespace without a slope CI
---     keeps slope_bpd and reads dtf_shared_worst NULL.
+--     days_to_full_lo at the same time: worst_slope_bpd (ddl/30, "Worst
+--     case": the top of the slope CI, at least slope_bpd, at least the
+--     recent slope when accelerating). A tablespace without one keeps
+--     slope_bpd and reads dtf_shared_worst NULL.
 -- Only current tablespaces (is_current = 'Y') take part. The shared columns
 -- of a row that is not current are NULL.
 --
@@ -101,9 +106,8 @@ WITH f AS (
                     THEN l.collected_at END                                       AS live_at,
                CASE WHEN f.cycle_peak_bytes IS NULL AND f.slope_bpd > 0
                     THEN f.slope_bpd END                                          AS rate_e,
-               CASE f.slope_method WHEN 'DRIFT' THEN f.slope_bpd
-                                   ELSE f.ols_slope_bpd END                       AS ci_slope,
-               f.slope_ci_bpd
+               CASE WHEN f.quality = 'INSUFFICIENT_HISTORY' THEN 0 ELSE 1 END     AS takes,
+               f.worst_slope_bpd
         FROM   f
         JOIN   a ON a.dbid = f.dbid AND a.con_dbid = f.con_dbid
                 AND a.tablespace_name = f.tablespace_name
@@ -115,12 +119,9 @@ WITH f AS (
         SELECT b0.*,
                LEAST(b0.limit_bytes, NVL(b0.live_bytes, b0.limit_bytes))          AS own_limit,
                CASE WHEN b0.live_bytes < b0.limit_bytes THEN 'Y' ELSE 'N' END     AS limit_live,
-               CASE WHEN b0.ci_slope > 0 AND b0.slope_ci_bpd IS NOT NULL
-                    THEN 1 ELSE 0 END                                             AS has_ci,
+               CASE WHEN b0.worst_slope_bpd IS NOT NULL THEN 1 ELSE 0 END        AS has_ci,
                CASE WHEN b0.rate_e IS NULL THEN NULL
-                    WHEN b0.ci_slope > 0 AND b0.slope_ci_bpd IS NOT NULL
-                    THEN GREATEST(b0.rate_e, b0.ci_slope + b0.slope_ci_bpd)
-                    ELSE b0.rate_e END                                            AS rate_w
+                    ELSE GREATEST(b0.rate_e, NVL(b0.worst_slope_bpd, b0.rate_e)) END AS rate_w
         FROM   b0
      ),
      -- The operator's row for the database: its own before the dbid = 0 one.
@@ -170,7 +171,7 @@ WITH f AS (
         SELECT p.*,
                (p.alloc_bytes - p.cur_used) / p.rate AS ext_days,
                (p.own_limit   - p.cur_used) / p.rate AS own_days
-        FROM  (SELECT b.dbid, b.con_dbid, b.tablespace_name, b.is_current,
+        FROM  (SELECT b.dbid, b.con_dbid, b.tablespace_name, b.is_current, b.takes,
                       b.cur_used, b.alloc_bytes, b.own_limit, sc.scen,
                       CASE sc.scen WHEN 'E' THEN b.rate_e ELSE b.rate_w END AS rate
                FROM   b
@@ -181,7 +182,7 @@ WITH f AS (
      grower AS (
         SELECT p.dbid, p.scen, p.rate, GREATEST(0, p.ext_days) AS t_from, p.own_days AS t_to
         FROM   path p
-        WHERE  p.is_current = 'Y'
+        WHERE  p.is_current = 'Y' AND p.takes = 1
           AND  p.own_days > GREATEST(0, p.ext_days)
      ),
      -- The disk's daily take changes only on those days. One row per stretch
@@ -231,7 +232,7 @@ WITH f AS (
      r AS (
         SELECT b.dbid, b.con_dbid, b.tablespace_name, b.is_current,
                b.alloc_bytes, b.live_bytes, b.own_limit, b.limit_live,
-               b.rate_e, b.rate_w, b.has_ci,
+               b.rate_e, b.rate_w, b.has_ci, b.takes,
                e.ext_days,
                GREATEST(0, FLOOR(e.own_days))    AS dtf_own_raw,
                GREATEST(0, FLOOR(e.stuck_days))  AS dtf_shared_raw,
@@ -255,8 +256,8 @@ SELECT f.*,
        r.live_bytes                                              AS live_limit_bytes,
        r.own_limit                                               AS limit_own_bytes,
        r.limit_live,
-       CASE WHEN r.is_current = 'Y' THEN r.rate_e END            AS grow_bpd,
-       CASE WHEN r.is_current = 'Y' THEN r.rate_w END            AS grow_worst_bpd,
+       CASE WHEN r.is_current = 'Y' AND r.takes = 1 THEN r.rate_e END AS grow_bpd,
+       CASE WHEN r.is_current = 'Y' AND r.takes = 1 THEN r.rate_w END AS grow_worst_bpd,
        CASE WHEN r.is_current = 'Y' THEN r.ext_days END          AS ext_days,
        CASE WHEN r.is_current = 'Y'
             THEN NULLIF(LEAST(r.dtf_own_raw, r.max_days), r.max_days) END          AS dtf_own,
@@ -292,7 +293,7 @@ JOIN   dfree d ON d.dbid = f.dbid;
 --   disk_dtf_worst   the same with every tablespace at its worst-case rate
 --   disk_full_day    newest_day + disk_dtf
 --   n_tbspc          current tablespaces on the disk
---   n_growing        of them, growing (grow_bpd set)
+--   n_growing        of them, growing and taking from the disk (grow_bpd set)
 --   n_growing_ok     of those, at fit quality OK: DISK_FULL needs one
 --   grow_bpd, grow_worst_bpd  their rates summed, bytes a day now
 --   alloc_gb         allocated to the current tablespaces, GiB

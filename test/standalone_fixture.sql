@@ -19,6 +19,8 @@
 --   asof_i   "today" as a day index: the views show the snapshots up to day
 --            DATE '2025-01-01' + asof_i. The queries take today from the
 --            newest snapshot, so one series is judged on many days.
+--   clock_i  the wall clock as a day index, NULL = asof_i. The test edits
+--            the monitor's as_of to read it (the age of the AWR data).
 -- Each day has two snapshots: 06:00 with decoy sizes and 18:00 with the
 -- designed ones (the queries must read the day's last).
 --
@@ -79,7 +81,8 @@ BEGIN
 
     ddl(q'[CREATE TABLE @OWN@.sa_ctx (
                world   VARCHAR2(8) NOT NULL,
-               asof_i  NUMBER      NOT NULL)]');
+               asof_i  NUMBER      NOT NULL,
+               clock_i NUMBER)]');
     -- One row per tablespace. live_blk / live_pct NULL = no live view row.
     ddl(q'[CREATE TABLE @OWN@.sa_ts (
                world         VARCHAR2(8)   NOT NULL,
@@ -207,6 +210,9 @@ DECLARE
                                                        WHEN i >= 180 THEN 10240 ELSE 0 END
             -- fills 500 MB a day, purged every 30 days
             WHEN 'CYC'     THEN 10240 + 500 * MOD(i, 30)
+            -- 100 MB a day until day 172, then 400 MB a day
+            WHEN 'ACCEL'   THEN CASE WHEN i <= 172 THEN 10240 + 100 * i
+                                     ELSE 27440 + 400 * (i - 172) END
             WHEN 'SHORT'   THEN CASE WHEN i >= 190 THEN 1024 END
             WHEN 'DROPPED' THEN CASE WHEN i <= 150 THEN 1024 + 10 * i END
             WHEN 'FAST'    THEN CASE WHEN i >= 170 THEN 1024 + 1000 * (i - 170) END
@@ -222,6 +228,8 @@ DECLARE
             WHEN 'D_B'     THEN CASE WHEN i >= 100 THEN 512 * (i - 100) END
             WHEN 'D_C'     THEN CASE WHEN i >= 100 THEN 20480 END
             WHEN 'D_D'     THEN CASE WHEN i >= 160 THEN 100 * (i - 160) END
+            -- 10 days, 1 GB a day: INSUFFICIENT_HISTORY, takes nothing
+            WHEN 'D_E'     THEN CASE WHEN i >= 191 THEN 10240 + 1024 * (i - 191) END
             -- ---- W3: the monitoring rule, today = day 200 ----
             WHEN 'M1946'   THEN CASE WHEN i >= 100 THEN 1946 * c_gb END
             WHEN 'M1900'   THEN CASE WHEN i >= 100 THEN 1900 * c_gb END
@@ -309,6 +317,11 @@ BEGIN
     ts('W1', 23, 'NOBS',    'F1G',     2048, 2048, p_bs => NULL, p_df_bs => NULL);
     ts('W1', 24, 'PURGE2',  'PURGE2',  82020, 82020);
     ts('W1', 25, 'PURGE3',  'PURGE3',  82020, 82020);
+    -- Autoextend maximum (1.5 GB) below the allocated 2 GB: the limit is 2 GB.
+    ts('W1', 26, 'MAXLOW',  'F1G',     2048,  1536);
+    -- On day 200: used 38640 MB, the last 28 days at 400 MB a day, limit
+    -- 60.5 days of that away.
+    ts('W1', 27, 'ACCEL',   'ACCEL',   38640 + 24200, 38640 + 24200);
     -- Other containers: the same name and ts# in a second PDB, a container
     -- without a PDB name (reads the database name), the seed, the old DBID.
     ts('W1',  1, 'STEADY',    'F2G', 4096, 4096, p_con => 777, p_conid => 4);
@@ -326,6 +339,7 @@ BEGIN
     ts('W2', 2, 'DISK_B', 'D_B',  53248, 512000,  53248 + 62208, 44.3);
     ts('W2', 3, 'DISK_C', 'D_C',  30720, 512000,  30720 + 62208, 22.0);
     ts('W2', 4, 'DISK_D', 'D_D',  41472, 512000,  41472 + 62208, 3.9);
+    ts('W2', 5, 'DISK_E', 'D_E',  19456, 512000,  19456 + 62208, 23.8);
 
     -- ================= W3: the monitoring rule, today = day 200 =========
     -- The live ceiling equals the autoextend maximum (no LIM LIVE, so no
