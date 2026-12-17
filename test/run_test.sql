@@ -1352,11 +1352,22 @@ BEGIN
             chk_int ('143 MiB: STARTED dtf_shared', t('FIX_STARTED').dtf_sh, 5);
             chk_close('143 MiB: takes 0 + 55 + 88 MiB', k_take, 143 * c_mib, 0.000000001);
 
-            -- The gate: no growing tablespace at quality OK (every fit short).
-            knob('min_train_days', 200);
+            -- The gate: no growing tablespace at quality OK. Every fit
+            -- LOW_CONFIDENCE (no R2 reaches 1.1): the growers keep their
+            -- rates, so the disk still fills on day 5.5 and only the gate
+            -- holds the alert back.
+            knob('r2_gate', 1.1);
             load;
             chk_true('gate: raw_sev CRIT, NO OK FIT, sev OK, no message (got ' || k_raw || ' ' || k_gate || ' ' || k_sev || ' ' || k_nok || ')',
                      k_raw = 'CRIT' AND k_gate = 'NO OK FIT' AND k_sev = 'OK' AND k_msg IS NULL AND k_nok = 0);
+            chk_int ('gate: disk_dtf as with OK fits', k_dtf, 5);
+            knob('r2_gate', 0.6);
+            -- Every fit short: an INSUFFICIENT_HISTORY tablespace takes
+            -- nothing, so nothing fills the disk and there is nothing to gate.
+            knob('min_train_days', 200);
+            load;
+            chk_true('every fit short: no grower, disk_dtf NULL, raw_sev OK (got ' || k_raw || ' ' || k_gate || ' ' || k_dtf || ')',
+                     k_raw = 'OK' AND k_sev = 'OK' AND k_dtf IS NULL AND k_msg IS NULL AND k_nok = 0);
             knob('min_train_days', 14);
 
             -- No free space: full now.
@@ -1690,6 +1701,9 @@ BEGIN
                      v_pp > meta_n('CYC1_LPCT'));
             chk_int ('CYCLIC_UP, cycle above its last peak: last_peak_bytes', v_lpk, meta_n('CYC1_LPK'));
             chk_int ('CYCLIC_UP, cycle above its last peak: days_to_full off the peak line', v_dtf, meta_n('CYC1_DTF'));
+            -- CAPR_SEVERITY carries a message only for a row that alerts:
+            -- widen the window past the peak line's day.
+            knob('dtf_warn', 7000);
             SELECT MAX(message) INTO v_msg FROM capr_severity
              WHERE dbid = v_dbid AND kind = 'TBSPC_FULL' AND series_key = 'FIX_CYCLIC_UP';
             chk_true('CYCLIC_UP TBSPC_FULL message prints the last peak, '
