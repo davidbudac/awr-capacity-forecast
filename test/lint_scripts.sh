@@ -2,7 +2,7 @@
 # test/lint_scripts.sh -- every tracked shell and Python script parses.
 #   bash -n      each *.sh (sh -n for a #!/bin/sh script)
 #   compile      each *.py, compiled in memory (no __pycache__ is written)
-#   shellcheck   each *.sh at severity error, when shellcheck is installed;
+#   lint         each *.sh with shellcheck at severity error, when it is installed;
 #                without it the line "SKIP shellcheck: not installed" says so
 #                (test/check.sh prints SKIP lines of a passing check)
 # Exit 1 and list the failures.

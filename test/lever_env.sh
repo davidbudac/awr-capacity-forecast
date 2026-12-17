@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # test/lever_env.sh -- sourced by the test levers that run on a database
 # host (test/dbmint_*.sh, test/standalone_test.sh, test/snapshot_parity.sh):
 # where that host is. The defaults are the author's lab VM; set these to run

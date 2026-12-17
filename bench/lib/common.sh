@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # bench/lib/common.sh -- shared helpers. Sourced, never executed.
 set -euo pipefail
 

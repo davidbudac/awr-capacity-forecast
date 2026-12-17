@@ -58,7 +58,7 @@ rule shell-default i ":-[\"']?[a-z]*pass"
 rule identified-by - "IDENTIFIED +BY +[\"']?$TOK" "$END_PH"
 rule identified-by i "(user|role|connect +to) +[^ ]+ +identified +by +[\"']?$TOK" "$END_PH"
 rule connect       i "(^|[^A-Za-z0-9_])(conn|connect|sqlplus|sqlcl|expdp|impdp)( +-[A-Za-z]+)* +[\"']?[A-Za-z_][A-Za-z0-9_#$]*/[\\]?[\"']?$TOK" "$END_PH"
-rule connect       i "[A-Za-z_][A-Za-z0-9_#$]*/[\"']?$TOK[\"']?@(//|[A-Za-z0-9_.-]+:[0-9])" "/[\"']?$WORDS[\"']?@"
+rule connect       i "[A-Za-z_][A-Za-z0-9_#$]*/[\"']?${TOK}[\"']?@(//|[A-Za-z0-9_.-]+:[0-9])" "/[\"']?${WORDS}[\"']?@"
 # Four characters or more: flags such as per_pw=1 are not passwords.
 VAL='[A-Za-z0-9][A-Za-z0-9_#$!%^*+-]{3,}'
 PWNAME='([A-Za-z0-9_]*passw(or)?d|([A-Za-z0-9]+_)*(pass|pwd|pw))'
