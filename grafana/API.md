@@ -1,7 +1,8 @@
 # ORDS endpoints for Grafana (route B contract)
 
 Base URL: `http://<ords-host>:8080/ords/<alias>/awrcap/` where `<alias>` is the
-ORDS URL mapping of the schema that holds the suite (`capdemo` in the lab).
+ORDS URL mapping of the schema that holds the suite (by default its lower-case
+name: `awrcap` for `AWRCAP`).
 Every handler needs a bearer token (see "Access" below) and answers 401
 without one. Every handler is `GET`, returns ORDS' standard collection envelope
 `{"items":[...], "hasMore":false, "limit":..., "offset":..., "count":...}`,
@@ -26,7 +27,7 @@ the same way.
 | `forecast?kind=&db=&series=` | kind required; others optional | `ts, kind, series, db, con_dbid, method (REGR/ESM), horizon_days, value, lo, hi, limit_value, pct, quality` | `CAPR_FORECAST_POINTS` (new, ddl/55; needs CAPF_COMPARE) |
 | `fit?kind=&db=` | kind optional (all kinds when absent) | `kind, series, db, con_dbid, unit, method, value, limit_value, pct, slope_per_day, r2, quality, days_to_full, days_to_full_lo, days_to_full_hi, accel, train_n, sev (CRIT/WARN/OK), sev_rank, limit_source, last_day, target_name, restart_reason (PURGE/STOP/START, TBSPC only), restart_day`, then the track record: `reliability (GOOD/BIASED/WIDE/UNKNOWN), n_forecasts, abs_err_pct, bias_pct, band_hit_pct, band_factor, track_summary` (null before the first refresh run) | `CAPR_FIT` (ddl/45), `CAPR_FIT_TRACK` (ddl/60) |
 | `anomalies?from=&to=&db=&kind=&mode=` | all optional; mode = a baseline_mode; from/to default last 120 days | `ts, kind, series, db, con_dbid, anomaly_kind, anomaly_flag (HIGH/LOW/UP/DOWN), value, expected, threshold, z, shift_pct, unit (bytes_per_day/pct/count/gib/gib_per_day/io_per_sec/mb_per_sec), sev (WARN/INFO), sev_rank, message, obs_day, baseline_mode, grain (DAY/HOUR), n_hist, alerting (Y/N), raw_value` | `CAPR_ANOMALIES` (ddl/45) |
-| `alerts?db=` | optional | `sev, sev_rank, alert_kind, kind (TBSPC/SERIES/DISK/CPU: the board that lists it), series, db, con_dbid, obs_day, value, threshold, unit, message, baseline_mode, alert_key` | `CAPR_ALERTS` |
+| `alerts?db=` | optional | `sev, sev_rank, alert_kind, kind (TBSPC/SERIES/DISK/CPU: the board that lists it), series, db, con_dbid, obs_day, value, threshold, unit, message, baseline_mode, alert_key, target_name` | `CAPR_ALERTS` |
 | `alert_volume?db=` | optional | `target_name, db, dbid, con_dbid, alert_kind, series, baseline_mode, state_key, episodes, n_crit, n_warn, n_info`, and on the anomaly kinds `window_days, scored_days, flagged_days, flagged_pct, max_dev, floor_knob, floor_value, suggested_floor, mode_knob, mode_bit`; `noisy (Y/N)` | `CAPR_ALERT_VOLUME` (ddl/55) |
 | `tbspc_shared?db=` | optional | `target_name, db, dbid, con_dbid, series (the tablespace), disk_name, quality, is_current (Y/N), cur_gb, alloc_gb, limit_gb, limit_own_gb, limit_live (Y/N), grow_mb, grow_worst_mb, ext_days, days_to_full, dtf_own, dtf_shared, dtf_shared_worst, limit_shared_gb, stopped_by (DISK/LIMIT), rank_shared, growing (Y/N: `grow_mb` is set)` | `CAPR_TBSPC_SHARED` (ddl/45) |
 | `disk?db=` | optional; db = any container of the database | `target_name, db (the root container), dbid, con_dbid, disk_name, series (DISK:<disk name>), disk_source (OVERRIDE/LIVE/NONE), disk_as_of, disk_free_gb, alloc_gb, disk_dtf, disk_dtf_worst, disk_full_day, newest_day, n_tbspc, n_growing, n_growing_ok, grow_mb, grow_worst_mb, top_growers, raw_sev, sev (CRIT/WARN/OK), sev_rank, gated_by, message` | `CAPR_DISK` (ddl/45) |
@@ -92,8 +93,9 @@ Enumerations:
   (unit `DAYS`, `series` = `DISK:<disk name>`, the one alert with `kind`
   `DISK`, filed under the root container) and the
   columns `state_key` (stable across days), `direction` (LE/GE/ABS),
-  `alarm_threshold` (the WARN level) and `is_current`, which the ORDS handler
-  does not select yet. Likewise `CAPR_FIT` (the view behind `fit`) appends
+  `alarm_threshold` (the WARN level), `is_current` and the anomaly episode
+  columns `first_day`, `n_days` and `max_z`, which the ORDS handler does not
+  select yet. Likewise `CAPR_FIT` (the view behind `fit`) appends
   columns the handler does not select yet: `is_current` and
   `limit_below_used` as 1/0, the TBSPC cycle columns `cycle_n`, `cycle_days`,
   `cycle_peak_pct`, `peak_slope_per_day`, the CPU flags `slope_sig` and
@@ -198,13 +200,13 @@ a large fleet, so keep the interval long and the timeout generous):
 ```yaml
 scrape_configs:
   - job_name: awrcap
-    metrics_path: /ords/capdemo/awrcap/metrics
+    metrics_path: /ords/<alias>/awrcap/metrics
     scrape_interval: 15m
     scrape_timeout: 2m
     oauth2:
       client_id: <ORDS_CLIENT_ID of the scraper's client>
       client_secret_file: /etc/prometheus/awrcap_client_secret
-      token_url: http://ords-host:8080/ords/capdemo/oauth/token
+      token_url: http://ords-host:8080/ords/<alias>/oauth/token
     static_configs:
       - targets: ['ords-host:8080']
 ```

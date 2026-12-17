@@ -1,8 +1,22 @@
 # AWR Capacity Forecast
 
-Capacity forecasts and anomaly detection for Oracle Database (19c and newer),
+[![check](https://github.com/davidbudac/awr-capacity-forecast/actions/workflows/check.yml/badge.svg)](https://github.com/davidbudac/awr-capacity-forecast/actions/workflows/check.yml)
+
+Capacity forecasts and anomaly detection for Oracle Database 19c,
 computed inside the database from AWR history. Views, PL/SQL and SQL\*Plus
-reports; no agent, no external ML service.
+reports; no agent, no external ML service. Release 27.1
+([changes](CHANGELOG.md)).
+
+> [!IMPORTANT]
+> **Licensing.** The suite reads AWR (`DBA_HIST_*`). That needs Oracle
+> Database Enterprise Edition with the Oracle Diagnostics Pack licensed on
+> every database it measures (`control_management_pack_access` includes
+> `DIAGNOSTIC`). The optional Tier 2 uses Oracle Machine Learning, part of
+> the database licence since 19c (before, the Advanced Analytics option).
+> This project is not an Oracle product and is not affiliated with or
+> endorsed by Oracle. Oracle is a registered trademark of Oracle
+> Corporation and/or its affiliates. It comes with no warranty: see
+> [LICENSE](LICENSE).
 
 **[Sample report](https://davidbudac.github.io/awr-capacity-forecast/demo/cap_report_demo.html)**
 · [one-page briefing](https://davidbudac.github.io/awr-capacity-forecast/demo/cap_brief_demo.html)
@@ -54,13 +68,35 @@ Details: [How it works](https://davidbudac.github.io/awr-capacity-forecast/conce
 [Architecture](https://davidbudac.github.io/awr-capacity-forecast/architecture.html)
 (components and data flows, in diagrams).
 
+## Requirements and caveats
+
+- **Tested on** Oracle Database 19.27, single instance, a CDB with PDBs, on
+  Linux, with SQL\*Plus 19c and an American NLS session. **Not tested:**
+  RAC, a non-CDB, 21c / 23ai, a non-American NLS session, Windows clients
+  (the `.sh` scripts need bash), an upgrade that skips a release. The code
+  has branches for a non-CDB and for RAC; neither has run on a real
+  database.
+- Enterprise Edition and the Diagnostics Pack on each target (above). Each
+  target needs a reader with **direct** SELECT grants on the `DBA_HIST_*`
+  views and `CDB_TABLESPACE_USAGE_METRICS` (`target/prepare.sql` sets it
+  up). The repository owner needs CREATE DATABASE LINK
+  (`create_owner.sql`). Tier 2 needs `CREATE MINING MODEL`.
+- Forecasts need history: at least 14 days, and the default training window
+  is 90.
+- PGA: about 1.5 GB per concurrent suite session (refresh, a report driver),
+  outside `pga_aggregate_target`. Size `pga_aggregate_limit` for it.
+- Read-only against AWR. The suite writes only to its own `CAP_*` tables.
+
+More: [Reference → Caveats](https://davidbudac.github.io/awr-capacity-forecast/reference.html#caveats),
+design rationale in [`docs/design.md`](docs/design.md).
+
 ## Install
 
 ![Path A: the suite lives in a PDB of the measured database and copies its own AWR over a loopback DB link. Path B: each target gets only a read-only reader; a repository copies their AWR hourly over a DB link and runs the suite on the copies](docs/diagrams/readme/deploy.svg)
 
 ### One database
 
-On the database host, as SYSDBA in `CDB$ROOT` (or a non-CDB):
+On the database host, as SYSDBA in `CDB$ROOT` (a non-CDB is not tested):
 
 ```bash
 git clone https://github.com/davidbudac/awr-capacity-forecast.git
@@ -71,7 +107,9 @@ cd awr-capacity-forecast
 It creates the read-only reader `C##AWRRDR` and the schema-only owner
 `AWRCAP` in the one open PDB, registers this database as its own target over
 a loopback DB link and copies its AWR. It needs SYSDBA and never installs
-into SYS.
+into SYS. An existing reader keeps its password: when it is not this
+owner's, the run stops before any change and names the two ways on
+(`CAP_READER_RESET=Y` or another `CAP_READER`).
 
 AWR keeps 8 days by default, so the first report says `INSUFFICIENT_HISTORY`.
 The copies keep 400 days and grow with every collect, so schedule the hourly
@@ -82,9 +120,14 @@ little every day. Run `@doctor.sql` as the owner: section 12 counts the
 alerts per kind, names each noisy series and prints the `UPDATE cap_config`
 that quiets it (a higher floor knob, or one baseline mode less).
 
-For a lasting install, `./install.sh --profile standalone` does the same,
-trains the Tier 2 models and creates the scheduler jobs (disabled).
+For a lasting install, `./install.sh --profile standalone` (the standalone
+install) does the same, trains the Tier 2 models and creates the scheduler
+jobs (disabled).
 `./install.sh` alone runs a wizard.
+
+To try the suite without reading any AWR, `./install.sh --profile demo`
+installs it over a made-up 150-day story into its own owner `AWRCAP_DEMO`
+in the one open PDB and writes every report kind.
 
 ### A fleet
 
@@ -93,7 +136,8 @@ trains the Tier 2 models and creates the scheduler jobs (disabled).
 export CAP_READER_PW='<reader password>'
 ./install.sh --profile target
 
-# 2. the repository (any 19c database or PDB that reaches the targets)
+# 2. the repository (a 19c database that reaches the targets): owner
+#    AWRCAP in the one open PDB (CONTAINER=<pdb> picks another)
 ./install.sh --profile repository
 ```
 
@@ -102,13 +146,23 @@ export CAP_READER_PW='<reader password>'
 EXEC cap_repo.add_target('CDB1', '//db1.example.com:1521/cdb1', 'C##AWRRDR', '<reader password>')
 EXEC cap_repo.collect('CDB1')
 -- 4. enable the hourly copy and the nightly job
-EXEC DBMS_SCHEDULER.ENABLE('C##AWRCAP.CAP_COLLECT_JOB')
-EXEC DBMS_SCHEDULER.ENABLE('C##AWRCAP.CAP_NIGHTLY_JOB')
+EXEC DBMS_SCHEDULER.ENABLE('AWRCAP.CAP_COLLECT_JOB')
+EXEC DBMS_SCHEDULER.ENABLE('AWRCAP.CAP_NIGHTLY_JOB')
 ```
 
-### No install: one tablespace query
+### Remove completely
 
-`standalone/tbspc_capacity.sql` is the tablespace forecast as one read-only
+`@uninstall.sql`, as the owner or as SYSDBA under its `CURRENT_SCHEMA`,
+drops the jobs, the models, the links and every suite object, and writes
+the operator's settings to a replay file first. It drops no user. It ends
+by printing what removes the accounts: `DROP USER <owner> CASCADE` and, on
+each target, `@target/unprepare.sql` (as SYSDBA in `CDB$ROOT`, with
+`DEFINE reader`), which drops the reader.
+
+### No install: the standalone queries
+
+Not to be confused with the standalone install above, which is the whole
+suite. `standalone/tbspc_capacity.sql` is the tablespace forecast as one read-only
 SELECT over `DBA_HIST_*` and the live `CDB_TABLESPACE_USAGE_METRICS`, run on
 the database itself (CDB$ROOT shows every container). It creates nothing and keeps no history:
 
@@ -153,9 +207,11 @@ Report arguments: `[top_n] [anomaly_days] [show_esm] [dbid] [con_dbid] [LIVE|SNA
 `-` skips one. `SNAPSHOT` reads the tables of the last `cap_results.refresh`
 and takes about a second at any fleet size.
 
-Optional dashboards read the same views: [Kibana](elk/README.md),
+Optional dashboards read the same views: [Kibana](elk/README.md) (a
+reference integration from the author's Elastic stack),
 [Grafana over ORDS](grafana/README.md) (the ORDS module needs an OAuth2
-bearer token), [Oracle APEX](apex/README.md)
+bearer token), [Oracle APEX](apex/README.md) (experimental: probe-tested,
+import unverified since 2026-11)
 ([screenshots](https://davidbudac.github.io/awr-capacity-forecast/usage.html#kibana)).
 For Oracle Enterprise Manager, [oem/](oem/README.md) raises the alerts as
 incidents through a metric extension and registers targets from the EM
@@ -202,7 +258,7 @@ Alert kinds: [Usage → Alerts](https://davidbudac.github.io/awr-capacity-foreca
 
 ## Scheduling
 
-![One night: CAP_NIGHTLY_JOB at 01:00 runs PURGE (repository only), RETRAIN, REFRESH and SPOOL one after another; a repository also runs CAP_COLLECT_JOB hourly at :05](docs/diagrams/readme/nightly.svg)
+![One night: CAP_NIGHTLY_JOB at 01:00 runs PURGE (old copies and refresh runs), RETRAIN, REFRESH and SPOOL one after another; a repository also runs CAP_COLLECT_JOB hourly at :05](docs/diagrams/readme/nightly.svg)
 
 ```sql
 @install_jobs.sql                         -- jobs are created disabled
@@ -238,21 +294,17 @@ DEFINE deploy_mode = 'fixture'
 `test/check.sh` runs every check that needs no database: the generated-file
 checks, the lints, `test/docs_lint.sh` (the docs against the DDL) and the
 offline tests. The GitHub workflow
-`.github/workflows/check.yml` runs it on every push and pull request.
+`.github/workflows/check.yml` runs it on every push and pull request. CI
+runs no SQL: the fixture suite (about 100 minutes) and the other database
+levers run on the maintainer's 19.27 test database before a release, and
+[Testing](https://davidbudac.github.io/awr-capacity-forecast/testing.html#own-db)
+says how to run them on yours.
 More: [Testing](https://davidbudac.github.io/awr-capacity-forecast/testing.html).
 
-## Requirements and caveats
+## Project
 
-- Oracle 19c or newer. Each target needs the Diagnostics Pack and a reader
-  with **direct** SELECT grants on the `DBA_HIST_*` views (`target/prepare.sql`
-  sets it up). The repository owner needs CREATE DATABASE LINK
-  (`create_owner.sql`). Tier 2 needs `CREATE MINING MODEL`.
-- Forecasts need history: at least 14 days, and the default training window
-  is 90.
-- PGA: about 1.5 GB per concurrent suite session (refresh, a report driver),
-  outside `pga_aggregate_target`. Size `pga_aggregate_limit` for it.
-- Read-only against AWR. The suite writes only to its own `CAP_*` tables.
-- RAC is untested.
-
-More: [Reference → Caveats](https://davidbudac.github.io/awr-capacity-forecast/reference.html#caveats),
-design rationale in [`docs/design.md`](docs/design.md).
+[CHANGELOG.md](CHANGELOG.md) lists the changes per release,
+[CONTRIBUTING.md](CONTRIBUTING.md) how to change and test the suite,
+[SECURITY.md](SECURITY.md) what it stores and how to report a vulnerability.
+`dev/` holds the development record (the milestone log and work orders);
+nothing in it is needed to install or run the suite. MIT licence.

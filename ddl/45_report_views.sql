@@ -90,7 +90,12 @@ LEFT   JOIN capv_target t
 --   alerting      'Y' when the family's alert_modes bitmask enables this
 --                 baseline mode AND the day is inside anomaly_report_days of
 --                 the kind's last collected day (CPU_SHIFT: always 'Y').
---   sev           WARN for an alerting HIGH / UP, else INFO.
+--   sev           WARN for an alerting HIGH / UP, else INFO. Two HIGH
+--                 cases stay INFO: a growth kind (TBSPC_GROWTH,
+--                 SERIES_GROWTH) whose value is 0 or below (it shrank, only
+--                 less than usual), and a SERIES_LEVEL day whose |robust z|
+--                 is under anom_warn_z_factor x mad_k (CAPR_ALERTS raises
+--                 its episode to WARN when it lasts anom_warn_min_days).
 --   obs_day       TRUNC(ts) (hour rows too); CPU_SHIFT: the last day of its
 --                 recent window, while ts is the window's first day.
 --   pct_vs_expected / pct_vs_avg  the move as a % of the baseline median /
@@ -106,7 +111,7 @@ WITH pt AS (
                     THEN 'Y' ELSE 'N' END                                     AS alerting,
                DECODE(a.dow, 0, 'Mon', 1, 'Tue', 2, 'Wed', 3, 'Thu',
                              4, 'Fri', 5, 'Sat', 'Sun')                        AS dy,
-               cfg.mad_window_days, cfg.train_days
+               cfg.mad_window_days, cfg.train_days, cfg.mad_k, cfg.anom_warn_z_factor
         FROM   capa_anom a
         CROSS  JOIN cap_cfg cfg
         WHERE  a.anomaly_flag IS NOT NULL
@@ -132,13 +137,15 @@ WITH pt AS (
                CASE p.anomaly_kind
                    WHEN 'TBSPC_GROWTH' THEN
                        'Tablespace ' || p.series
-                       || CASE WHEN p.anomaly_flag = 'HIGH' THEN ' grew '
+                       || CASE WHEN p.anomaly_flag = 'HIGH' AND p.raw_value > 0 THEN ' grew '
+                               WHEN p.anomaly_flag = 'HIGH' THEN ' shrank only '
                                WHEN p.raw_value < 0         THEN ' shrank '
                                ELSE ' grew less than usual: ' END
                        || TO_CHAR(ABS(p.raw_value) / 1073741824, 'FM99999990.00') || ' GiB'
                    WHEN 'SERIES_GROWTH' THEN
                        p.series
-                       || CASE WHEN p.anomaly_flag = 'HIGH' THEN ' grew '
+                       || CASE WHEN p.anomaly_flag = 'HIGH' AND p.raw_value > 0 THEN ' grew '
+                               WHEN p.anomaly_flag = 'HIGH' THEN ' shrank only '
                                WHEN p.raw_value < 0         THEN ' shrank '
                                ELSE ' grew less than usual: ' END
                        || TO_CHAR(ABS(p.raw_value), 'FM99999990.00') || ' GiB'
@@ -160,7 +167,11 @@ WITH pt AS (
         SELECT f.dbid, f.con_dbid, f.ts, f.kind, f.series, f.anomaly_kind, f.anomaly_flag,
                f.value, f.expected, f.threshold, f.robust_z AS z,
                CAST(NULL AS NUMBER) AS shift_pct, LOWER(f.unit) AS unit,
-               CASE WHEN f.alerting = 'Y' AND f.anomaly_flag = 'HIGH' THEN 'WARN' ELSE 'INFO' END AS sev,
+               CASE WHEN f.alerting = 'Y' AND f.anomaly_flag = 'HIGH'
+                     AND NOT (f.anomaly_kind IN ('TBSPC_GROWTH', 'SERIES_GROWTH') AND f.value <= 0)
+                     AND (f.anomaly_kind <> 'SERIES_LEVEL' OR f.robust_z IS NULL
+                          OR ABS(f.robust_z) >= f.anom_warn_z_factor * f.mad_k)
+                    THEN 'WARN' ELSE 'INFO' END                               AS sev,
                f.subject || ' on '
                  || TO_CHAR(f.ts, CASE f.grain WHEN 'HOUR' THEN 'YYYY-MM-DD HH24:MI' ELSE 'YYYY-MM-DD' END)
                  || ' vs usual ' || f.expected_txt || ' ' || f.phrase
@@ -245,8 +256,9 @@ LEFT   JOIN capr_container c
 --                 hour)
 --   flagged_days  the scored days that flagged, HIGH or LOW
 --   flagged_pct   100 x flagged_days / scored_days
---   episodes      runs of consecutive flagged days: the rows CAPR_ALERTS
---                 lists for the series and mode
+--   episodes      runs of consecutive flagged days of one direction (a
+--                 day is HIGH when any of its observations is): the rows
+--                 CAPR_ALERTS lists for the series and mode
 --   floor_knob    the CAP_CONFIG knob behind CAPA_OBS.thr_floor for the
 --                 series' unit and grain (fk below mirrors CAPA_OBS.ufloor),
 --                 floor_value its value now. thr_floor = floor_value, times
@@ -293,6 +305,7 @@ WITH fk AS (
         SELECT a.dbid, a.con_dbid, a.kind, a.alert_kind, a.series, a.baseline_mode, a.mode_bit,
                a.unit, a.grain, TRUNC(a.ts) AS obs_day,
                MAX(CASE WHEN a.anomaly_flag IS NOT NULL THEN 1 ELSE 0 END) AS flagged,
+               MIN(a.anomaly_flag)                                         AS dir,
                MAX(CASE WHEN a.anomaly_flag IS NOT NULL THEN ABS(a.dev) END) AS abs_dev
         FROM   capa_anom a
         CROSS  JOIN cap_cfg cfg
@@ -303,14 +316,15 @@ WITH fk AS (
         GROUP  BY a.dbid, a.con_dbid, a.kind, a.alert_kind, a.series, a.baseline_mode, a.mode_bit,
                   a.unit, a.grain, TRUNC(a.ts)
      ),
-     -- obs_day minus the running count of flagged days is constant along a
-     -- run of consecutive flagged days: it names the episode.
+     -- obs_day minus the running count of flagged days of its direction is
+     -- constant along a run of consecutive flagged days of one direction:
+     -- with the direction it names the episode.
      ep AS (
         SELECT d.*,
                CASE WHEN d.flagged = 1
-                    THEN d.obs_day - SUM(d.flagged) OVER (PARTITION BY d.dbid, d.con_dbid, d.alert_kind,
-                                                                       d.series, d.baseline_mode
-                                                          ORDER BY d.obs_day) END AS grp
+                    THEN d.dir || TO_CHAR(d.obs_day - SUM(d.flagged) OVER (PARTITION BY d.dbid, d.con_dbid, d.alert_kind,
+                                                                                    d.series, d.baseline_mode, d.dir
+                                                                       ORDER BY d.obs_day), 'YYYYMMDD') END AS grp
         FROM   dy d
      ),
      g AS (
@@ -407,6 +421,8 @@ LEFT   JOIN capr_container c
 --   collect_state  NULL unless feed = 'LINK', as nothing is collected there.
 --                  Else DISABLED (enabled = 'N'), FAILING (an error newer than
 --                  the last good collect), NEVER (no good collect yet), OK.
+--   added_at       repository: when add_target registered the target (last
+--                  column); NULL elsewhere
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capr_targets AS
 SELECT t.target_name,
@@ -432,7 +448,8 @@ SELECT t.target_name,
            WHEN t.last_error_at > NVL(t.last_ok_at, DATE '1900-01-01') THEN 'FAILING'
            WHEN t.last_ok_at IS NULL                                   THEN 'NEVER'
            ELSE 'OK'
-       END                                                                AS collect_state
+       END                                                                AS collect_state,
+       t.added_at
 FROM   capv_target t
 LEFT   JOIN (SELECT dbid,
                     COUNT(*)                                          AS n_containers,
@@ -530,7 +547,8 @@ WITH src AS (
                         || TO_CHAR(f.peak_slope_bpd * f.cycle_days / 1073741824, 'FM99999990.00')
                         || ' GiB per cycle and the peak reaches the limit in '
                         || TO_CHAR(f.days_to_full, 'FM9999990') || ' days (last peak '
-                        || TO_CHAR(f.cycle_peak_pct, 'FM990.0') || '% of the limit)'
+                        || TO_CHAR(ROUND(100 * f.last_peak_bytes / NULLIF(f.limit_bytes, 0), 1), 'FM990.0')
+                        || '% of the limit)'
                     ELSE
                         'Tablespace ' || f.tablespace_name || ' forecast full in '
                         || TO_CHAR(f.days_to_full, 'FM9999990') || ' days ('
@@ -621,13 +639,13 @@ WITH src AS (
                        || ', ' || TO_CHAR(s.pct_of_limit, 'FM990.0') || '% of limit)'
                    WHEN 'SERIES_NEARLIMIT' THEN
                        CASE WHEN s.worst_inst_pct > NVL(s.pct_of_limit, -1) THEN
-                           s.series || ' on instance ' || TO_CHAR(s.worst_inst, 'FM9990')
-                           || ' is at ' || TO_CHAR(s.worst_inst_pct, 'FM990.0')
-                           || '% of its own limit now (fleet '
+                           s.series || ' peaked at ' || TO_CHAR(s.worst_inst_pct, 'FM990.0')
+                           || '% of its limit on instance ' || TO_CHAR(s.worst_inst, 'FM9990')
+                           || ' (database now '
                            || NVL(TO_CHAR(s.pct_of_limit, 'FM990.0'), 'n/a')
                            || '%, ' || RTRIM(TO_CHAR(s.cur_val, 'FM99999999990.99'), '.')
                            || ' of ' || NVL(RTRIM(TO_CHAR(s.cur_limit, 'FM99999999990.99'), '.'), 'n/a')
-                           || ' ' || s.unit || ' summed; forecast quality ' || s.quality || ')'
+                           || ' ' || s.unit || '; forecast quality ' || s.quality || ')'
                        ELSE
                        s.series || ' is at ' || TO_CHAR(s.pct_of_limit, 'FM990.0')
                        || '% of its limit now (' || RTRIM(TO_CHAR(s.cur_val, 'FM99999999990.99'), '.')
@@ -1541,10 +1559,14 @@ FROM  ( SELECT 'SGA_TOTAL' AS area, 1 AS area_rank, 'SGA total' AS area_label FR
 -- --------------------------------------------------------------------
 -- CAPR_MEM_VERDICT -- report section 8: CAPM_VERDICT, one row per (dbid,
 -- instance_number, area), ready to print.
---   reason_text     one sentence for the reason code (why).
+--   reason_text     one sentence for the reason code (why; a row with an
+--                   area serves that area only: ADVISOR_OFF names the
+--                   parameters that switch that area's advisor off).
 --   actionable      Y for a grade that advises a change or names a problem
 --                   (gr): UNDERSIZED, OVERSIZED, THRASHING, DRIFTING. OK and
---                   INSUFFICIENT_EVIDENCE are N. The briefing lists the Y rows.
+--                   INSUFFICIENT_EVIDENCE are N, and so is a reason whose adv
+--                   row says N (POOL_SLACK_ASMM: nothing to set). The
+--                   briefing lists the Y rows.
 --   current_size / suggested_size  the two sizes as text: whole GiB when the
 --                   size is a multiple of 1 GiB, else whole MiB, so a
 --                   suggestion reads as the value to set.
@@ -1555,21 +1577,26 @@ FROM  ( SELECT 'SGA_TOTAL' AS area, 1 AS area_rank, 'SGA total' AS area_label FR
 --                   do: a floor ("Set <parameter> to at least") when the
 --                   balance is THRASHING or an ASMM pool should grow, "Raise
 --                   <parameter> from .. to .." otherwise, "It could shrink
---                   from .. to .." for OVERSIZED; then one sentence per flag
---                   (exceeds_host_ram, exceeds_sga).
+--                   from .. to .." for OVERSIZED; then the reason's advice
+--                   (adv), and one sentence per note (limit_raise_bytes,
+--                   exceeds_host_ram, exceeds_sga, exceeds_sga_max).
+--   limit_raise_bytes / limit_raise_size / exceeds_sga_max  CAPM_VERDICT's,
+--                   the size as text like the other two.
 --   rank_mem        per database: by instance, then area_rank.
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capr_mem_verdict AS
-WITH why AS (
+WITH why0 AS (
         SELECT 'NOT_COLLECTED' AS reason,
                'No memory history was collected in the window.' AS reason_text FROM dual
         UNION ALL SELECT 'AMM',                 'The instance runs automatic memory management (memory_target), which is not analysed.' FROM dual
         UNION ALL SELECT 'MANUAL_SIZING',       'The SGA pools are sized manually, so there is no SGA total or balance to grade.' FROM dual
         UNION ALL SELECT 'ADVISOR_THIN',        'The advisor has too little history at or near the current size.' FROM dual
         UNION ALL SELECT 'ADVISOR_AND_SYMPTOM', 'The advisor estimates a material gain at a larger size, and a pressure symptom was observed.' FROM dual
+        UNION ALL SELECT 'GROW_UNPROVEN',       'A larger size looks worthwhile, but too few days were sampled to advise it.' FROM dual
         UNION ALL SELECT 'ADVISOR_ONLY',        'The advisor estimates a gain at a larger size, but no pressure symptom was observed.' FROM dual
         UNION ALL SELECT 'SYMPTOM_ONLY',        'A pressure symptom was observed, but the advisor estimates no material gain at a larger size.' FROM dual
         UNION ALL SELECT 'SHRINK_COSTS_LITTLE', 'The advisor estimates almost no cost at a smaller size, and no pressure was observed.' FROM dual
+        UNION ALL SELECT 'POOL_SLACK_ASMM',     'The advisor estimates almost no cost at a smaller size, but under ASMM the pool takes what sga_target leaves it.' FROM dual
         UNION ALL SELECT 'SHRINK_UNPROVEN',     'A smaller size looks cheap, but too few days were sampled to advise it.' FROM dual
         UNION ALL SELECT 'SIZED_RIGHT',         'Neither a larger nor a smaller size would change much.' FROM dual
         UNION ALL SELECT 'RESIZE_CHURN',        'The instance keeps moving memory between the buffer cache and the shared pool.' FROM dual
@@ -1579,6 +1606,19 @@ WITH why AS (
         UNION ALL SELECT 'PEAK_NEAR_LIMIT',     'PGA allocation peaked close to pga_aggregate_limit.' FROM dual
         UNION ALL SELECT 'WINDOW_TOO_SHORT',    'Too few days were sampled to judge the limit.' FROM dual
         UNION ALL SELECT 'PEAK_BELOW_LIMIT',    'PGA allocation stayed clear of pga_aggregate_limit.' FROM dual
+     ),
+     why AS (
+        SELECT reason, CAST(NULL AS VARCHAR2(20)) AS area, reason_text
+        FROM   why0
+        UNION ALL SELECT 'ADVISOR_OFF', 'PGA_TARGET',
+               'The PGA advisor was off in the window. It runs while pga_aggregate_target is above 0 and STATISTICS_LEVEL is TYPICAL or ALL.' FROM dual
+        UNION ALL SELECT 'ADVISOR_OFF', 'BUFFER_CACHE',
+               'The buffer cache advisor was off in the window. It runs while db_cache_advice is ON and STATISTICS_LEVEL is TYPICAL or ALL.' FROM dual
+     ),
+     adv AS (
+        SELECT 'POOL_SLACK_ASMM' AS reason, 'N' AS actionable,
+               ' Under ASMM its size parameter is a floor, so lowering it frees nothing. A smaller SGA is the SGA total verdict''s call.' AS advice
+        FROM   dual
      ),
      gr AS (
         SELECT 'UNDERSIZED' AS grade, 'is undersized' AS phrase, 'Y' AS actionable FROM dual
@@ -1599,7 +1639,12 @@ WITH why AS (
                     WHEN MOD(m.suggested_bytes, 1073741824) = 0
                     THEN TO_CHAR(m.suggested_bytes / 1073741824, 'FM99999990') || ' GiB'
                     ELSE TO_CHAR(ROUND(m.suggested_bytes / 1048576), 'FM99999990') || ' MiB'
-               END AS suggested_size
+               END AS suggested_size,
+               CASE WHEN m.limit_raise_bytes IS NULL THEN NULL
+                    WHEN MOD(m.limit_raise_bytes, 1073741824) = 0
+                    THEN TO_CHAR(m.limit_raise_bytes / 1073741824, 'FM99999990') || ' GiB'
+                    ELSE TO_CHAR(ROUND(m.limit_raise_bytes / 1048576), 'FM99999990') || ' MiB'
+               END AS limit_raise_size
         FROM   capm_verdict m
      )
 SELECT v.dbid,
@@ -1613,7 +1658,7 @@ SELECT v.dbid,
        v.grade,
        v.reason,
        CAST(w.reason_text AS VARCHAR2(200))     AS reason_text,
-       CAST(NVL(g.actionable, 'N') AS VARCHAR2(1)) AS actionable,
+       CAST(NVL(x.actionable, NVL(g.actionable, 'N')) AS VARCHAR2(1)) AS actionable,
        v.current_bytes,
        v.suggested_bytes,
        CAST(v.current_size   AS VARCHAR2(20))   AS current_size,
@@ -1642,20 +1687,31 @@ SELECT v.dbid,
                          || v.suggested_size || '.'
                     ELSE ' It could shrink from ' || v.current_size || ' to ' || v.suggested_size || '.'
                END
+            || x.advice
+            || CASE WHEN v.limit_raise_bytes IS NOT NULL
+                    THEN ' pga_aggregate_limit defaults to the greater of 2 GB, twice the target and 3 MB per process:'
+                         || ' if it is set explicitly, raise it to at least ' || v.limit_raise_size || '.' END
             || CASE WHEN v.exceeds_host_ram = 'Y'
                     THEN ' With the rest of the instance that passes '
                          || RTRIM(TO_CHAR(cfg.mem_host_ram_pct, 'FM990.99', 'NLS_NUMERIC_CHARACTERS=''.,'''), '.')
                          || '% of the host''s memory.' END
             || CASE WHEN v.exceeds_sga = 'Y'
                     THEN ' That does not fit in sga_target: raise sga_target first.' END
-            AS VARCHAR2(400))                   AS headline,
+            || CASE WHEN v.exceeds_sga_max = 'Y'
+                    THEN ' That is above sga_max_size: raise it as well, which takes a restart.' END
+            AS VARCHAR2(600))                   AS headline,
        ROW_NUMBER() OVER (PARTITION BY v.dbid
-                          ORDER BY v.instance_number, a.area_rank) AS rank_mem
+                          ORDER BY v.instance_number, a.area_rank) AS rank_mem,
+       v.limit_raise_bytes,
+       CAST(v.limit_raise_size AS VARCHAR2(20)) AS limit_raise_size,
+       v.exceeds_sga_max
 FROM   v
 JOIN   capr_mem_area a
   ON   a.area = v.area
 LEFT   JOIN why w
-  ON   w.reason = v.reason
+  ON   w.reason = v.reason AND (w.area IS NULL OR w.area = v.area)
+LEFT   JOIN adv x
+  ON   x.reason = v.reason
 LEFT   JOIN gr g
   ON   g.grade = v.grade
 LEFT   JOIN capr_container c

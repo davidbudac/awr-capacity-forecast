@@ -1,9 +1,14 @@
 # `bench/` — swingbench workload harness
 
-Generates realistic, *shaped* database load so this toolkit has genuine AWR
-history to forecast from. Everything here is optional: the suite itself never
-depends on it, and nothing in `bench/` is installed into the database by
-`install.sql`.
+The author's lab load generator, not part of the suite. It generates shaped
+database load so the lab database has genuine AWR history to forecast from.
+The suite never depends on it, `install.sql` installs nothing from `bench/`,
+and it is not tested beyond a parse check.
+
+It changes settings of the whole database: the AWR snapshot interval and
+retention in `CDB$ROOT`, and with `--redo` the redo log groups. Point it at a
+test database only. `env.sh.example` holds placeholders, and the scripts
+refuse to run while one is left in `env.sh`.
 
 ## Why it exists
 
@@ -27,8 +32,8 @@ everywhere. This harness fixes that by running a repeatable daily load profile:
 | --- | --- |
 | `env.sh.example` | copy to `env.sh` (gitignored) and fill in — the only place credentials live |
 | `lib/common.sh` | shared helpers: SQL\*Plus-over-SSH, forced AWR snapshots, logging |
-| `setup/00_redo_logs.sql` | opt-in (`--redo`): 3 × 512 MB online + 4 × 512 MB standby redo — stock 50 MB groups pin OLTP phases on `log file switch (checkpoint incomplete)` |
-| `setup/01_awr_settings.sql` | 15-minute snapshots, 35-day retention (CDB$ROOT) |
+| `setup/00_redo_logs.sql` | opt-in (`--redo`): 3 × 512 MB online + 4 × 512 MB standby redo for this instance's thread. Stock 50 MB groups pin OLTP phases on `log file switch (checkpoint incomplete)`. Stops after 30 log switches when a small group does not go INACTIVE. Not reversed by teardown |
+| `setup/01_awr_settings.sql` | 15-minute snapshots, 35-day retention (CDB$ROOT); `setup.sh` first saves the settings it finds to `logs/awr_settings.saved` (once) |
 | `setup/02_bench_objects.sql` | `SOETBS` + `SHTBS` (capped autoextend) and a PDB-local wizard DBA |
 | `setup/setup.sh` | runs both of the above, then `oewizard` / `shwizard` |
 | `configs/soe_oltp.xml`, `configs/sh_dss.xml` | charbench configs — **no host, no password**; overridden per run |
@@ -36,7 +41,7 @@ everywhere. This harness fixes that by running a repeatable daily load profile:
 | `run_day.sh` | the whole shape back-to-back, for an ad-hoc session |
 | `anomaly_load.sql` | bulk load that produces the tablespace outlier |
 | `cron/bench.crontab` | example schedule, one entry per phase |
-| `teardown.sh`, `teardown.sql` | reverse all of it, including the AWR settings |
+| `teardown.sh`, `teardown.sql` | drop the schemas, tablespaces and wizard account, and restore the saved AWR settings. The prompt lists every change first. Without `logs/awr_settings.saved`, `--awr` refuses |
 
 ## The shape
 
@@ -65,7 +70,7 @@ cp bench/env.sh.example bench/env.sh && $EDITOR bench/env.sh   # once
 ./bench/run_phase.sh peak             # a single phase
 crontab bench/cron/bench.crontab      # daily shape from here on
 
-./bench/teardown.sh                   # drop it all, restore AWR settings
+./bench/teardown.sh                   # drop it all, restore the saved AWR settings
 ```
 
 Results land in `bench/results/<stamp>_<phase>.xml` and logs in `bench/logs/`
@@ -89,7 +94,7 @@ a report if you want the client-side view.
 
 ## Sizing notes
 
-The test VM is small — **2 vCPU, 3 GB RAM, 1.5 GB SGA** — so it, not the
+The author's lab VM is small — **2 vCPU, 3 GB RAM, 1.5 GB SGA** — so it, not the
 swingbench client, is the limit. Both schemas build at `-scale 1` (~1 GB each)
 and `TBS_MAXSIZE` defaults to 6 GB per tablespace. The cap is deliberate:
 `days_to_full` is only meaningful against a bounded tablespace. If `SOETBS`

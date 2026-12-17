@@ -10,7 +10,9 @@
 -- and its password expiry, its direct grants on the twenty-eight DBA_HIST_* views
 -- and CDB_TABLESPACE_USAGE_METRICS, CONTAINER_DATA (CDB),
 -- the Diagnostics Pack setting, STATISTICS_LEVEL, AWR retention / interval and
--- how fresh the newest snapshot is. Exits non-zero when a FAIL line printed.
+-- how fresh the newest snapshot is (read only when the pack check passed:
+-- without the Diagnostics Pack it reads no DBA_HIST_* view). Exits non-zero
+-- when a FAIL line printed.
 -- The proof that the repository can read through its link is
 -- cap_repo.add_target, which probes every view over the link.
 --
@@ -51,6 +53,7 @@ DECLARE
     v_ret     NUMBER;
     v_ivl     NUMBER;
     v_age     NUMBER;
+    v_pack_ok BOOLEAN;
 
     TYPE t_list IS TABLE OF VARCHAR2(40);
     v_obj t_list := t_list(
@@ -139,36 +142,39 @@ BEGIN
     END IF;
 
     v_txt := param('control_management_pack_access');
-    emit(CASE WHEN UPPER(v_txt) LIKE '%DIAGNOSTIC%' THEN 'PASS' ELSE 'FAIL' END,
+    v_pack_ok := NVL(UPPER(v_txt), 'NONE') LIKE '%DIAGNOSTIC%';
+    emit(CASE WHEN v_pack_ok THEN 'PASS' ELSE 'FAIL' END,
          'pack access', NVL(v_txt, '(unknown)')
-         || CASE WHEN UPPER(v_txt) NOT LIKE '%DIAGNOSTIC%' THEN ': AWR needs the Diagnostics Pack' END);
+         || CASE WHEN NOT v_pack_ok THEN ': AWR needs the Diagnostics Pack; the AWR checks are skipped' END);
 
     v_txt := param('statistics_level');
     emit(CASE WHEN UPPER(v_txt) = 'BASIC' THEN 'FAIL' ELSE 'PASS' END,
          'statistics_level', NVL(v_txt, '(unknown)')
          || CASE WHEN UPPER(v_txt) = 'BASIC' THEN ': BASIC takes no AWR snapshots' END);
 
-    EXECUTE IMMEDIATE
-        'SELECT EXTRACT(DAY FROM retention) + EXTRACT(HOUR FROM retention) / 24,'
-        || '       EXTRACT(DAY FROM snap_interval) * 1440 + EXTRACT(HOUR FROM snap_interval) * 60'
-        || '       + EXTRACT(MINUTE FROM snap_interval)'
-        || ' FROM dba_hist_wr_control'
-        || ' WHERE dbid = (SELECT dbid FROM v$database)'
-        INTO v_ret, v_ivl;
-    emit(CASE WHEN v_ret < 2 THEN 'WARN' ELSE 'PASS' END, 'awr retention',
-         ROUND(v_ret, 1) || ' days, snapshot every ' || v_ivl || ' min'
-         || CASE WHEN v_ret < 2 THEN ': a collection outage longer than this loses data'
-                 ELSE ' (the repository keeps its own history; this only has to cover an outage)' END);
+    IF v_pack_ok THEN
+        EXECUTE IMMEDIATE
+            'SELECT EXTRACT(DAY FROM retention) + EXTRACT(HOUR FROM retention) / 24,'
+            || '       EXTRACT(DAY FROM snap_interval) * 1440 + EXTRACT(HOUR FROM snap_interval) * 60'
+            || '       + EXTRACT(MINUTE FROM snap_interval)'
+            || ' FROM dba_hist_wr_control'
+            || ' WHERE dbid = (SELECT dbid FROM v$database)'
+            INTO v_ret, v_ivl;
+        emit(CASE WHEN v_ret < 2 THEN 'WARN' ELSE 'PASS' END, 'awr retention',
+             ROUND(v_ret, 1) || ' days, snapshot every ' || v_ivl || ' min'
+             || CASE WHEN v_ret < 2 THEN ': a collection outage longer than this loses data'
+                     ELSE ' (the repository keeps its own history; this only has to cover an outage)' END);
 
-    EXECUTE IMMEDIATE
-        'SELECT COUNT(*), (CAST(SYSTIMESTAMP AS DATE) - CAST(MAX(end_interval_time) AS DATE)) * 24'
-        || ' FROM dba_hist_snapshot WHERE dbid = (SELECT dbid FROM v$database)'
-        INTO v_n, v_age;
-    IF v_n = 0 THEN
-        emit('FAIL', 'snapshots', 'none in DBA_HIST_SNAPSHOT');
-    ELSE
-        emit(CASE WHEN v_age > GREATEST(3, 3 * v_ivl / 60) THEN 'WARN' ELSE 'PASS' END, 'snapshots',
-             v_n || ', newest ' || ROUND(v_age, 1) || ' h old');
+        EXECUTE IMMEDIATE
+            'SELECT COUNT(*), (CAST(SYSTIMESTAMP AS DATE) - CAST(MAX(end_interval_time) AS DATE)) * 24'
+            || ' FROM dba_hist_snapshot WHERE dbid = (SELECT dbid FROM v$database)'
+            INTO v_n, v_age;
+        IF v_n = 0 THEN
+            emit('FAIL', 'snapshots', 'none in DBA_HIST_SNAPSHOT');
+        ELSE
+            emit(CASE WHEN v_age > GREATEST(3, 3 * v_ivl / 60) THEN 'WARN' ELSE 'PASS' END, 'snapshots',
+                 v_n || ', newest ' || ROUND(v_age, 1) || ' h old');
+        END IF;
     END IF;
 
     DBMS_OUTPUT.PUT_LINE(' ');

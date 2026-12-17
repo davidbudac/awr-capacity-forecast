@@ -3,16 +3,20 @@
 -- =====================================================================
 -- Before M25 an owner read its own AWR: create_owner.sql granted it SELECT on
 -- DBA_HIST_* and V_$PARAMETER and, in CDB$ROOT, CONTAINER_DATA = ALL. Nothing
--- reads AWR in the owner's name any more (a repository reads its copies), so
--- create_owner.sql and uninstall.sql include this script to revoke those
--- grants from the owner. Also runnable on its own, from the repo root:
+-- reads AWR in the owner's name any more (a repository reads its copies).
+-- create_owner.sql and uninstall.sql include this script, and it PRINTS the
+-- REVOKE / ALTER USER statements for such grants; it changes nothing. The
+-- grants may belong to another tool when an existing user is named as owner,
+-- and no public release ever shipped local mode, so it executes them only
+-- when asked:
 --
 --   SQL> DEFINE revoke_owner = C##AWRCAP   -- default: the current schema
+--   SQL> DEFINE revoke_local = Y           -- default: print only
 --   SQL> @revoke_local_grants.sql
 --
--- Only the grantor can revoke, so it revokes as SYSDBA and otherwise prints
--- the statements to run as SYSDBA; a grant made CONTAINER=ALL is revoked only
--- from CDB$ROOT. Silent when the owner holds none of them. Idempotent.
+-- Only the grantor can revoke, so it executes only as SYSDBA; a grant made
+-- CONTAINER=ALL is revoked only from CDB$ROOT. Silent when the owner holds
+-- none of them. Idempotent.
 --
 SET APPINFO OFF
 SET APPINFO "AWRCAP/revoke_local_grants.sql"
@@ -23,13 +27,16 @@ SET SERVEROUTPUT ON SIZE UNLIMITED FORMAT WRAPPED
 
 SET TERMOUT OFF
 COLUMN cap_rv_in NEW_VALUE revoke_owner NOPRINT
-SELECT NULL AS cap_rv_in FROM dual WHERE 1 = 0;
+COLUMN cap_rl_in NEW_VALUE revoke_local NOPRINT
+SELECT NULL AS cap_rv_in, NULL AS cap_rl_in FROM dual WHERE 1 = 0;
 COLUMN cap_rv_in CLEAR
+COLUMN cap_rl_in CLEAR
 SET TERMOUT ON
 
 DECLARE
     v_owner VARCHAR2(128) := UPPER(NVL(TRIM('&revoke_owner'), SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')));
     v_dba   BOOLEAN       := SYS_CONTEXT('USERENV', 'ISDBA') = 'TRUE';
+    v_run   BOOLEAN       := NVL(UPPER(TRIM('&revoke_local')), 'N') = 'Y';
     v_root  BOOLEAN       := SYS_CONTEXT('USERENV', 'CON_ID') = '1';
     v_cur   SYS_REFCURSOR;
     v_tab   VARCHAR2(128);
@@ -40,10 +47,16 @@ DECLARE
     PROCEDURE act(p_sql IN VARCHAR2, p_here IN BOOLEAN) IS
     BEGIN
         IF v_first THEN
-            DBMS_OUTPUT.PUT_LINE('  local-mode grants of ' || v_owner || ' (retired in M25):');
+            DBMS_OUTPUT.PUT_LINE('  ' || v_owner || ' holds grants a local-mode install (retired in M25)'
+                                 || ' would have given it.');
+            IF NOT v_run THEN
+                DBMS_OUTPUT.PUT_LINE('  Printed only: they may belong to another tool. If the suite gave'
+                                     || ' them, run these (or DEFINE revoke_local = Y and run'
+                                     || ' @revoke_local_grants.sql):');
+            END IF;
             v_first := FALSE;
         END IF;
-        IF v_dba AND p_here THEN
+        IF v_run AND v_dba AND p_here THEN
             EXECUTE IMMEDIATE p_sql;
             DBMS_OUTPUT.PUT_LINE('  done    ' || p_sql);
         ELSE
@@ -90,4 +103,4 @@ BEGIN
 END;
 /
 
-UNDEFINE revoke_owner
+UNDEFINE revoke_owner revoke_local

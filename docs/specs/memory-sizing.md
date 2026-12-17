@@ -1,6 +1,6 @@
 # Spec: instance memory sizing (SGA / PGA)
 
-Status: ready for implementation. Milestone M26 in PLAN.md.
+Status: implemented in release 27.0 (milestone M26 in dev/PLAN.md). This is the design record; the code and docs/reference.html are the current behaviour.
 Decided in a design session on 2026-11-09. Facts marked "verified" were read
 from a 19.27 CDB (ASMM, one instance, three containers).
 
@@ -281,7 +281,7 @@ Decided on 2026-11-09 from a probe of real AWR (19.27, ASMM, one long startup wi
 
 Facts the rules rest on (verified)
 
-- The shared pool, SGA and PGA advisors are cumulative since instance startup and do not reset when a pool is resized. The buffer cache advisor resets its estimates at every resize of the cache.
+- The shared pool, SGA and PGA advisors are cumulative since instance startup and do not reset when a pool is resized. The buffer cache advisor resets its estimates at every resize of the cache, so an interval in which the cache was resized gives no buffer cache advisor increment (the component history shows the resize).
 - Advised sizes are absolute. The buffer cache advisor lists granule multiples. The shared pool advisor lists about thirty sizes around the current one, and the list moves when the pool is resized. The SGA advisor lists fixed fractions of `sga_target`. The PGA advisor lists fixed fractions of `pga_aggregate_target`.
 - The component history carries the granule size, a cumulative operation counter per component and the type and mode of the last operation, on every snapshot. Resize activity is read from it. The resize operations view is not needed for a verdict.
 - Wait time and waits for free buffers are in the system event history, so the buffer pool statistics view is not needed.
@@ -327,7 +327,7 @@ Symptoms
 
 - A symptom is observed, not estimated. Wait-event symptoms are measured as time waited divided by DB time.
 - PGA target: multi-pass share of work area executions, one-pass share, observed over-allocations, time on temporary segment direct path I/O. The smallest share of the target left for automatic work areas is shown as context.
-- Buffer cache: time waited for free buffers, and the cache having been grown by the instance.
+- Buffer cache: time waited for free buffers. That the instance grew the cache is shown as context: a cache ASMM grows once is no pressure.
 - Shared pool: time on shared pool latch, library cache mutex and load lock waits and on forced component growth, library cache reload ratio, dictionary cache miss ratio, and forced (immediate) grows of the pool. A consistently high share of free memory is slack evidence.
 - SGA total: both pools show a symptom, or a pool was grown by force.
 - A symptom has an evidence row only when its source was collected in the window. An event with no row is then zero. Without the source there is no row, so an uncollected instance is never shown "0 % free buffer waits".
@@ -335,16 +335,19 @@ Symptoms
 
 Decision table for an advisor-based area, first match wins
 
-1. No memory history in the window (no row of the area's advisor, switched on or off): `INSUFFICIENT_EVIDENCE`, `NOT_COLLECTED`.
-2. AMM: `INSUFFICIENT_EVIDENCE`, `AMM`.
-3. SGA total or SGA balance under manual sizing: `INSUFFICIENT_EVIDENCE`, `MANUAL_SIZING`.
-4. Thin advisor coverage: `INSUFFICIENT_EVIDENCE`, `ADVISOR_THIN`.
-5. Advisor pressure and at least one symptom: `UNDERSIZED`, `ADVISOR_AND_SYMPTOM`.
-6. Advisor pressure alone: `OK`, `ADVISOR_ONLY`.
-7. Symptom alone: `OK`, `SYMPTOM_ONLY`.
-8. Advisor slack, no pressure of any kind, enough sampled days: `OVERSIZED`, `SHRINK_COSTS_LITTLE`.
-9. Advisor slack, no pressure, too few days: `OK`, `SHRINK_UNPROVEN`.
-10. Otherwise: `OK`, `SIZED_RIGHT`.
+1. Outside AMM, the advisor switched off at its latest snapshot in the window: `INSUFFICIENT_EVIDENCE`, `ADVISOR_OFF`. The buffer cache and PGA advisors write a status (OFF under `STATISTICS_LEVEL` BASIC or `db_cache_advice` OFF), and the PGA advisor is off while `pga_aggregate_target` is 0. The SGA and shared pool advisors write no status. The reason names the parameters that switch the advisor on.
+2. No memory history in the window (no row of the area's advisor): `INSUFFICIENT_EVIDENCE`, `NOT_COLLECTED`.
+3. AMM: `INSUFFICIENT_EVIDENCE`, `AMM`.
+4. SGA total or SGA balance under manual sizing: `INSUFFICIENT_EVIDENCE`, `MANUAL_SIZING`.
+5. Thin advisor coverage: `INSUFFICIENT_EVIDENCE`, `ADVISOR_THIN`.
+6. Advisor pressure and at least one symptom on at least `mem_min_days` sampled days: `UNDERSIZED`, `ADVISOR_AND_SYMPTOM`.
+7. The same on fewer days: `OK`, `GROW_UNPROVEN`.
+8. Advisor pressure alone: `OK`, `ADVISOR_ONLY`.
+9. Symptom alone: `OK`, `SYMPTOM_ONLY`.
+10. A buffer cache or shared pool under ASMM with advisor slack, no pressure of any kind, enough sampled days: `OVERSIZED`, `POOL_SLACK_ASMM`, with no suggested size and no parameter. The pool's parameter is a floor, so lowering it frees nothing. The SGA total verdict owns the shrink. The row is not actionable.
+11. Advisor slack, no pressure of any kind, enough sampled days: `OVERSIZED`, `SHRINK_COSTS_LITTLE`.
+12. Advisor slack, no pressure, too few days: `OK`, `SHRINK_UNPROVEN`.
+13. Otherwise: `OK`, `SIZED_RIGHT`.
 
 Suggested size
 
@@ -352,13 +355,18 @@ Suggested size
 - Shrinking: the smallest candidate inside the step cap that satisfies the slack rule.
 - A suggestion is always a size the advisor evaluated, so no granule rounding is needed.
 - Each verdict names the parameter the suggestion is for. Under ASMM a buffer cache or shared pool suggestion is a floor (`db_cache_size`, `shared_pool_size`).
-- The host memory flag is set on the SGA total, PGA target and PGA limit rows: the suggested size plus the current size of the other side against the host memory knob.
+- A larger PGA target can need a larger `pga_aggregate_limit`. The limit defaults to the greater of 2 GB, twice the target and 3 MB per process. When twice the suggested target passes the current limit, the verdict says to raise the limit to at least that if it is set explicitly (`limit_raise_bytes`). The copy does not say whether the limit is set explicitly. The host memory flag then counts the limit, not the target.
+- A larger `sga_target` above `sga_max_size` needs `sga_max_size` raised too, and that takes a restart. The verdict says so (`exceeds_sga_max`).
+- `PGA_LIMIT` judges the exact peak percentage. Its evidence shows two decimals cut, never rounded up to the knob. Its suggestion is always above the current limit.
+- The host memory flag is set on the SGA total, PGA target and PGA limit rows: the suggested size (for the PGA target, the limit it needs when that is larger) plus the current size of the other side against the host memory knob.
 - The SGA flag is set on a buffer cache or shared pool suggestion under ASMM: `exceeds_sga` is `Y` when the suggested size is above what the two pools hold together now. The two pools share what the rest of the SGA leaves, so such a floor does not fit in `sga_target` even with the other pool at nothing. The suggestion is not reduced, as for host memory: it says how large the pool wants to be, and the SGA total verdict says what to raise first. `N` does not promise that the other pool can spare the memory. On the test database the advisor asked for a shared pool floor above the whole `sga_target`.
 
 SGA balance
 
 - Per component and snapshot interval: operations (the increment of the operation counter) and the net size change.
-- A reversal is a pool whose net move changes sign inside the window, or an interval with operations and no net change.
+- Only the instance's own resizes count: intervals whose last operation is `DEFERRED` or `IMMEDIATE`. A `MANUAL` resize is the DBA's, and `STATIC` means never resized.
+- A move takes memory from one component and gives it to another: two operations. Operations count per interval as the largest count of one component, so a move counts once.
+- A reversal is a pool whose net move changes sign inside the window, or an interval with operations and no net change. The two pools move as mirror images, so the count is the larger of the two pools' counts, and one swing counts once.
 - `THRASHING` when operations per day or reversals reach their knobs. The suggestion is a floor for the pool with the most growing intervals (the shared pool on a tie), equal to the largest size it reached in the window.
 - Reversals and operations per day miss a pool that the instance squeezes one way. On the test database forced shared pool grows took the buffer cache from 256 MiB to 48 MiB under a 1536 MiB `sga_target`, with one operation a day and no reversal.
 - The pool shift signal, `SGA_POOL_SHIFT_PCT`, measures that. For the buffer cache and the shared pool it takes the pool's largest size in the window minus its size at the latest snapshot. The signal is the larger of the two losses as a percentage of `sga_target`. It is a symptom of area `SGA_BALANCE` and reads pressure at or above the shift knob, `mem_shift_pct` (default 10). Its sentence names the pool that shrank with its peak and current size, and the other pool with its smallest and current size.

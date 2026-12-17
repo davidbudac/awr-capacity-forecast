@@ -9,7 +9,9 @@
 --                     after the other in one session (M24.12), so no step
 --                     starts while another runs, whatever the fleet size:
 --                       PURGE    cap_repo.purge (repository mode): delete the
---                                copies older than repo_retention_days
+--                                copies older than repo_retention_days; then
+--                                cap_results.purge: the refresh runs older
+--                                than results_retention_days
 --                       RETRAIN  cap_forecast_ml.train_all: the Tier 2 OML
 --                                ESM models against the latest AWR days.
 --                                Needs CREATE MINING MODEL. Nightly because
@@ -24,8 +26,8 @@
 --                                file (below)
 --                     The schedule is the nightly_interval DEFINE; the
 --                     steps, in that order, the nightly_steps DEFINE (default
---                     all four, PURGE only in repository mode, SPOOL only
---                     when the directory object exists). A failed step does
+--                     all four, SPOOL only when the directory object
+--                     exists). A failed step does
 --                     not stop the later ones: the run ends FAILED
 --                     (ORA-20080) naming each failed step, every step's
 --                     outcome and seconds are in the run's OUTPUT
@@ -61,9 +63,21 @@
 -- CAP_REPORT_SPOOL). The procedure keeps the plain name -- it is the thing
 -- you call by hand -- and the job takes the suffix.
 --
--- ALL JOBS ARE CREATED DISABLED. Nothing runs until you enable them (the
+-- A NEW JOB IS CREATED DISABLED. Nothing runs until you enable it (the
 -- closing PROMPT block shows how). Re-running this script is idempotent: it
--- drops the jobs if they exist, then recreates them, again disabled.
+-- drops the jobs if they exist and recreates them, and a job that was
+-- enabled is enabled again (an upgrade keeps the site running). A
+-- CAP_NIGHTLY_JOB run in progress is never stopped: the script then exits
+-- with ORA-20082 before it changes anything; re-run it after the run. A
+-- running CAP_COLLECT_JOB is stopped (each chunk is atomic, the next run
+-- repeats the cut one).
+--
+-- Each job has a max_run_duration (DEFINEs nightly_max_hours, default 8, and
+-- collect_max_minutes, default 60). The scheduler then raises the
+-- JOB_OVER_MAX_DUR event and lets the run go on; doctor.sql section 10 warns
+-- about a run past it. A hung DB link is the usual cause of a collect that
+-- never ends: set SQLNET.RECV_TIMEOUT and SQLNET.EXPIRE_TIME in the
+-- repository's sqlnet.ora (docs/reference.html#repository).
 --
 -- Why the spool job is not "the report": SQL*Plus spooling cannot happen
 -- inside a scheduler PL/SQL job -- there is no SQL*Plus there. So the job
@@ -81,6 +95,8 @@
 --                                        -- optional; default above
 --   SQL> DEFINE collect_interval = 'FREQ=MINUTELY;INTERVAL=30'
 --                                        -- optional; default hourly at :05
+--   SQL> DEFINE nightly_max_hours = 8    -- optional; default 8
+--   SQL> DEFINE collect_max_minutes = 60 -- optional; default 60
 --   SQL> @install_jobs.sql
 --
 -- The directory object is NOT created here (that needs CREATE ANY DIRECTORY
@@ -120,6 +136,12 @@ SELECT NVL('&nightly_interval', 'FREQ=DAILY;BYHOUR=1;BYMINUTE=0;BYSECOND=0') AS 
 COLUMN collect_interval NEW_VALUE collect_interval NOPRINT
 SELECT CAST(NULL AS VARCHAR2(200)) AS collect_interval FROM dual WHERE 1 = 0;
 SELECT NVL('&collect_interval', 'FREQ=HOURLY;BYMINUTE=5;BYSECOND=0') AS collect_interval FROM dual;
+COLUMN nightly_max_hours NEW_VALUE nightly_max_hours NOPRINT
+SELECT CAST(NULL AS VARCHAR2(10)) AS nightly_max_hours FROM dual WHERE 1 = 0;
+SELECT NVL(TRIM('&nightly_max_hours'), '8') AS nightly_max_hours FROM dual;
+COLUMN collect_max_minutes NEW_VALUE collect_max_minutes NOPRINT
+SELECT CAST(NULL AS VARCHAR2(10)) AS collect_max_minutes FROM dual WHERE 1 = 0;
+SELECT NVL(TRIM('&collect_max_minutes'), '60') AS collect_max_minutes FROM dual;
 -- Repository mode = package CAP_REPO in the target schema (ALL_OBJECTS on
 -- CURRENT_SCHEMA: USER_OBJECTS follows the session user).
 COLUMN repo_mode NEW_VALUE repo_mode NOPRINT
@@ -128,17 +150,48 @@ FROM   all_objects
 WHERE  owner       = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
   AND  object_name = 'CAP_REPO'
   AND  object_type = 'PACKAGE';
--- Default steps: PURGE where there are copies, SPOOL where its directory
--- object is.
+-- Default steps: SPOOL where its directory object is.
 COLUMN nightly_steps NEW_VALUE nightly_steps NOPRINT
 SELECT CAST(NULL AS VARCHAR2(200)) AS nightly_steps FROM dual WHERE 1 = 0;
 SELECT UPPER(NVL(TRIM('&nightly_steps'),
-           TRIM(CASE WHEN '&repo_mode' = 'Y' THEN 'PURGE ' END || 'RETRAIN REFRESH'
+           'PURGE RETRAIN REFRESH'
                 || CASE WHEN EXISTS (SELECT 1 FROM all_directories
                                      WHERE  directory_name = '&report_dir')
-                        THEN ' SPOOL' END))) AS nightly_steps
+                        THEN ' SPOOL' END)) AS nightly_steps
 FROM   dual;
+-- Which jobs are enabled now, so a re-run enables them again. The jobs
+-- CAP_NIGHTLY_JOB replaced (M24.12) count for it.
+COLUMN was_nightly NEW_VALUE was_nightly NOPRINT
+COLUMN was_collect NEW_VALUE was_collect NOPRINT
+SELECT NVL(MAX(CASE WHEN job_name <> 'CAP_COLLECT_JOB' AND enabled = 'TRUE' THEN 'Y' END), 'N') AS was_nightly,
+       NVL(MAX(CASE WHEN job_name =  'CAP_COLLECT_JOB' AND enabled = 'TRUE' THEN 'Y' END), 'N') AS was_collect
+FROM   all_scheduler_jobs
+WHERE  owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+  AND  job_name IN ('CAP_NIGHTLY_JOB', 'CAP_COLLECT_JOB', 'CAP_REFRESH_JOB', 'CAP_ML_RETRAIN',
+                    'CAP_REPORT_SPOOL_JOB', 'CAP_PURGE_JOB');
 SET TERMOUT ON
+
+-- --------------------------------------------------------------------
+-- A nightly run in progress: change nothing. Dropping the job would stop
+-- it mid-step, and re-creating CAP_NIGHTLY would wait for it to end.
+-- --------------------------------------------------------------------
+WHENEVER SQLERROR EXIT FAILURE
+DECLARE
+    v_start VARCHAR2(30);
+BEGIN
+    SELECT MAX(TO_CHAR(r.elapsed_time)) INTO v_start
+    FROM   all_scheduler_running_jobs r
+    WHERE  r.owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+      AND  r.job_name = 'CAP_NIGHTLY_JOB';
+    IF v_start IS NOT NULL THEN
+        RAISE_APPLICATION_ERROR(-20082, 'CAP_NIGHTLY_JOB is running (for ' || v_start
+            || '): install_jobs.sql changed nothing. Re-run it when the run has ended'
+            || ' (ALL_SCHEDULER_RUNNING_JOBS), or stop the run first:'
+            || ' EXEC DBMS_SCHEDULER.STOP_JOB(''CAP_NIGHTLY_JOB'')');
+    END IF;
+END;
+/
+WHENEVER SQLERROR CONTINUE
 
 PROMPT
 PROMPT ============================================================
@@ -212,6 +265,13 @@ AS
     l_mod   VARCHAR2(64);
     l_act   VARCHAR2(64);
 
+    -- The decimal point is '.' whatever the job's NLS (the creating
+    -- session's): the file is read by programs.
+    FUNCTION num(p_n NUMBER) RETURN VARCHAR2 IS
+    BEGIN
+        RETURN TO_CHAR(ROUND(p_n, 2), 'TM9', 'NLS_NUMERIC_CHARACTERS=''.,''');
+    END num;
+
     PROCEDURE alert_line(p_sev VARCHAR2, p_kind VARCHAR2, p_db VARCHAR2, p_key VARCHAR2,
                          p_day DATE, p_val NUMBER, p_thr NUMBER, p_unit VARCHAR2, p_msg VARCHAR2) IS
     BEGIN
@@ -221,8 +281,8 @@ AS
             NVL(p_db, '-')                          || '|' ||
             NVL(p_key, '-')                         || '|' ||
             NVL(TO_CHAR(p_day, 'YYYY-MM-DD'), '-')  || '|' ||
-            NVL(TO_CHAR(ROUND(p_val, 2)), '-')      || '|' ||
-            NVL(TO_CHAR(ROUND(p_thr, 2)), '-')      || '|' ||
+            NVL(num(p_val), '-')                    || '|' ||
+            NVL(num(p_thr), '-')                    || '|' ||
             NVL(p_unit, '-')                        || '|' ||
             NVL(p_msg, '-'));
     END alert_line;
@@ -345,19 +405,20 @@ END cap_report_spool;
 
 PROMPT -- creating procedure cap_nightly ...
 
-CREATE OR REPLACE PROCEDURE cap_nightly (p_steps IN VARCHAR2 DEFAULT 'RETRAIN REFRESH SPOOL',
+CREATE OR REPLACE PROCEDURE cap_nightly (p_steps IN VARCHAR2 DEFAULT 'PURGE RETRAIN REFRESH SPOOL',
                                          p_dir   IN VARCHAR2 DEFAULT 'CAP_REPORTS')
 AUTHID DEFINER
 AS
     -- The night's work in a fixed order, each step after the previous one
-    -- has ended (M24.12): PURGE (cap_repo.purge), RETRAIN
-    -- (cap_forecast_ml.train_all), REFRESH (cap_results.refresh), SPOOL
-    -- (cap_report_spool(p_dir)). p_steps names the steps to run, any order,
-    -- blank-separated; the order stays this one. A failed step is rolled
-    -- back and the later steps still run; at the end ORA-20080 names every
-    -- failed step. Each step's outcome and seconds go to DBMS_OUTPUT, which
-    -- the scheduler keeps as the run's OUTPUT. cap_repo exists only in
-    -- repository mode, hence the dynamic call.
+    -- has ended (M24.12): PURGE (cap_repo.purge where it exists, then
+    -- cap_results.purge), RETRAIN (cap_forecast_ml.train_all), REFRESH
+    -- (cap_results.refresh), SPOOL (cap_report_spool(p_dir)). p_steps names
+    -- the steps to run, any order, blank-separated; the order stays this
+    -- one. A failed step is rolled back and the later steps still run; at the
+    -- end ORA-20080 names every failed step. Each step's outcome and seconds
+    -- go to DBMS_OUTPUT, which the scheduler keeps as the run's OUTPUT
+    -- (its first 2000 characters; BINARY_OUTPUT holds all of it). cap_repo
+    -- exists only in repository mode, hence the dynamic call.
     TYPE t_steps IS TABLE OF VARCHAR2(10);
     c_order  CONSTANT t_steps := t_steps('PURGE', 'RETRAIN', 'REFRESH', 'SPOOL');
     l_steps  VARCHAR2(400) := ' ' || UPPER(TRIM(p_steps)) || ' ';
@@ -370,6 +431,29 @@ AS
     BEGIN
         RETURN TO_CHAR(ROUND((DBMS_UTILITY.GET_TIME - l_t0) / 100)) || ' s';
     END secs;
+
+    -- Both purges run; the copies' error, if any, is raised after the
+    -- results' purge.
+    PROCEDURE purge IS
+        l_n   PLS_INTEGER;
+        l_err VARCHAR2(4000);
+    BEGIN
+        SELECT COUNT(*) INTO l_n FROM user_objects
+        WHERE  object_name = 'CAP_REPO' AND object_type = 'PACKAGE';
+        IF l_n > 0 THEN
+            BEGIN
+                EXECUTE IMMEDIATE 'BEGIN cap_repo.purge; END;';
+            EXCEPTION
+                WHEN OTHERS THEN
+                    ROLLBACK;
+                    l_err := SQLERRM;
+            END;
+        END IF;
+        cap_results.purge;
+        IF l_err IS NOT NULL THEN
+            RAISE_APPLICATION_ERROR(-20080, 'cap_repo.purge: ' || l_err);
+        END IF;
+    END purge;
 BEGIN
     DBMS_APPLICATION_INFO.READ_MODULE(l_mod, l_act);
     DBMS_APPLICATION_INFO.SET_MODULE('AWRCAP/cap_nightly', NULL);
@@ -387,7 +471,7 @@ BEGIN
         l_t0 := DBMS_UTILITY.GET_TIME;
         BEGIN
             CASE c_order(i)
-                WHEN 'PURGE'   THEN EXECUTE IMMEDIATE 'BEGIN cap_repo.purge; END;';
+                WHEN 'PURGE'   THEN purge;
                 WHEN 'RETRAIN' THEN cap_forecast_ml.train_all;
                 WHEN 'REFRESH' THEN cap_results.refresh;
                 WHEN 'SPOOL'   THEN cap_report_spool(p_dir);
@@ -438,7 +522,7 @@ BEGIN
 END;
 /
 
-PROMPT -- (re)creating the jobs, DISABLED ...
+PROMPT -- (re)creating the jobs ...
 
 -- --------------------------------------------------------------------
 -- Drop-if-exists. ORA-27475 (unknown job) / ORA-27476 (does not exist) are
@@ -479,7 +563,15 @@ BEGIN
         enabled         => FALSE,
         auto_drop       => FALSE,
         comments        => 'AWR capacity: the nightly steps in order (cap_nightly: &nightly_steps)');
-    DBMS_OUTPUT.PUT_LINE('  created CAP_NIGHTLY_JOB   (disabled, &nightly_interval: &nightly_steps)');
+    DBMS_SCHEDULER.SET_ATTRIBUTE('CAP_NIGHTLY_JOB', 'max_run_duration',
+                                 NUMTODSINTERVAL(TO_NUMBER('&nightly_max_hours'), 'HOUR'));
+    IF '&was_nightly' = 'Y' THEN
+        DBMS_SCHEDULER.ENABLE('CAP_NIGHTLY_JOB');
+        DBMS_OUTPUT.PUT_LINE('  created CAP_NIGHTLY_JOB   (ENABLED again: it was enabled before;'
+                             || ' &nightly_interval: &nightly_steps)');
+    ELSE
+        DBMS_OUTPUT.PUT_LINE('  created CAP_NIGHTLY_JOB   (disabled, &nightly_interval: &nightly_steps)');
+    END IF;
 END;
 /
 
@@ -498,17 +590,26 @@ BEGIN
         enabled         => FALSE,
         auto_drop       => FALSE,
         comments        => 'AWR capacity: copy the targets'' AWR (cap_repo.collect)');
-    DBMS_OUTPUT.PUT_LINE('  created CAP_COLLECT_JOB   (disabled, &collect_interval)');
+    DBMS_SCHEDULER.SET_ATTRIBUTE('CAP_COLLECT_JOB', 'max_run_duration',
+                                 NUMTODSINTERVAL(TO_NUMBER('&collect_max_minutes'), 'MINUTE'));
+    IF '&was_collect' = 'Y' THEN
+        DBMS_SCHEDULER.ENABLE('CAP_COLLECT_JOB');
+        DBMS_OUTPUT.PUT_LINE('  created CAP_COLLECT_JOB   (ENABLED again: it was enabled before;'
+                             || ' &collect_interval)');
+    ELSE
+        DBMS_OUTPUT.PUT_LINE('  created CAP_COLLECT_JOB   (disabled, &collect_interval)');
+    END IF;
 END;
 /
 
 PROMPT
 PROMPT -- current state:
 SET FEEDBACK ON
-COLUMN job_name        FORMAT A20
-COLUMN enabled         FORMAT A8
-COLUMN repeat_interval FORMAT A44
-SELECT job_name, enabled, repeat_interval
+COLUMN job_name         FORMAT A20
+COLUMN enabled          FORMAT A8
+COLUMN repeat_interval  FORMAT A44
+COLUMN max_run_duration FORMAT A30
+SELECT job_name, enabled, repeat_interval, max_run_duration
 FROM   all_scheduler_jobs
 WHERE  owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
   AND  job_name IN ('CAP_NIGHTLY_JOB', 'CAP_COLLECT_JOB')
@@ -517,7 +618,7 @@ SET FEEDBACK OFF
 
 PROMPT
 PROMPT ============================================================
-PROMPT  Jobs installed, DISABLED. To turn them on:
+PROMPT  Jobs installed (a new job is DISABLED). To turn them on:
 PROMPT    EXEC DBMS_SCHEDULER.ENABLE('CAP_NIGHTLY_JOB')
 BEGIN
     IF '&repo_mode' = 'Y' THEN

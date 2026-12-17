@@ -14,8 +14,9 @@
 --                    dbid, con_dbid, series)
 --   CAP_ALERT_STATE  one row per CAPR_ALERTS state_key: OPEN / RESOLVED,
 --                    first / last seen, severities, the operator's ack
---   CAP_ALERT_EVENT  NEW / ESCALATED / DEESCALATED / RESOLVED / REOPENED, one
---                    row per state change, event_id = run_id * 100000 + n
+--   CAP_ALERT_EVENT  NEW / ESCALATED / DEESCALATED / RESOLVED / REOPENED /
+--                    RECURRED, one row per state change, event_id = run_id *
+--                    100000 + n
 --
 --   <view>_S         one per view in cap_results.snap_views: snap_run_id and
 --                    the view's columns, the newest OK run's rows. A cache,
@@ -176,6 +177,7 @@ BEGIN
     add_col('cap_alert_state', 'ack_note        VARCHAR2(400)');
     add_col('cap_alert_state', 'ack_by          VARCHAR2(128)');
     add_col('cap_alert_state', 'acked_at        DATE');
+    add_col('cap_alert_state', 'newest_obs_day  DATE');
 
     -- ---- CAP_ALERT_EVENT ----
     create_tab('CREATE TABLE cap_alert_event (event_id NUMBER CONSTRAINT cap_alert_event_pk PRIMARY KEY)');
@@ -203,7 +205,7 @@ END;
 COMMENT ON TABLE cap_run         IS 'Results layer: one row per CAP_RESULTS.refresh call. status RUNNING / OK / FAILED.';
 COMMENT ON TABLE cap_fit_hist    IS 'Results layer: CAPR_FIT snapshotted by every refresh run (run_id, as_of_day + every CAPR_FIT column).';
 COMMENT ON TABLE cap_alert_state IS 'Results layer: one row per CAPR_ALERTS state_key. state OPEN / RESOLVED, first / last seen, severities, ack.';
-COMMENT ON TABLE cap_alert_event IS 'Results layer: alert state changes (NEW, ESCALATED, DEESCALATED, RESOLVED, REOPENED) per refresh run.';
+COMMENT ON TABLE cap_alert_event IS 'Results layer: alert state changes (NEW, ESCALATED, DEESCALATED, RESOLVED, REOPENED, RECURRED) per refresh run.';
 COMMENT ON COLUMN cap_run.as_of_day         IS 'The day the run is as of. Before today = a backdated run: fits only, no alert state.';
 COMMENT ON COLUMN cap_run.backdated         IS 'Y when as_of_day is before the day the run executed.';
 COMMENT ON COLUMN cap_run.cov_n_dbid        IS 'CAPR_COVERAGE rows (dbids) at the run.';
@@ -213,6 +215,7 @@ COMMENT ON COLUMN cap_fit_hist.proj_30      IS 'The REGR projection at last_day 
 COMMENT ON COLUMN cap_fit_hist.proj_30_lo   IS 'Lower edge of its 95% band. CAPR_FIT_TRACK checks later values against the band.';
 COMMENT ON COLUMN cap_fit_hist.proj_30_hi   IS 'Upper edge of its 95% band.';
 COMMENT ON COLUMN cap_alert_state.missed_runs IS 'Consecutive live runs the key was missing from CAPR_ALERTS; resolve_grace_runs of them resolve it.';
+COMMENT ON COLUMN cap_alert_state.newest_obs_day IS 'Anomaly kinds: the newest flagged day any refresh saw for the key. A later run whose newest episode starts after it writes RECURRED.';
 COMMENT ON COLUMN cap_alert_state.ack_until IS 'Acknowledged until this time (CAP_RESULTS.ack). 9999-12-31 = until it resolves. CAPR_ALERTS_LATEST hides it until then.';
 
 -- --------------------------------------------------------------------
@@ -481,6 +484,8 @@ WHERE  r.status = 'OK';
 --              the alert events of the runs after the older run up to the
 --              latest one, for this series' alert kinds; events lists the
 --              counts per kind, e.g. 'TBSPC_FULL NEW 1, TBSPC_ANOM NEW 1'
+--   n_recurred (last column)  RECURRED events: an open anomaly alert that
+--              flagged a new episode
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capr_weekly_digest AS
 WITH runs AS (
@@ -529,6 +534,7 @@ WITH runs AS (
                SUM(CASE WHEN event = 'RESOLVED' THEN n ELSE 0 END)                    AS n_resolved,
                SUM(CASE WHEN event = 'REOPENED' THEN n ELSE 0 END)                    AS n_reopened,
                SUM(CASE WHEN event IN ('ESCALATED', 'DEESCALATED') THEN n ELSE 0 END) AS n_sev_changes,
+               SUM(CASE WHEN event = 'RECURRED' THEN n ELSE 0 END)                    AS n_recurred,
                LISTAGG(alert_kind || ' ' || event || ' ' || n, ', ')
                    WITHIN GROUP (ORDER BY alert_kind, event)                          AS events
         FROM   evk
@@ -572,7 +578,8 @@ SELECT p.run_then,
        NVL(e.n_resolved, 0)                   AS n_resolved,
        NVL(e.n_reopened, 0)                   AS n_reopened,
        NVL(e.n_sev_changes, 0)                AS n_sev_changes,
-       e.events
+       e.events,
+       NVL(e.n_recurred, 0)                   AS n_recurred
 FROM   k
 CROSS  JOIN pair p
 LEFT   JOIN fnow n
@@ -643,10 +650,11 @@ WHERE  a.last_day > h.last_day
 -- (the earlier one on a tie), when that outcome day lies in the last
 -- accuracy_window_days before the series' newest day:
 --   projected   level_then + slope_then * elapsed days, the line the run
---               issued. level_then is the stored value, except for kind CPU:
---               a CPU projection starts at the smoothed anchor, not at the
---               last day's value, so there it is proj_30 - 30 * slope_then
---               (the stored value on runs that predate proj_30)
+--               issued. level_then is the stored value, except for kinds CPU
+--               and SERIES: their projection starts at the smoothed anchor,
+--               not at the last day's value, so there it is proj_30 - 30 *
+--               slope_then (the stored value on runs that predate proj_30;
+--               a SERIES run before the anchor gives the stored value too)
 --   error       actual - projected, error percent = 100 * error / |actual|
 --   half        (proj_30_hi - proj_30_lo) / 2 of the forecast, the half-width
 --               of the +30 band issued then. A band of width 0 (a FLAT fit)
@@ -686,7 +694,7 @@ WITH ok AS (
                proj_30_lo, proj_30_hi
         FROM  (SELECT h.kind, h.dbid, h.con_dbid, h.series, h.last_day, h.value, h.slope_per_day,
                       h.quality, h.proj_30_lo, h.proj_30_hi,
-                      CASE WHEN h.kind = 'CPU' AND h.proj_30 IS NOT NULL
+                      CASE WHEN h.kind IN ('CPU', 'SERIES') AND h.proj_30 IS NOT NULL
                            THEN h.proj_30 - 30 * h.slope_per_day
                            ELSE h.value END                             AS level_then,
                       ROW_NUMBER() OVER (PARTITION BY h.dbid, h.con_dbid, h.kind, h.series, h.last_day
@@ -837,8 +845,8 @@ WHERE  g.rule_rn = 1;
 -- CAP_RESULTS -- the only code in the suite that writes. See the spec.
 -- --------------------------------------------------------------------
 CREATE OR REPLACE PACKAGE cap_results AUTHID DEFINER AS
-    -- Snapshot the live views. Takes an exclusive lock on CAP_ALERT_STATE
-    -- first and holds it to the final COMMIT / ROLLBACK, so refreshes are
+    -- Snapshot the live views. Takes an exclusive lock on CAP_FIT_HIST first
+    -- and holds it to the final COMMIT / ROLLBACK, so refreshes are
     -- serialised for their whole lifetime: run_id order equals commit order
     -- (a poller on run_id > :last_seen never skips a run). Then inserts a
     -- CAP_RUN row (RUNNING, committed at once by an autonomous transaction,
@@ -846,10 +854,13 @@ CREATE OR REPLACE PACKAGE cap_results AUTHID DEFINER AS
     -- into CAP_FIT_HIST, merges CAPR_ALERTS into CAP_ALERT_STATE with events,
     -- keeps the CAPR_COVERAGE roll-up on the run row, marks the run OK and
     -- COMMITs. A second refresh waits at the lock and shows no RUNNING row
-    -- until it has it. On any error the run's work is rolled back, the run is
+    -- until it has it. CAP_ALERT_STATE is locked only from the alert merge to
+    -- the COMMIT, so ack / unack wait for that last step at most, not for the
+    -- whole run. On any error the run's work is rolled back, the run is
     -- marked FAILED with the error stack, and the error is re-raised (so a
     -- scheduler run ends FAILED too). It commits: call it with no pending
-    -- work of your own. Lock order everywhere: CAP_ALERT_STATE, then CAP_RUN.
+    -- work of your own. Lock order everywhere: CAP_FIT_HIST, CAP_ALERT_STATE,
+    -- then CAP_RUN.
     --   p_as_of  the run's as_of_day, default today. A day before today
     --            records a backdated run: the fits as the views show them
     --            now, labelled with that day, and no alert state (the state
@@ -884,7 +895,11 @@ CREATE OR REPLACE PACKAGE cap_results AUTHID DEFINER AS
     -- Delete the runs that started more than p_keep_days days ago, with
     -- their fit snapshots and events, and the RESOLVED states resolved
     -- before then. The newest run and the newest OK live run always stay.
-    PROCEDURE purge(p_keep_days IN NUMBER DEFAULT 400);
+    -- p_keep_days NULL (the nightly PURGE step) reads the knob
+    -- results_retention_days, where 0 keeps everything; a knob CAP_CFG_CHECK
+    -- reports BAD is refused (ORA-20071). A given p_keep_days is used as it
+    -- is (0 = every run but those two; below 0 is refused).
+    PROCEDURE purge(p_keep_days IN NUMBER DEFAULT NULL);
 
     -- Forget everything: every run, snapshot, event and alert state, acks
     -- included. For a fresh start (e.g. after a deploy_mode change) and tests.
@@ -969,7 +984,11 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
     -- One read of CAPR_ALERTS_S (this run's CAPR_ALERTS), one row per
     -- state_key (worst severity, then the latest day: an anomaly key can
     -- carry several episodes), merged into CAP_ALERT_STATE. Event ids are
-    -- p_run * 100000 + n.
+    -- p_run * 100000 + n. An anomaly key that stays OPEN gets RECURRED (and
+    -- loses its ack) when its newest episode starts after the newest day a
+    -- run saw for it (newest_obs_day): a later episode of the same series is
+    -- news even at the same severity. A window that slides past an
+    -- episode's first days moves its first_day, never past that day.
     PROCEDURE merge_alerts(p_run   IN  NUMBER,
                            p_now   IN  DATE,
                            o_alert OUT PLS_INTEGER,
@@ -998,7 +1017,11 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
             n_days          cap_alert_state.last_n_days%TYPE,
             max_z           cap_alert_state.last_max_z%TYPE,
             n_all           NUMBER,
-            n_anom          NUMBER);
+            n_anom          NUMBER,
+            newest_day      DATE,
+            newest_first    DATE,
+            newest_akey     cap_alert_state.last_alert_key%TYPE,
+            newest_msg      VARCHAR2(4000));
         TYPE cur_tab IS TABLE OF cur_rec;
         c_cur   SYS_REFCURSOR;
         l_rows  cur_tab;
@@ -1011,6 +1034,7 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
         l_reop  cap_alert_state.reopen_count%TYPE;
         l_event cap_alert_event.event%TYPE;
         l_newmax cap_alert_state.max_severity%TYPE;
+        l_seen  cap_alert_state.newest_obs_day%TYPE;
 
         PROCEDURE add_event(p_key VARCHAR2, p_akey VARCHAR2, p_event VARCHAR2,
                             p_sev VARCHAR2, p_prev VARCHAR2, p_msg VARCHAR2) IS
@@ -1023,16 +1047,22 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
         END add_event;
     BEGIN
         SELECT resolve_grace_runs INTO l_grace FROM cap_cfg;
-        -- refresh already holds this lock (taken before run_id allocation);
-        -- re-locking in the same transaction is a no-op, kept so merge_alerts
-        -- stays safe on its own.
+        -- refresh serialises on CAP_FIT_HIST; this lock keeps ack / unack
+        -- out for the merge only, not for the whole run.
         LOCK TABLE cap_alert_state IN EXCLUSIVE MODE;
 
         OPEN c_cur FOR
             'SELECT x.state_key, x.alert_key, x.kind, x.dbid, x.con_dbid, x.db_pdb, x.series_key,
                     x.baseline_mode, x.severity, x.day_dt, x.value, x.threshold, x.alarm_threshold,
-                    x.direction, x.unit, x.message, x.first_day, x.n_days, x.max_z, x.n_all, x.n_anom
+                    x.direction, x.unit, x.message, x.first_day, x.n_days, x.max_z, x.n_all, x.n_anom,
+                    x.newest_day, x.newest_first, x.newest_akey, x.newest_msg
              FROM  (SELECT a.*,
+                           MAX(a.day_dt)    OVER (PARTITION BY a.state_key)                    AS newest_day,
+                           MAX(a.first_day) OVER (PARTITION BY a.state_key)                    AS newest_first,
+                           MAX(a.alert_key) KEEP (DENSE_RANK LAST ORDER BY a.first_day NULLS FIRST, a.day_dt)
+                                            OVER (PARTITION BY a.state_key)                    AS newest_akey,
+                           MAX(a.message)   KEEP (DENSE_RANK LAST ORDER BY a.first_day NULLS FIRST, a.day_dt)
+                                            OVER (PARTITION BY a.state_key)                    AS newest_msg,
                            ROW_NUMBER() OVER (PARTITION BY a.state_key
                                               ORDER BY a.sev_rank, a.day_dt DESC, a.alert_key) AS rn,
                            COUNT(*) OVER ()                                                    AS n_all,
@@ -1053,8 +1083,9 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
         FOR i IN 1 .. l_rows.COUNT LOOP
             l_found := TRUE;
             BEGIN
-                SELECT state, cur_severity, max_severity, NVL(reopen_count, 0)
-                INTO   l_state, l_sev, l_max, l_reop
+                SELECT state, cur_severity, max_severity, NVL(reopen_count, 0),
+                       NVL(newest_obs_day, last_day)
+                INTO   l_state, l_sev, l_max, l_reop, l_seen
                 FROM   cap_alert_state
                 WHERE  state_key = l_rows(i).state_key;
             EXCEPTION
@@ -1067,7 +1098,7 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
                     first_seen, last_seen, cur_severity, max_severity, resolved_at, reopen_count,
                     missed_runs, last_run_id, last_alert_key, last_day, last_value, last_threshold,
                     last_alarm, last_direction, last_unit, last_message,
-                    last_first_day, last_n_days, last_max_z)
+                    last_first_day, last_n_days, last_max_z, newest_obs_day)
                 VALUES (
                     l_rows(i).state_key, l_rows(i).kind, l_rows(i).dbid, l_rows(i).con_dbid,
                     l_rows(i).db_pdb, l_rows(i).series_key, l_rows(i).baseline_mode, 'OPEN',
@@ -1075,12 +1106,14 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
                     0, p_run, l_rows(i).alert_key, l_rows(i).day_dt, l_rows(i).value, l_rows(i).threshold,
                     l_rows(i).alarm_threshold, l_rows(i).direction, l_rows(i).unit,
                     SUBSTR(l_rows(i).message, 1, 4000),
-                    l_rows(i).first_day, l_rows(i).n_days, l_rows(i).max_z);
+                    l_rows(i).first_day, l_rows(i).n_days, l_rows(i).max_z,
+                    CASE WHEN l_rows(i).newest_first IS NOT NULL THEN l_rows(i).newest_day END);
                 add_event(l_rows(i).state_key, l_rows(i).alert_key, 'NEW',
                           l_rows(i).severity, NULL, l_rows(i).message);
             ELSE
                 l_event := CASE
                                WHEN l_state = 'RESOLVED'                              THEN 'REOPENED'
+                               WHEN l_rows(i).newest_first > l_seen                    THEN 'RECURRED'
                                WHEN rank_of(l_rows(i).severity) < rank_of(l_sev)       THEN 'ESCALATED'
                                WHEN rank_of(l_rows(i).severity) > rank_of(l_sev)       THEN 'DEESCALATED'
                            END;
@@ -1107,12 +1140,18 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
                        last_first_day = l_rows(i).first_day,
                        last_n_days    = l_rows(i).n_days,
                        last_max_z     = l_rows(i).max_z,
-                       ack_until      = CASE WHEN l_event IN ('REOPENED', 'ESCALATED') THEN NULL ELSE ack_until END,
-                       ack_note       = CASE WHEN l_event IN ('REOPENED', 'ESCALATED') THEN NULL ELSE ack_note END,
-                       ack_by         = CASE WHEN l_event IN ('REOPENED', 'ESCALATED') THEN NULL ELSE ack_by END,
-                       acked_at       = CASE WHEN l_event IN ('REOPENED', 'ESCALATED') THEN NULL ELSE acked_at END
+                       newest_obs_day = CASE WHEN l_rows(i).newest_first IS NULL THEN newest_obs_day
+                                             ELSE GREATEST(NVL(newest_obs_day, l_rows(i).newest_day),
+                                                           l_rows(i).newest_day) END,
+                       ack_until      = CASE WHEN l_event IN ('REOPENED', 'ESCALATED', 'RECURRED') THEN NULL ELSE ack_until END,
+                       ack_note       = CASE WHEN l_event IN ('REOPENED', 'ESCALATED', 'RECURRED') THEN NULL ELSE ack_note END,
+                       ack_by         = CASE WHEN l_event IN ('REOPENED', 'ESCALATED', 'RECURRED') THEN NULL ELSE ack_by END,
+                       acked_at       = CASE WHEN l_event IN ('REOPENED', 'ESCALATED', 'RECURRED') THEN NULL ELSE acked_at END
                  WHERE state_key = l_rows(i).state_key;
-                IF l_event IS NOT NULL THEN
+                IF l_event = 'RECURRED' THEN
+                    add_event(l_rows(i).state_key, l_rows(i).newest_akey, l_event,
+                              l_rows(i).severity, l_sev, l_rows(i).newest_msg);
+                ELSIF l_event IS NOT NULL THEN
                     add_event(l_rows(i).state_key, l_rows(i).alert_key, l_event,
                               l_rows(i).severity, l_sev, l_rows(i).message);
                 END IF;
@@ -1182,7 +1221,9 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
         -- Serialise first, backdated runs included: the lock is held from
         -- run_id allocation to the final COMMIT, so run_id order is commit
         -- order. Waits here (no CAP_RUN row yet) while another refresh runs.
-        LOCK TABLE cap_alert_state IN EXCLUSIVE MODE;
+        -- CAP_FIT_HIST, not CAP_ALERT_STATE: only refresh and purge write it,
+        -- so ack / unack do not wait behind a whole run.
+        LOCK TABLE cap_fit_hist IN EXCLUSIVE MODE;
         SELECT GREATEST(TO_NUMBER(TO_CHAR(SYSTIMESTAMP, 'YYYYMMDDHH24MISSFF3')), NVL(MAX(run_id), 0) + 1)
         INTO   l_run
         FROM   cap_run;
@@ -1320,17 +1361,40 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
             RAISE;
     END unack;
 
-    PROCEDURE purge(p_keep_days IN NUMBER DEFAULT 400) IS
+    PROCEDURE purge(p_keep_days IN NUMBER DEFAULT NULL) IS
+        l_days    NUMBER := p_keep_days;
+        l_status  VARCHAR2(10);
+        l_reason  VARCHAR2(4000);
         l_last    NUMBER;
         l_last_ok NUMBER;
-        l_cut     TIMESTAMP := SYSTIMESTAMP - NUMTODSINTERVAL(p_keep_days, 'DAY');
+        l_cut     TIMESTAMP;
         l_mod     VARCHAR2(64);
         l_act     VARCHAR2(64);
     BEGIN
         DBMS_APPLICATION_INFO.READ_MODULE(l_mod, l_act);
         DBMS_APPLICATION_INFO.SET_MODULE('AWRCAP/cap_results.purge', NULL);
+        IF p_keep_days IS NULL THEN
+            SELECT MAX(value), MAX(status), MAX(reason)
+            INTO   l_days, l_status, l_reason
+            FROM   cap_cfg_check
+            WHERE  knob = 'results_retention_days';
+            IF NVL(l_status, 'MISSING') <> 'OK' THEN
+                RAISE_APPLICATION_ERROR(-20071, 'results_retention_days is '
+                    || NVL(l_status, 'MISSING') || ': ' || NVL(l_reason, 're-run ddl/05_config.sql')
+                    || ' (or pass p_keep_days)');
+            END IF;
+            IF l_days = 0 THEN
+                DBMS_OUTPUT.PUT_LINE('results_retention_days 0: no refresh run purged');
+                DBMS_APPLICATION_INFO.SET_MODULE(l_mod, l_act);
+                RETURN;
+            END IF;
+        ELSIF p_keep_days < 0 THEN
+            RAISE_APPLICATION_ERROR(-20071, 'p_keep_days must be >= 0, not ' || p_keep_days);
+        END IF;
+        l_cut := SYSTIMESTAMP - NUMTODSINTERVAL(l_days, 'DAY');
         -- A refresh waits at its first LOCK until this commits. Same lock
-        -- order as refresh: CAP_ALERT_STATE, then CAP_RUN.
+        -- order as refresh: CAP_FIT_HIST, CAP_ALERT_STATE, then CAP_RUN.
+        LOCK TABLE cap_fit_hist IN EXCLUSIVE MODE;
         LOCK TABLE cap_alert_state IN EXCLUSIVE MODE;
         LOCK TABLE cap_run IN EXCLUSIVE MODE;
         SELECT MAX(run_id), MAX(CASE WHEN status = 'OK' AND backdated = 'N' THEN run_id END)
@@ -1347,6 +1411,8 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
         DELETE FROM cap_alert_state
          WHERE state = 'RESOLVED' AND resolved_at < CAST(l_cut AS DATE);
         COMMIT;
+        DBMS_OUTPUT.PUT_LINE('refresh runs that started before '
+                             || TO_CHAR(l_cut, 'YYYY-MM-DD HH24:MI') || ' purged');
         DBMS_APPLICATION_INFO.SET_MODULE(l_mod, l_act);
     EXCEPTION
         WHEN OTHERS THEN
@@ -1360,6 +1426,7 @@ CREATE OR REPLACE PACKAGE BODY cap_results AS
     BEGIN
         DBMS_APPLICATION_INFO.READ_MODULE(l_mod, l_act);
         DBMS_APPLICATION_INFO.SET_MODULE('AWRCAP/cap_results.reset', NULL);
+        LOCK TABLE cap_fit_hist IN EXCLUSIVE MODE;
         LOCK TABLE cap_alert_state IN EXCLUSIVE MODE;
         LOCK TABLE cap_run IN EXCLUSIVE MODE;
         DELETE FROM cap_alert_event;

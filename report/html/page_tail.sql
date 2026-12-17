@@ -6,7 +6,15 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~(function () {~');
   DBMS_OUTPUT.PUT_LINE(q'~  'use strict';~');
   DBMS_OUTPUT.PUT_LINE(NULL);
-  DBMS_OUTPUT.PUT_LINE(q'~  var D = JSON.parse(document.getElementById('cap-data').textContent);~');
+  DBMS_OUTPUT.PUT_LINE(q'~  var D;~');
+  DBMS_OUTPUT.PUT_LINE(q'~  try {~');
+  DBMS_OUTPUT.PUT_LINE(q'~    D = JSON.parse(document.getElementById('cap-data').textContent);~');
+  DBMS_OUTPUT.PUT_LINE(q'~  } catch (e) {~');
+  DBMS_OUTPUT.PUT_LINE(q'~    // A data block that does not parse leaves a message, not an empty page.~');
+  DBMS_OUTPUT.PUT_LINE(q'~    document.getElementById('app').innerHTML = '<div class="banner">The report data could not be read: ' +~');
+  DBMS_OUTPUT.PUT_LINE(q'~      esc(e.message) + '. Spool the report again; if it fails the same way, the data holds a character the report cannot carry.</div>';~');
+  DBMS_OUTPUT.PUT_LINE(q'~    return;~');
+  DBMS_OUTPUT.PUT_LINE(q'~  }~');
   DBMS_OUTPUT.PUT_LINE(q'~  var M = D.meta || {};~');
   DBMS_OUTPUT.PUT_LINE(q'~  var K = M.knobs || {};~');
   DBMS_OUTPUT.PUT_LINE(q'~  var TOP_N = M.topN || 10;~');
@@ -38,6 +46,17 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~  var LAST = dayN(M.lastDay);~');
   DBMS_OUTPUT.PUT_LINE(q'~  var FIRST = dayN(M.firstDay);~');
   DBMS_OUTPUT.PUT_LINE(q'~  var GEN = dayN(M.generated);~');
+  DBMS_OUTPUT.PUT_LINE(q'~  // Forecasts past HORIZON days print as "> 10 y" and with no date (the text~');
+  DBMS_OUTPUT.PUT_LINE(q'~  // report and the briefing apply the same rule).~');
+  DBMS_OUTPUT.PUT_LINE(q'~  var HORIZON = 3650;~');
+  DBMS_OUTPUT.PUT_LINE(q'~  // A day of the forecast or the history: its year shows when it is not the~');
+  DBMS_OUTPUT.PUT_LINE(q'~  // report's (the newest AWR day's); '' past the horizon.~');
+  DBMS_OUTPUT.PUT_LINE(q'~  function fWhen(n) {~');
+  DBMS_OUTPUT.PUT_LINE(q'~    if (n == null) return '';~');
+  DBMS_OUTPUT.PUT_LINE(q'~    n = Math.round(n);~');
+  DBMS_OUTPUT.PUT_LINE(q'~    if (LAST != null && n - LAST > HORIZON) return '';~');
+  DBMS_OUTPUT.PUT_LINE(q'~    return LAST != null && dateOf(n).getUTCFullYear() === dateOf(LAST).getUTCFullYear() ? fDay(n) : fDayY(n);~');
+  DBMS_OUTPUT.PUT_LINE(q'~  }~');
   DBMS_OUTPUT.PUT_LINE(NULL);
   DBMS_OUTPUT.PUT_LINE(q'~  function esc(s) {~');
   DBMS_OUTPUT.PUT_LINE(q'~    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {~');
@@ -70,7 +89,7 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    if (d < 1) return '< 1 d';~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (d <= 120) return Math.round(d) + ' d';~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (d < 730) return Math.round(d / 30.4) + ' mo';~');
-  DBMS_OUTPUT.PUT_LINE(q'~    if (d > 3650) return '> 10 y';~');
+  DBMS_OUTPUT.PUT_LINE(q'~    if (d > HORIZON) return '> 10 y';~');
   DBMS_OUTPUT.PUT_LINE(q'~    return num(d / 365.25, 1) + ' y';~');
   DBMS_OUTPUT.PUT_LINE(q'~  }~');
   DBMS_OUTPUT.PUT_LINE(NULL);
@@ -255,8 +274,8 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    if (f.dtf != null && f.q === 'OK') tone = f.dtf <= K.dtfCrit ? 'crit' : f.dtf <= K.dtfWarn ? 'warn' : '';~');
   DBMS_OUTPUT.PUT_LINE(q'~    var sub = '';~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (f.dtf != null) {~');
-  DBMS_OUTPUT.PUT_LINE(q'~      if (f.dtf > 3650) return { k: 'dtf', l: label, v: fDays(f.dtf), s: 'not in sight', tone: 'muted' };~');
-  DBMS_OUTPUT.PUT_LINE(q'~      sub = '\u2192 ' + fDay(LAST + f.dtf) + (f.dtfLo != null && f.dtfHi != null && Math.round(f.dtfLo) !== Math.round(f.dtfHi)~');
+  DBMS_OUTPUT.PUT_LINE(q'~      if (f.dtf > HORIZON) return { k: 'dtf', l: label, v: fDays(f.dtf), s: 'not in sight', tone: 'muted' };~');
+  DBMS_OUTPUT.PUT_LINE(q'~      sub = '\u2192 ' + fWhen(LAST + f.dtf) + (f.dtfLo != null && f.dtfHi != null && Math.round(f.dtfLo) !== Math.round(f.dtfHi)~');
   DBMS_OUTPUT.PUT_LINE(q'~        ? ' \u00b7 ' + Math.round(f.dtfLo) + '\u2013' + Math.round(f.dtfHi) + ' d' : '');~');
   DBMS_OUTPUT.PUT_LINE(q'~    } else if (f.q === 'FLAT') sub = f.rst === 'STOP' ? 'growth stopped' : 'no growth';~');
   DBMS_OUTPUT.PUT_LINE(q'~    else if (f.q === 'CYCLIC') sub = 'peaks not growing';~');
@@ -265,7 +284,7 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    return { k: 'dtf', l: label, v: f.dtf != null ? fDays(f.dtf) : '\u2013', s: sub, tone: f.dtf == null ? 'muted' : tone };~');
   DBMS_OUTPUT.PUT_LINE(q'~  }~');
   DBMS_OUTPUT.PUT_LINE(NULL);
-  DBMS_OUTPUT.PUT_LINE(q'~  function stamp(d) { return '<span class="stamp">\u2192 ' + fDay(Math.round(d)) + '</span>'; }~');
+  DBMS_OUTPUT.PUT_LINE(q'~  function stamp(d) { var w = fWhen(d); return w ? '<span class="stamp">\u2192 ' + w + '</span>' : ''; }~');
   DBMS_OUTPUT.PUT_LINE(NULL);
   DBMS_OUTPUT.PUT_LINE(q'~  function pctTone(p, warn, crit) { return p == null ? '' : p >= crit ? 'crit' : p >= warn ? 'warn' : ''; }~');
   DBMS_OUTPUT.PUT_LINE(NULL);
@@ -274,21 +293,21 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(NULL);
   DBMS_OUTPUT.PUT_LINE(q'~  function tbspcFacts(m) {~');
   DBMS_OUTPUT.PUT_LINE(q'~    var f = m.f, out = [];~');
-  DBMS_OUTPUT.PUT_LINE(q'~    var since = f.rst && RESTART[f.rst] ? ' ' + RESTART[f.rst] + (f.rstDay ? ', ' + fDay(dayN(f.rstDay)) : '') : '';~');
+  DBMS_OUTPUT.PUT_LINE(q'~    var since = f.rst && RESTART[f.rst] ? ' ' + RESTART[f.rst] + (f.rstDay ? ', ' + fWhen(dayN(f.rstDay)) : '') : '';~');
   DBMS_OUTPUT.PUT_LINE(q'~    out.push({ k: 'pct', l: 'Used', v: num(f.pct, 1) + '<small>%</small>', s: m.unit.fmt(f.v) + ' of ' + m.unit.fmt(f.lim),~');
   DBMS_OUTPUT.PUT_LINE(q'~      tone: pctTone(f.pct, K.nfWarn, K.nfCrit) });~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (f.q === 'CYCLIC') {~');
   DBMS_OUTPUT.PUT_LINE(q'~      out.push({ l: 'Cycle peak', v: num(f.cycPk, 1) + '<small>%</small>', s: (f.cycN || 0) + ' purges, every ' + Math.round(f.cycD || 0) + ' d' });~');
   DBMS_OUTPUT.PUT_LINE(q'~      out.push({ l: 'Peak growth', v: m.unit.rate(f.pkSlope) });~');
   DBMS_OUTPUT.PUT_LINE(q'~    } else {~');
-  DBMS_OUTPUT.PUT_LINE(q'~      out.push({ l: 'Growth', v: m.unit.rate(f.slope), s: f.accel != null && f.accel >= 1.5 ? 'accelerating \u00d7' + num(f.accel, 1) : 'fit over ' + (f.n || '\u2013') + ' d' + since });~');
+  DBMS_OUTPUT.PUT_LINE(q'~      out.push({ l: 'Growth', v: m.unit.rate(f.slope), s: f.accel != null && f.accel >= (K.accelMin || 1.5) ? 'accelerating \u00d7' + num(f.accel, 1) : 'fit over ' + (f.n || '\u2013') + ' d' + since });~');
   DBMS_OUTPUT.PUT_LINE(q'~    }~');
   DBMS_OUTPUT.PUT_LINE(q'~    out.push(dtfFact(f, 'Full in'));~');
   DBMS_OUTPUT.PUT_LINE(q'~    // The disk the tablespaces share stops it before its own limit (CAPR_TBSPC_SHARED).~');
   DBMS_OUTPUT.PUT_LINE(q'~    var sh = SHARED[key(f.dbid, f.con, f.s)];~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (sh && sh.by === 'DISK' && sh.dtfSh != null)~');
   DBMS_OUTPUT.PUT_LINE(q'~      out.push({ l: 'On the shared disk', v: fDays(sh.dtfSh), s: 'stuck at ' + num(sh.limSh, 1) + ' GiB' + (sh.disk ? ', disk ' + esc(sh.disk) : '') });~');
-  DBMS_OUTPUT.PUT_LINE(q'~    if (f.need90 > 0) out.push({ l: 'Add for 90 d', v: num(f.need90, 1) + '<small>GiB</small>', s: f.addBy ? 'by ' + fDay(dayN(f.addBy)) : '' });~');
+  DBMS_OUTPUT.PUT_LINE(q'~    if (f.need90 > 0) out.push({ l: 'Add for 90 d', v: num(f.need90, 1) + '<small>GiB</small>', s: fWhen(dayN(f.addBy)) ? 'by ' + fWhen(dayN(f.addBy)) : '' });~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (f.below) out.push({ l: 'Limit', v: 'below used', tone: 'crit' });~');
   DBMS_OUTPUT.PUT_LINE(q'~    return out;~');
   DBMS_OUTPUT.PUT_LINE(q'~  }~');
@@ -349,7 +368,7 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    /* days count from the alert's own day: in a fleet report LAST is the~');
   DBMS_OUTPUT.PUT_LINE(q'~       newest day of any target */~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (a.unit === 'DAYS' || a.u === 'DAYS') return stamp((a.day ? dayN(a.day) : LAST) + a.v);~');
-  DBMS_OUTPUT.PUT_LINE(q'~    if (/_ANOM$/.test(a.kind)) return '<span class="when">' + fDay(dayN(a.n > 1 ? a.first : a.day)) + (a.n > 1 ? '\u2013' + fDay(dayN(a.day)) : '') + '</span>';~');
+  DBMS_OUTPUT.PUT_LINE(q'~    if (/_ANOM$/.test(a.kind)) return '<span class="when">' + fWhen(dayN(a.n > 1 ? a.first : a.day)) + (a.n > 1 ? '\u2013' + fWhen(dayN(a.day)) : '') + '</span>';~');
   DBMS_OUTPUT.PUT_LINE(q'~    return '<span class="when">now</span>';~');
   DBMS_OUTPUT.PUT_LINE(q'~  }~');
   DBMS_OUTPUT.PUT_LINE(NULL);
@@ -383,6 +402,9 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~      case 'DATA_STALE': return 'no AWR snapshot for <b>' + auto(a.v) + ' h</b>';~');
   DBMS_OUTPUT.PUT_LINE(q'~      case 'MODEL_HEALTH': return 'ESM model ' + esc(a.msg || '');~');
   DBMS_OUTPUT.PUT_LINE(q'~      case 'TBSPC_FAMILY': return 'filling member may reach <b>' + num(a.v, 2) + ' GiB</b>, ceiling ' + num(a.thr, 2) + ' GiB';~');
+END;
+/
+BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    }~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (/_ANOM$/.test(a.kind)) {~');
   DBMS_OUTPUT.PUT_LINE(q'~      var af = anomFmt(anomUnit(a, m));~');
@@ -402,9 +424,6 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~      var e = days[d] || (days[d] = { d: d, day: null, hours: {}, nh: 0, f: a.f, z: 0 });~');
   DBMS_OUTPUT.PUT_LINE(q'~      if (a.grain === 'HOUR') {~');
   DBMS_OUTPUT.PUT_LINE(q'~        if (!e.hours[a.ts]) e.nh++;~');
-END;
-/
-BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~        e.hours[a.ts] = a.f;~');
   DBMS_OUTPUT.PUT_LINE(q'~      } else if (!e.day || Math.abs(a.z) > Math.abs(e.day.z)) e.day = a;~');
   DBMS_OUTPUT.PUT_LINE(q'~      if (Math.abs(a.z || 0) >= Math.abs(e.z)) { e.z = a.z; e.f = a.f; }~');
@@ -579,7 +598,7 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~      o.push('<text x="' + (lim ? W - MR - 2 : ML + 4) + '" y="' + (y + (lim ? -4 : 11)).toFixed(1) + '" text-anchor="' + (lim ? 'end' : 'start') + '" class="lbl" style="fill:' + tc + '">' + esc(l.label) + '</text>');~');
   DBMS_OUTPUT.PUT_LINE(q'~    });~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (cross) {~');
-  DBMS_OUTPUT.PUT_LINE(q'~      o.push('<text x="' + (xs(cross.x) - 6).toFixed(1) + '" y="' + (ys(cross.y) + 15).toFixed(1) + '" text-anchor="end" class="stmp" style="fill:' + (spec.hot ? 'var(--limit)' : 'var(--ink-2)') + '">\u2192 ' + fDay(Math.round(cross.x)) + '</text>');~');
+  DBMS_OUTPUT.PUT_LINE(q'~      o.push('<text x="' + (xs(cross.x) - 6).toFixed(1) + '" y="' + (ys(cross.y) + 15).toFixed(1) + '" text-anchor="end" class="stmp" style="fill:' + (spec.hot ? 'var(--limit)' : 'var(--ink-2)') + '">\u2192 ' + fWhen(cross.x) + '</text>');~');
   DBMS_OUTPUT.PUT_LINE(q'~    }~');
   DBMS_OUTPUT.PUT_LINE(q'~    o.push('<line class="hx" x1="0" x2="0" y1="' + MT + '" y2="' + (H - MB) + '" stroke="var(--ink-2)" stroke-width="1" visibility="hidden"/>');~');
   DBMS_OUTPUT.PUT_LINE(q'~    o.push('<circle class="hd" r="4" fill="var(--data)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>');~');
@@ -760,7 +779,7 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    if (shifts.length || evs.length) {~');
   DBMS_OUTPUT.PUT_LINE(q'~      o.push('<div class="issues">');~');
   DBMS_OUTPUT.PUT_LINE(q'~      shifts.forEach(function (a) {~');
-  DBMS_OUTPUT.PUT_LINE(q'~        o.push('<div class="iss">' + sdot(a.sev && SEV_RANK[a.sev] != null ? a.sev : 'INFO') + '<span>Level shift <b>' + sign(a.shift) + num(Math.abs(a.shift), 1) + '%</b> since ' + fDay(dayN(a.ts)) + '</span></div>');~');
+  DBMS_OUTPUT.PUT_LINE(q'~        o.push('<div class="iss">' + sdot(a.sev && SEV_RANK[a.sev] != null ? a.sev : 'INFO') + '<span>Level shift <b>' + sign(a.shift) + num(Math.abs(a.shift), 1) + '%</b> since ' + fWhen(dayN(a.ts)) + '</span></div>');~');
   DBMS_OUTPUT.PUT_LINE(q'~      });~');
   DBMS_OUTPUT.PUT_LINE(q'~      if (evs.length) {~');
   DBMS_OUTPUT.PUT_LINE(q'~        var shown = evs.slice(0, 3);~');
@@ -786,6 +805,9 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~  }~');
   DBMS_OUTPUT.PUT_LINE(NULL);
   DBMS_OUTPUT.PUT_LINE(q'~  function familySummary(fam, ms) {~');
+END;
+/
+BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    var c = { CRIT: 0, WARN: 0, INFO: 0 };~');
   DBMS_OUTPUT.PUT_LINE(q'~    ms.forEach(function (m) { if (c[m.sev] != null) c[m.sev]++; });~');
   DBMS_OUTPUT.PUT_LINE(q'~    var parts = ['<b>' + ms.length + '</b> ' + fam.noun + (ms.length === 1 ? '' : 's')];~');
@@ -805,10 +827,7 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    if (!m) return '';~');
   DBMS_OUTPUT.PUT_LINE(q'~    var a = m.alerts[0];~');
   DBMS_OUTPUT.PUT_LINE(q'~    if (a && m.sev !== 'OK') {~');
-END;
-/
-BEGIN
-  DBMS_OUTPUT.PUT_LINE(q'~      var fact = /_ANOM$/.test(a.kind) ? 'unusual ' + fDay(dayN(a.day)) : alertFact(a, m).replace(/<\/?b>/g, '');~');
+  DBMS_OUTPUT.PUT_LINE(q'~      var fact = /_ANOM$/.test(a.kind) ? 'unusual ' + fWhen(dayN(a.day)) : alertFact(a, m).replace(/<\/?b>/g, '');~');
   DBMS_OUTPUT.PUT_LINE(q'~      return '<b>' + esc(m.name) + '</b> ' + fact;~');
   DBMS_OUTPUT.PUT_LINE(q'~    }~');
   DBMS_OUTPUT.PUT_LINE(q'~    var f = m.f;~');
@@ -856,7 +875,7 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    var f = first.f, tone = dtfFact(f, '').tone;~');
   DBMS_OUTPUT.PUT_LINE(q'~    return '<a class="lead" href="#' + first.id + '">Fills first: <b>' + esc(first.name) + '</b> <span>' + esc(first.ctr) +~');
   DBMS_OUTPUT.PUT_LINE(q'~      (QUALITY_TAG[f.q] ? ' \u00b7 ' + QUALITY_TAG[f.q] : '') + '</span>, ' +~');
-  DBMS_OUTPUT.PUT_LINE(q'~      (f.dtf > 3650 ? 'full <b>not in sight</b>' : 'full in <b class="' + (tone || '') + '">' + fDays(f.dtf) + '</b> (' + (f.dtf > 120 ? Math.round(f.dtf) + ' d, ' : '') + 'by ' + fDayY(Math.round(LAST + f.dtf)) + ')') +~');
+  DBMS_OUTPUT.PUT_LINE(q'~      (f.dtf > HORIZON ? 'full <b>not in sight</b>' : 'full in <b class="' + (tone || '') + '">' + fDays(f.dtf) + '</b> (' + (f.dtf > 120 ? Math.round(f.dtf) + ' d, ' : '') + 'by ' + fDayY(Math.round(LAST + f.dtf)) + ')') +~');
   DBMS_OUTPUT.PUT_LINE(q'~      ' at ' + first.unit.rate(fillRate(f)) + ', ' + num(f.pct, 1) + '% used now</a>';~');
   DBMS_OUTPUT.PUT_LINE(q'~  }~');
   DBMS_OUTPUT.PUT_LINE(NULL);
@@ -869,8 +888,8 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~      if (d.free == null) return head + 'free space not known. Set it in CAP_DISK_OVERRIDE to forecast the disk.</div>';~');
   DBMS_OUTPUT.PUT_LINE(q'~      var tone = d.sev === 'CRIT' ? 'crit' : d.sev === 'WARN' ? 'warn' : '';~');
   DBMS_OUTPUT.PUT_LINE(q'~      return head + '<b>' + num(d.free, 1) + ' GiB</b> free (' +~');
-  DBMS_OUTPUT.PUT_LINE(q'~        (d.src === 'OVERRIDE' ? 'set by the operator' : 'from the live tablespace ceilings') + (d.asOf ? ', ' + fDay(dayN(d.asOf)) : '') + '), ' +~');
-  DBMS_OUTPUT.PUT_LINE(q'~        (d.dtf != null ? 'full in <b class="' + tone + '">' + fDays(d.dtf) + '</b>' + (d.fullDay ? ' (by ' + fDayY(dayN(d.fullDay)) + (d.dtfW != null ? ', worst case ' + fDays(d.dtfW) : '') + ')' : '')~');
+  DBMS_OUTPUT.PUT_LINE(q'~        (d.src === 'OVERRIDE' ? 'set by the operator' : 'from the live tablespace ceilings') + (d.asOf ? ', ' + fWhen(dayN(d.asOf)) : '') + '), ' +~');
+  DBMS_OUTPUT.PUT_LINE(q'~        (d.dtf != null ? 'full in <b class="' + tone + '">' + fDays(d.dtf) + '</b>' + (d.fullDay && d.dtf <= HORIZON ? ' (by ' + fDayY(dayN(d.fullDay)) + (d.dtfW != null ? ', worst case ' + fDays(d.dtfW) : '') + ')' : '')~');
   DBMS_OUTPUT.PUT_LINE(q'~          : 'does <b>not fill</b> at the fitted rates') +~');
   DBMS_OUTPUT.PUT_LINE(q'~        '. ' + (d.nGrow || 0) + ' growing tablespaces take ' + num(d.grow, 1) + ' MiB a day' + (d.top ? ': ' + esc(d.top) + ' MiB/day' : '') + '</div>';~');
   DBMS_OUTPUT.PUT_LINE(q'~    }).join('');~');
@@ -1142,8 +1161,8 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~      (f.gpp != null ? '<span>family ' + sign(f.gpp) + gib(Math.abs(f.gpp)) + ' a period</span>' : '') + '</div>'];~');
   DBMS_OUTPUT.PUT_LINE(q'~    o.push('<table class="ftab"><thead><tr><th>Member</th><th>State</th><th class="n">Used</th><th class="n">Ceiling</th><th class="n">Final</th><th>Filled</th></tr></thead><tbody>');~');
   DBMS_OUTPUT.PUT_LINE(q'~    c.ms.forEach(function (m) {~');
-  DBMS_OUTPUT.PUT_LINE(q'~      var filled = m.st === 'FILLING' ? (m.ff ? 'since ' + fDay(dayN(m.ff)) : 'filling') + (m.rate != null ? ', ' + num(m.rate * 1024, 0) + ' MiB/d' : '')~');
-  DBMS_OUTPUT.PUT_LINE(q'~        : m.fd != null ? m.fd + ' days to ' + fDay(dayN(m.ft)) : '';~');
+  DBMS_OUTPUT.PUT_LINE(q'~      var filled = m.st === 'FILLING' ? (m.ff ? 'since ' + fWhen(dayN(m.ff)) : 'filling') + (m.rate != null ? ', ' + num(m.rate * 1024, 0) + ' MiB/d' : '')~');
+  DBMS_OUTPUT.PUT_LINE(q'~        : m.fd != null ? m.fd + ' days to ' + fWhen(dayN(m.ft)) : '';~');
   DBMS_OUTPUT.PUT_LINE(q'~      o.push('<tr class="' + esc(String(m.st || '').toLowerCase()) + '"><td>' + esc(m.t) + '</td><td>' + esc(String(m.st || '').toLowerCase()) + '</td>' +~');
   DBMS_OUTPUT.PUT_LINE(q'~        '<td class="n">' + gib(m.used) + '</td><td class="n">' + gib(m.lim) + '</td><td class="n">' + gib(m.fin) + '</td><td>' + filled + '</td></tr>');~');
   DBMS_OUTPUT.PUT_LINE(q'~    });~');
@@ -1189,6 +1208,9 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~  var esmLine = M.esm && M.esm.ok != null ? 'ESM models ' + M.esm.ok + ' ok, ' + (M.esm.failed || 0) + ' failed, ' + (M.esm.stale || 0) + ' stale' : '';~');
   DBMS_OUTPUT.PUT_LINE(q'~  html.push('<div class="page"><header class="mast"><span><b>' + esc(dbName) + '</b>' + esc(M.host || '') +~');
   DBMS_OUTPUT.PUT_LINE(q'~    (nCon > 1 ? ', ' + nCon + ' containers' : '') + (FIRST != null ? ', data ' + fDayY(FIRST) + ' \u2013 ' + fDayY(LAST) + ' (' + (LAST - FIRST + 1) + ' d)' : '') +~');
+END;
+/
+BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    '</span><span>Capacity report' + (LAST != null ? ' for ' + fDayY(LAST) : '') + '</span></header>');~');
   DBMS_OUTPUT.PUT_LINE(q'~  html.push('<p class="gen"><span>Generated ' + esc((M.generated || '').slice(0, 16)) + (M.schema ? ' from schema ' + esc(M.schema) : '') +~');
   DBMS_OUTPUT.PUT_LINE(q'~    (M.source && M.source !== 'LIVE' ? ' \u00b7 <b>' + esc(M.source) + '</b>' : '') + ' \u00b7 ' + present.length + ' metrics' + (esmLine ? ' \u00b7 ' + esmLine : '') + '</span>' +~');
@@ -1208,29 +1230,29 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~    html.push('<div class="banner warn">Newest AWR day is ' + fDayY(LAST) + ', ' + (GEN - LAST) + ' days before this report.</div>');~');
   DBMS_OUTPUT.PUT_LINE(q'~  }~');
   DBMS_OUTPUT.PUT_LINE(NULL);
-END;
-/
-BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~  var listed = alerts.filter(function (a) { return a.sev === 'CRIT' || a.sev === 'WARN'; });~');
-  DBMS_OUTPUT.PUT_LINE(q'~  var nFitOk = present.reduce(function (n, s) { return n + s.ms.filter(function (m) { return m.f.q === 'OK'; }).length; }, 0);~');
+  DBMS_OUTPUT.PUT_LINE(q'~  // Forecasts are counted over every fit in scope, as the text report's~');
+  DBMS_OUTPUT.PUT_LINE(q'~  // coverage line and the briefing count them; a card can fold several.~');
+  DBMS_OUTPUT.PUT_LINE(q'~  var nFits = (D.fits || []).length;~');
+  DBMS_OUTPUT.PUT_LINE(q'~  var nFitOk = (D.fits || []).filter(function (f) { return f.q === 'OK'; }).length;~');
   DBMS_OUTPUT.PUT_LINE(q'~  var plural = function (n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); };~');
   DBMS_OUTPUT.PUT_LINE(q'~  html.push('<section id="overview" class="ov">');~');
   DBMS_OUTPUT.PUT_LINE(q'~  var top = listed[0];~');
   DBMS_OUTPUT.PUT_LINE(q'~  if (top) {~');
   DBMS_OUTPUT.PUT_LINE(q'~    var tm = metricBySeries[key(top.dbid, top.con, top.s)];~');
   DBMS_OUTPUT.PUT_LINE(q'~    var fact = /_ANOM$/.test(top.kind) ? 'unusual on ' + alertWhen(top)~');
-  DBMS_OUTPUT.PUT_LINE(q'~      : alertFact(top, tm) + (top.unit === 'DAYS' || top.u === 'DAYS' ? ', on ' + fDay(Math.round(LAST + top.v)) : '');~');
+  DBMS_OUTPUT.PUT_LINE(q'~      : alertFact(top, tm) + (top.unit === 'DAYS' || top.u === 'DAYS' ? (fWhen(LAST + top.v) ? ', on ' + fWhen(LAST + top.v) : '') : '');~');
   DBMS_OUTPUT.PUT_LINE(q'~    html.push('<h1>' + esc(tm ? tm.name : top.s) + ' ' + fact.replace(/<[^>]*>/g, '') + '.</h1>');~');
   DBMS_OUTPUT.PUT_LINE(q'~  } else {~');
   DBMS_OUTPUT.PUT_LINE(q'~    html.push('<h1>Nothing needs attention.</h1>');~');
   DBMS_OUTPUT.PUT_LINE(q'~  }~');
-  DBMS_OUTPUT.PUT_LINE(q'~  html.push('<p class="lede">' + nCrit + ' critical and ' + plural(nWarn, 'warning') + ' across ' + nSeries + ' series in ' + plural(present.length, 'metric') + '.' +~');
+  DBMS_OUTPUT.PUT_LINE(q'~  html.push('<p class="lede">' + nCrit + ' critical and ' + plural(nWarn, 'warning') + ' across ' + plural(nSeries, 'chart') + ' in ' + plural(present.length, 'metric') + '.' +~');
   DBMS_OUTPUT.PUT_LINE(q'~    (absent.length ? ' No data for ' + absent.map(function (s) { return esc(s.fam.title); }).join(', ') + '.' : '') + '</p>');~');
   DBMS_OUTPUT.PUT_LINE(q'~  html.push('<div class="tally">' +~');
   DBMS_OUTPUT.PUT_LINE(q'~    '<div' + (nCrit ? ' class="crit"' : '') + '><b>' + nCrit + '</b><span>critical</span></div>' +~');
   DBMS_OUTPUT.PUT_LINE(q'~    '<div' + (nWarn ? ' class="warn"' : '') + '><b>' + nWarn + '</b><span>warning</span></div>' +~');
-  DBMS_OUTPUT.PUT_LINE(q'~    '<div><b>' + nOk + '</b><span>of ' + nSeries + ' series healthy</span></div>' +~');
-  DBMS_OUTPUT.PUT_LINE(q'~    '<div><b>' + nFitOk + '/' + nSeries + '</b><span>fits graded OK</span></div></div>');~');
+  DBMS_OUTPUT.PUT_LINE(q'~    '<div><b>' + nOk + '</b><span>of ' + nSeries + ' charts healthy</span></div>' +~');
+  DBMS_OUTPUT.PUT_LINE(q'~    '<div><b>' + nFitOk + '/' + nFits + '</b><span>forecasts graded OK</span></div></div>');~');
   DBMS_OUTPUT.PUT_LINE(NULL);
   DBMS_OUTPUT.PUT_LINE(q'~  html.push(spaceHtml());~');
   DBMS_OUTPUT.PUT_LINE(NULL);

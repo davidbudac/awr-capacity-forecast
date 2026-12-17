@@ -73,6 +73,13 @@ WHEN NOT MATCHED THEN
     WHERE s.v IS NOT NULL;
 DELETE FROM cap_config WHERE cfg_name IN ('tbspc_min_hist', 'cpu_min_dow_hist');
 
+-- U4: alert_modes_series shipped 1 (TRAILING) before, 2 (SAME_DOW) now. An
+-- install still at the old default moves to the new one. Runs before the
+-- seed MERGE refreshes cfg_default, so once cfg_default reads 2 it never
+-- fires again and an operator's later 1 stays.
+UPDATE cap_config SET cfg_value = 2
+ WHERE cfg_name = 'alert_modes_series' AND cfg_value = 1 AND cfg_default = 1;
+
 -- Idempotent seed. A missing key is inserted with cfg_value = cfg_default =
 -- the shipped value. An existing key gets only cfg_default and cfg_desc
 -- refreshed, so an operator's cfg_value survives every re-install.
@@ -86,7 +93,7 @@ USING (
     UNION ALL SELECT 'mad_window_days',      28,        'Trailing window length for the rolling median/MAD baseline (days).'                                   FROM dual
     UNION ALL SELECT 'anomaly_report_days',  14,        'Trailing-days window of anomalies CAPR_ALERTS raises (the report''s own window is the anomaly_days DEFINE).' FROM dual
     UNION ALL SELECT 'cpu_sat_pct',          80,        'CPU busy percent treated as saturated for days-to-saturation.'                                        FROM dual
-    UNION ALL SELECT 'abs_floor_bytes',      104857600, 'Absolute floor (100 MiB) for tablespace-delta anomaly threshold; guards flat baselines (MAD=0).'      FROM dual
+    UNION ALL SELECT 'abs_floor_bytes',      104857600, 'Absolute floor (100 MiB) for tablespace-delta anomaly threshold; guards flat baselines (MAD=0). Also the window rise a tablespace family member needs to count as growing.'      FROM dual
     UNION ALL SELECT 'dow_weeks',            8,         'Weeks of history (ts - 7k, k = 1..dow_weeks) forming the SAME_DOW and HOUR_OF_WEEK anomaly baselines.' FROM dual
     UNION ALL SELECT 'dtf_warn',             90,        'days_to_full at/below this = WARN in the report.'                                                      FROM dual
     UNION ALL SELECT 'dtf_crit',             30,        'days_to_full at/below this = CRIT in the report.'                                                      FROM dual
@@ -98,12 +105,14 @@ USING (
     UNION ALL SELECT 'esm_select_by_backtest',1,        '1 = AUTO trains both candidate backtest twins per tablespace and keeps the lower-MAPE one; 0 = AUTO falls back to EXSM_HOLT.' FROM dual
     UNION ALL SELECT 'nearfull_warn_pct',    90,        'Percent-used at/above which a tablespace raises a near-full-now WARN (any forecast quality).'          FROM dual
     UNION ALL SELECT 'nearfull_crit_pct',    97,        'Percent-used at/above which a tablespace raises a near-full-now CRIT (any forecast quality).'          FROM dual
-    UNION ALL SELECT 'peak_hour_from',        8,         'Peak window start (hour of day, exclusive). A snapshot interval is "peak" when its end time falls in (from, to].' FROM dual
+    UNION ALL SELECT 'peak_hour_from',        8,         'Peak window start (whole hour, exclusive). A snapshot interval is "peak" when its hour bucket (end hour, 5 min flush grace, 00:00 = 24) is in (from, to].' FROM dual
     UNION ALL SELECT 'peak_hour_to',          18,        'Peak window end (hour of day, inclusive). See peak_hour_from.'                                          FROM dual
     UNION ALL SELECT 'cpu_sat_on_p95',        1,         '1 = CPU_SAT alerts key off the BUSY_P95 (per-snapshot p95) trend; 0 = off the daily-average BUSY_PCT trend.' FROM dual
     UNION ALL SELECT 'backtest_holdout_days',28,        'Holdout window (days) CAPF_BACKTEST fits before and scores against; <=30 lets ESM cover it on 19c.'    FROM dual
     UNION ALL SELECT 'report_min_gb',         1,        'Report sections 2/6a print a tablespace only if it is growing, near-full, or at least this many GiB used.' FROM dual
     UNION ALL SELECT 'accel_slope_floor_bpd', 1048576,  'Minimum |slope| (bytes/day, default 1 MiB) before accel_ratio is computed; below it a near-flat series gets NULL.' FROM dual
+    UNION ALL SELECT 'accel_ratio_min',        1.5,      'A tablespace whose accel_ratio is at or above this is accelerating: its worst case grows at least at the recent_days slope (days_to_full_lo, add_by_day, need_gib_*, the shared disk worst case).' FROM dual
+    UNION ALL SELECT 'worst_case_model',        1,        'Tablespace worst case and bands under slope_method 0 / 1: 0 = the OLS band and slope CI, 1 = the wider of those and the daily-rate (DRIFT) error model around the chosen slope.' FROM dual
     UNION ALL SELECT 'slope_method',           0,        'Slope estimator for the CAPF_* fits. NUMERIC ENCODING: 0 = OLS (REGR_SLOPE, default), 1 = THEILSEN (median pairwise slope), 2 = DRIFT (median day-over-day rate, random-walk bands).' FROM dual
     UNION ALL SELECT 'reset_on_shrink',        1,        'M9.3: 1 = restart a tablespace training window at the most recent large negative used_bytes step (post-purge fit); 0 = fit across the cliff.' FROM dual
     UNION ALL SELECT 'shrink_mad_k',           6,        'M9.3 MAD multiplier: a daily delta below -GREATEST(k*MAD_sigma of the window deltas, abs_floor_bytes) is a shrink change-point.' FROM dual
@@ -122,9 +131,10 @@ USING (
     UNION ALL SELECT 'quiet_chance',            0.01,     'STOP / START: the pause must also be less likely than this by chance, (span / (span + pause)) ^ growth days (START: growth days - 1).' FROM dual
     UNION ALL SELECT 'growth_floor',            0.001,    'STOP / START: a growth day is a new high of used_bytes by more than this fraction of the window''s rise (max - min).' FROM dual
     UNION ALL SELECT 'cpu_quality_gate',        1,        'CAPF_CPU_TREND quality gate: 1 = OK when |slope| > slope CI (slope significance), 0 = legacy R2 >= r2_gate.' FROM dual
+    UNION ALL SELECT 'series_deseason',         1,        'CAPF_SERIES_FORECAST quality: 1 = a fit also passes r2_gate on its R2 after the weekday / weekend means are removed (a weekly rhythm over a real trend), 0 = the plain R2 only.' FROM dual
     UNION ALL SELECT 'cpu_deseason',            1,        'CAPF_CPU_TREND: 1 = subtract the weekday / weekend mean (and add back the window mean) before the fit, 0 = fit the raw daily values.' FROM dual
     UNION ALL SELECT 'stale_days',              3,        'A CAPF_* series whose last_day is more than this many days before the newest day of its daily source (same dbid) reads is_current = N: dropped tablespace, retired DBID, stopped collection.' FROM dual
-    UNION ALL SELECT 'suite_version',          27.0,     'Suite release that built these objects (27.0 carries PLAN.md M9.7 and M27 onward). Set by every install; not a tuning knob.' FROM dual
+    UNION ALL SELECT 'suite_version',          27.1,     'Suite release that built these objects (27.0 = the first public release; dev/PLAN.md lists the milestones). Set by every install; not a tuning knob.' FROM dual
     UNION ALL SELECT 'cpu_min_mad_pct_hour',    5,        'M15: cpu_min_mad_pct for HOUR-grain CPU (HOUR_OF_WEEK): hourly values are noisier than daily averages.' FROM dual
     UNION ALL SELECT 'hour_gap_ratio',        1.5,        'M15: an interval <= 0 h or longer than LEAST(cpu_gap_hours, this x the instance''s median interval) is a gap at HOUR grain.' FROM dual
     UNION ALL SELECT 'series_floor_count',     10,        'M15: anomaly threshold floor for COUNT series (PROCESSES/SESSIONS), in sessions/processes.' FROM dual
@@ -133,7 +143,9 @@ USING (
     UNION ALL SELECT 'series_floor_mbps',      10,        'M27: anomaly threshold floor for the IO_MBPS series, in MB per second (MB = 2^20 bytes).' FROM dual
     UNION ALL SELECT 'alert_modes_tbspc',       1,        'M15 BITMASK of baseline modes raising TBSPC_ANOM: 1=TRAILING 2=SAME_DOW 4=HOUR_OF_WEEK (sum them), 0=none.' FROM dual
     UNION ALL SELECT 'alert_modes_cpu',         2,        'M15 BITMASK of baseline modes raising CPU_ANOM and DBCPU_ANOM: 1=TRAILING 2=SAME_DOW 4=HOUR_OF_WEEK, 0=none.' FROM dual
-    UNION ALL SELECT 'alert_modes_series',      1,        'M15 BITMASK of baseline modes raising SERIES_ANOM: 1=TRAILING 2=SAME_DOW (4 has no effect: day grain only).' FROM dual
+    UNION ALL SELECT 'alert_modes_series',      2,        'M15 BITMASK of baseline modes raising SERIES_ANOM: 1=TRAILING 2=SAME_DOW (4 has no effect: day grain only). SAME_DOW by default, as for CPU: a weekly job is no anomaly.' FROM dual
+    UNION ALL SELECT 'anom_warn_min_days',      2,        'A HIGH episode of a SERIES level (IOPS, SESSIONS, ...) is WARN when it lasts at least this many days, or when its |robust z| reaches anom_warn_z_factor x mad_k; else INFO.' FROM dual
+    UNION ALL SELECT 'anom_warn_z_factor',      2,        'A one-day HIGH of a SERIES level is WARN when its |robust z| is at least this many times mad_k (see anom_warn_min_days); else INFO.' FROM dual
     UNION ALL SELECT 'noise_episodes',          3,        'CAPR_ANOM_VOLUME: a series and baseline mode with at least this many anomaly episodes inside anomaly_report_days reads noisy = Y (doctor.sql section 12 suggests a floor).' FROM dual
     UNION ALL SELECT 'noise_flag_pct',         10,        'CAPR_ANOM_VOLUME: a series and baseline mode with at least this percent of its scored days flagged inside anomaly_report_days reads noisy = Y.' FROM dual
     UNION ALL SELECT 'noise_min_days',          7,        'CAPR_ANOM_VOLUME: the noise_flag_pct rule needs at least this many scored days inside anomaly_report_days (1 flagged of 1 scored is 100 percent). noise_episodes applies at any count.' FROM dual
@@ -142,6 +154,7 @@ USING (
     UNION ALL SELECT 'resolve_grace_runs',      2,        'Results layer: consecutive refresh runs an OPEN alert must be missing from CAPR_ALERTS before CAP_RESULTS.refresh marks it RESOLVED.' FROM dual
     UNION ALL SELECT 'refresh_stale_hours',    36,        'Results layer: CAPR_RUNS.stale_run = Y when the last OK live refresh run ended at least this many hours ago, or none ever did.' FROM dual
     UNION ALL SELECT 'digest_days',             7,        'Results layer: CAPR_WEEKLY_DIGEST compares the latest run with the latest run whose as_of_day is at least this many days earlier.' FROM dual
+    UNION ALL SELECT 'results_retention_days', 400,       'Results layer: cap_results.purge (nightly PURGE step) deletes refresh runs older than this many days, their fits and events, and states resolved before then. 0 = keep all.' FROM dual
     UNION ALL SELECT 'accuracy_horizon_days',  30,        'Track record (CAPR_FIT_TRACK): a stored forecast is checked against the stored value this many days later (the nearest within 2 days). The band test uses the +30 band.' FROM dual
     UNION ALL SELECT 'accuracy_window_days',  180,        'Track record: only forecasts whose outcome day lies within this many days of the newest refresh run count.' FROM dual
     UNION ALL SELECT 'calib_quantile_pct',     90,        'Track record: band_factor is the factor that makes the issued +30 band contain this percent of the checked forecast errors (never below 1).' FROM dual
@@ -152,7 +165,7 @@ USING (
     UNION ALL SELECT 'anomaly_hour_grain',      1,        'CAPA_OBS: 1 = score CPU per hour too (HOUR_OF_WEEK), 0 = day grain only: no HOUR rows, so no hourly anomalies, alerts or ring tooltips (cheaper on long hourly AWR).' FROM dual
     UNION ALL SELECT 'repo_retention_days',   400,        'Repository mode: cap_repo.purge deletes the CAP_H_* copies of snapshots that ended more than this many days ago, and older CAP_COLLECT_LOG rows. 0 = keep everything.' FROM dual
     UNION ALL SELECT 'mem_window_days',        30,        'M26 memory verdicts: the evidence window, the days up to the dbid''s newest snapshot whose PGA samples and high-water mark advances count.' FROM dual
-    UNION ALL SELECT 'mem_min_days',            7,        'M26 memory verdicts: sampled days the window needs before an area grades OK on its peaks (fewer: INSUFFICIENT_EVIDENCE / WINDOW_TOO_SHORT). A peak at the limit grades on any number.' FROM dual
+    UNION ALL SELECT 'mem_min_days',            7,        'M26 memory verdicts: sampled days before an area grades OK on its peaks (fewer: WINDOW_TOO_SHORT) or an advisor area UNDERSIZED (fewer: GROW_UNPROVEN). A peak at the PGA limit grades on any number.' FROM dual
     UNION ALL SELECT 'mem_pga_limit_pct',      90,        'M26 PGA_LIMIT: a window peak (sampled or high-water mark) at or above this percent of pga_aggregate_limit grades the limit UNDERSIZED.' FROM dual
     UNION ALL SELECT 'mem_max_step',            2,        'M26 memory verdicts: a suggested size is at most this factor of the current size (one step, re-evaluate after the change).' FROM dual
     UNION ALL SELECT 'mem_host_ram_pct',       80,        'M26 memory verdicts: exceeds_host_ram = Y when the suggested size plus the other side''s current size (the SGA, or pga_aggregate_target) passes this percent of the host''s physical memory.' FROM dual
@@ -171,8 +184,8 @@ USING (
     UNION ALL SELECT 'mem_reload_pct',          1,        'M26 SHARED_POOL symptom: library cache reloads at or above this percent of pins.' FROM dual
     UNION ALL SELECT 'mem_rowcache_miss_pct',   5,        'M26 SHARED_POOL symptom: dictionary cache getmisses at or above this percent of gets.' FROM dual
     UNION ALL SELECT 'mem_shpool_free_pct',    25,        'M26 SHARED_POOL context: the window''s smallest free share of the shared pool at or above this percent reads SLACK (shown, never decides the grade).' FROM dual
-    UNION ALL SELECT 'mem_resize_ops_day',     10,        'M26 SGA_BALANCE: THRASHING when the SGA components were resized at least this many times per sampled day.' FROM dual
-    UNION ALL SELECT 'mem_resize_reversals',    2,        'M26 SGA_BALANCE: THRASHING when the buffer cache and the shared pool reversed direction at least this many times in the window.' FROM dual
+    UNION ALL SELECT 'mem_resize_ops_day',     10,        'M26 SGA_BALANCE: THRASHING when ASMM resized the SGA components on its own at least this many times per sampled day (a move between two pools counts once).' FROM dual
+    UNION ALL SELECT 'mem_resize_reversals',    2,        'M26 SGA_BALANCE: THRASHING when ASMM on its own reversed the buffer cache or the shared pool at least this many times in the window (a swing between the two pools counts once).' FROM dual
     UNION ALL SELECT 'mem_shift_pct',          10,        'M26 SGA_BALANCE: DRIFTING when the buffer cache or the shared pool ends the window at least this percent of sga_target below its largest size in it.' FROM dual
     UNION ALL SELECT 'reader_expiry_warn_days', 30,       'Repository mode: doctor.sql check 11 WARNs when a target reader''s password expires within this many days (its collects fail with ORA-28001 from then on).' FROM dual
     -- ---- tablespace families (ddl/32) ----
@@ -229,6 +242,8 @@ SELECT MAX(CASE WHEN cfg_name = 'train_days'             THEN cfg_value END) AS 
        MAX(CASE WHEN cfg_name = 'backtest_holdout_days'  THEN cfg_value END) AS backtest_holdout_days,
        MAX(CASE WHEN cfg_name = 'report_min_gb'          THEN cfg_value END) AS report_min_gb,
        MAX(CASE WHEN cfg_name = 'accel_slope_floor_bpd'  THEN cfg_value END) AS accel_slope_floor_bpd,
+       MAX(CASE WHEN cfg_name = 'accel_ratio_min'        THEN cfg_value END) AS accel_ratio_min,
+       MAX(CASE WHEN cfg_name = 'worst_case_model'       THEN cfg_value END) AS worst_case_model,
        MAX(CASE WHEN cfg_name = 'slope_method'           THEN cfg_value END) AS slope_method,
        MAX(CASE WHEN cfg_name = 'reset_on_shrink'        THEN cfg_value END) AS reset_on_shrink,
        MAX(CASE WHEN cfg_name = 'shrink_mad_k'           THEN cfg_value END) AS shrink_mad_k,
@@ -248,6 +263,7 @@ SELECT MAX(CASE WHEN cfg_name = 'train_days'             THEN cfg_value END) AS 
        MAX(CASE WHEN cfg_name = 'quiet_chance'           THEN cfg_value END) AS quiet_chance,
        MAX(CASE WHEN cfg_name = 'growth_floor'           THEN cfg_value END) AS growth_floor,
        MAX(CASE WHEN cfg_name = 'cpu_quality_gate'       THEN cfg_value END) AS cpu_quality_gate,
+       MAX(CASE WHEN cfg_name = 'series_deseason'        THEN cfg_value END) AS series_deseason,
        MAX(CASE WHEN cfg_name = 'cpu_deseason'           THEN cfg_value END) AS cpu_deseason,
        MAX(CASE WHEN cfg_name = 'suite_version'          THEN cfg_value END) AS suite_version,
        MAX(CASE WHEN cfg_name = 'cpu_min_mad_pct_hour'   THEN cfg_value END) AS cpu_min_mad_pct_hour,
@@ -259,6 +275,8 @@ SELECT MAX(CASE WHEN cfg_name = 'train_days'             THEN cfg_value END) AS 
        MAX(CASE WHEN cfg_name = 'alert_modes_tbspc'      THEN cfg_value END) AS alert_modes_tbspc,
        MAX(CASE WHEN cfg_name = 'alert_modes_cpu'        THEN cfg_value END) AS alert_modes_cpu,
        MAX(CASE WHEN cfg_name = 'alert_modes_series'     THEN cfg_value END) AS alert_modes_series,
+       MAX(CASE WHEN cfg_name = 'anom_warn_min_days'     THEN cfg_value END) AS anom_warn_min_days,
+       MAX(CASE WHEN cfg_name = 'anom_warn_z_factor'     THEN cfg_value END) AS anom_warn_z_factor,
        MAX(CASE WHEN cfg_name = 'noise_episodes'         THEN cfg_value END) AS noise_episodes,
        MAX(CASE WHEN cfg_name = 'noise_flag_pct'         THEN cfg_value END) AS noise_flag_pct,
        MAX(CASE WHEN cfg_name = 'noise_min_days'         THEN cfg_value END) AS noise_min_days,
@@ -267,6 +285,7 @@ SELECT MAX(CASE WHEN cfg_name = 'train_days'             THEN cfg_value END) AS 
        MAX(CASE WHEN cfg_name = 'resolve_grace_runs'     THEN cfg_value END) AS resolve_grace_runs,
        MAX(CASE WHEN cfg_name = 'refresh_stale_hours'    THEN cfg_value END) AS refresh_stale_hours,
        MAX(CASE WHEN cfg_name = 'digest_days'            THEN cfg_value END) AS digest_days,
+       MAX(CASE WHEN cfg_name = 'results_retention_days' THEN cfg_value END) AS results_retention_days,
        MAX(CASE WHEN cfg_name = 'accuracy_horizon_days'  THEN cfg_value END) AS accuracy_horizon_days,
        MAX(CASE WHEN cfg_name = 'accuracy_window_days'   THEN cfg_value END) AS accuracy_window_days,
        MAX(CASE WHEN cfg_name = 'calib_quantile_pct'     THEN cfg_value END) AS calib_quantile_pct,
@@ -349,20 +368,23 @@ WITH u AS (
                weekly_min_hist, esm_prediction_step, esm_tbspc_model,
                esm_select_by_backtest, nearfull_warn_pct, nearfull_crit_pct,
                peak_hour_from, peak_hour_to, cpu_sat_on_p95, backtest_holdout_days,
-               report_min_gb, accel_slope_floor_bpd, slope_method, reset_on_shrink,
+               report_min_gb, accel_slope_floor_bpd, accel_ratio_min, worst_case_model,
+               slope_method, reset_on_shrink,
                shrink_mad_k, cpu_gap_hours, shift_days, shift_baseline_days,
                shift_min_pct, series_sat_pct, esm_max_age_days, esm_auto_tie_pct,
                complete_day_pct, stale_days, cyclic_min_cliffs, cliff_merge_days,
                quiet_days, quiet_ratio, quiet_chance, growth_floor, cpu_quality_gate,
+               series_deseason,
                cpu_deseason, suite_version,
                cpu_min_mad_pct_hour, hour_gap_ratio,
                series_floor_count, series_floor_gib, series_floor_iops,
                series_floor_mbps, alert_modes_tbspc,
                alert_modes_cpu, alert_modes_series,
+               anom_warn_min_days, anom_warn_z_factor,
                noise_episodes, noise_flag_pct, noise_min_days,
                stale_hours,
                data_stale_max_days, resolve_grace_runs, refresh_stale_hours,
-               digest_days, accuracy_horizon_days, accuracy_window_days,
+               digest_days, results_retention_days, accuracy_horizon_days, accuracy_window_days,
                calib_quantile_pct, calib_min_forecasts, calib_wide_factor,
                calib_bias_pct, seg_window_days, anomaly_hour_grain,
                repo_retention_days, mem_window_days, mem_min_days,
@@ -396,13 +418,29 @@ WITH u AS (
                         THEN 'must be <= dow_weeks (' || c.dow_weeks || '): the weekly baselines hold at most that many observations'
                    WHEN u.knob = 'hour_gap_ratio'      AND u.value <= 0
                         THEN 'must be > 0'
+                   WHEN u.knob = 'cpu_gap_hours'       AND u.value < 1.5
+                        THEN 'must be >= 1.5: hourly snapshots end a few seconds late, so a smaller value makes most hourly intervals gaps (no anomaly scoring, no I/O rate)'
+                   WHEN u.knob = 'peak_hour_from'      AND (u.value <> TRUNC(u.value) OR u.value < 0
+                                                             OR u.value >= c.peak_hour_to)
+                        THEN 'must be a whole hour >= 0 and below peak_hour_to (' || c.peak_hour_to || '), or every *_peak_pct is NULL'
+                   WHEN u.knob = 'peak_hour_to'        AND (u.value <> TRUNC(u.value) OR u.value > 24
+                                                             OR u.value <= c.peak_hour_from)
+                        THEN 'must be a whole hour <= 24 and above peak_hour_from (' || c.peak_hour_from || '), or every *_peak_pct is NULL'
                    WHEN u.knob = 'mad_k'               AND u.value <= 0
                         THEN 'must be > 0: the anomaly threshold is mad_k x sigma'
                    WHEN u.knob = 'accel_slope_floor_bpd' AND u.value < 0
                         THEN 'must be >= 0'
+                   WHEN u.knob = 'accel_ratio_min'     AND u.value < 1
+                        THEN 'must be >= 1: accel_ratio = recent slope / window slope'
+                   WHEN u.knob = 'worst_case_model'    AND u.value NOT IN (0, 1)
+                        THEN 'must be 0 (OLS band) or 1 (the wider of OLS and the daily-rate model)'
                    WHEN u.knob IN ('alert_modes_tbspc', 'alert_modes_cpu', 'alert_modes_series')
                         AND (u.value <> TRUNC(u.value) OR u.value NOT BETWEEN 0 AND 7)
                         THEN 'must be a bitmask 0..7: 1=TRAILING 2=SAME_DOW 4=HOUR_OF_WEEK'
+                   WHEN u.knob = 'anom_warn_min_days'  AND (u.value <> TRUNC(u.value) OR u.value < 1)
+                        THEN 'must be a whole number >= 1: days of a SERIES level HIGH episode that make it WARN'
+                   WHEN u.knob = 'anom_warn_z_factor'  AND u.value < 1
+                        THEN 'must be >= 1: a flagged day already has |robust z| > mad_k'
                    WHEN u.knob = 'noise_episodes'      AND (u.value <> TRUNC(u.value) OR u.value < 1)
                         THEN 'must be a whole number >= 1: anomaly episodes inside anomaly_report_days'
                    WHEN u.knob = 'noise_flag_pct'      AND (u.value <= 0 OR u.value > 100)
@@ -433,6 +471,13 @@ WITH u AS (
                         THEN 'must be > 0'
                    WHEN u.knob = 'digest_days'         AND (u.value <> TRUNC(u.value) OR u.value < 1)
                         THEN 'must be a whole number >= 1'
+                   WHEN u.knob = 'results_retention_days'
+                        AND (u.value <> TRUNC(u.value)
+                             OR (u.value <> 0 AND u.value < GREATEST(c.accuracy_window_days + c.accuracy_horizon_days + 2,
+                                                                     c.digest_days)))
+                        THEN 'must be 0 (keep everything) or a whole number >= '
+                             || GREATEST(c.accuracy_window_days + c.accuracy_horizon_days + 2, c.digest_days)
+                             || ': the track record pairs fits accuracy_horizon_days (+ 2) apart inside accuracy_window_days'
                    WHEN u.knob = 'accuracy_horizon_days' AND (u.value <> TRUNC(u.value) OR u.value NOT BETWEEN 7 AND 90)
                         THEN 'must be a whole number between 7 and 90'
                    WHEN u.knob = 'accuracy_window_days' AND (u.value <> TRUNC(u.value) OR u.value < 1)
@@ -504,8 +549,8 @@ WITH u AS (
                         THEN 'must be a whole number >= 2'
                    WHEN u.knob = 'family_recent_members' AND (u.value <> TRUNC(u.value) OR u.value < 1)
                         THEN 'must be a whole number >= 1'
-                   WHEN u.knob = 'suite_version'       AND u.value < 27.0
-                        THEN 'older than this release (27.0): re-run install.sql'
+                   WHEN u.knob = 'suite_version'       AND u.value < 27.1
+                        THEN 'older than this release (27.1): re-run install.sql'
                END AS reason
         FROM   u
         CROSS  JOIN (SELECT g.*,
@@ -569,11 +614,39 @@ EXCEPTION
 END;
 /
 
+-- Two checks added after the table shipped: the name must be upper case
+-- (a lower-case row matches no tablespace, the dictionary stores names upper
+-- case; a quoted mixed-case name cannot be overridden) and limit_bytes > 0
+-- (0 forced limit_below_used and a CRIT). An existing table that already
+-- holds a violating row gets the check ENABLE NOVALIDATE, so the install
+-- goes on and new rows are checked; doctor.sql section 9 lists the row.
+-- ORA-02264 = the constraint exists, ORA-02293 = an existing row violates it.
+DECLARE
+    PROCEDURE add_ck(p_name VARCHAR2, p_cond VARCHAR2) IS
+        e_exists EXCEPTION;
+        e_viol   EXCEPTION;
+        PRAGMA EXCEPTION_INIT(e_exists, -2264);
+        PRAGMA EXCEPTION_INIT(e_viol,   -2293);
+    BEGIN
+        EXECUTE IMMEDIATE 'ALTER TABLE cap_tbspc_override ADD CONSTRAINT '
+                          || p_name || ' CHECK (' || p_cond || ')';
+    EXCEPTION
+        WHEN e_exists THEN NULL;
+        WHEN e_viol THEN
+            EXECUTE IMMEDIATE 'ALTER TABLE cap_tbspc_override ADD CONSTRAINT '
+                              || p_name || ' CHECK (' || p_cond || ') ENABLE NOVALIDATE';
+    END;
+BEGIN
+    add_ck('cap_tbspc_override_uc', 'tablespace_name = UPPER(tablespace_name)');
+    add_ck('cap_tbspc_override_lim', 'limit_bytes > 0');
+END;
+/
+
 COMMENT ON TABLE  cap_tbspc_override                 IS 'M9.5: per-tablespace limit overrides / exclusions / alert thresholds. Applied by CAPD_TBSPC_DAILY; dbid/con_dbid = 0 mean "any".';
 COMMENT ON COLUMN cap_tbspc_override.dbid            IS 'DBID this rule applies to, or 0 = any database.';
 COMMENT ON COLUMN cap_tbspc_override.con_dbid        IS 'CON_DBID this rule applies to, or 0 = any container.';
-COMMENT ON COLUMN cap_tbspc_override.tablespace_name IS 'Tablespace name, matched exactly (no patterns).';
-COMMENT ON COLUMN cap_tbspc_override.limit_bytes     IS 'Real ceiling in bytes, replacing the AWR-derived autoextend maxsize / allocated size. NULL = keep the computed limit.';
+COMMENT ON COLUMN cap_tbspc_override.tablespace_name IS 'Tablespace name, upper case, matched exactly (no patterns).';
+COMMENT ON COLUMN cap_tbspc_override.limit_bytes     IS 'Real ceiling in bytes (> 0), replacing the AWR-derived autoextend maxsize / allocated size. NULL = keep the computed limit.';
 COMMENT ON COLUMN cap_tbspc_override.exclude_flag    IS 'Y = drop this tablespace from CAPD_TBSPC_DAILY and everything downstream (forecasts, anomalies, alerts). N (default) = keep it.';
 COMMENT ON COLUMN cap_tbspc_override.note            IS 'Free-text reason, for whoever reads the table in six months.';
 

@@ -51,7 +51,7 @@ kpi("kpi-dbs", "Databases affected", 30,
     col_unique_count("cap.db", "Databases", fmt=fmt_number(0)),
     alarm_when_nonzero(AMBER))
 kpi("kpi-series", "Series affected", 36,
-    col_unique_count("cap.series", "Series", fmt=fmt_number(0)),
+    col_unique_count("cap.key", "Series", fmt=fmt_number(0)),
     alarm_when_nonzero(AMBER))
 kpi("kpi-warn", "WARN anomalies", 42,
     col_count("WARN", kql="cap.sev:WARN", fmt=fmt_number(0)),

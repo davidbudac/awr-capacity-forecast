@@ -2,22 +2,31 @@
 
 Ships the suite's analytics (observed daily series, forecasts, fits,
 anomalies, alerts, memory sizing verdicts) from Oracle into Elasticsearch
-through the same Filebeat and Logstash path the rest of the Oracle telemetry
-uses, and installs four Kibana dashboards on top. Everything in Oracle stays read-only; the only thing
-that runs against the database is `SELECT` through SQL*Plus, and nothing on
-the database host talks to Elasticsearch.
+through Filebeat and Logstash, and installs four Kibana dashboards on top.
+Everything in Oracle stays read-only; the only thing that runs against the
+database is `SELECT` through SQL*Plus, and nothing on the database host
+talks to Elasticsearch.
+
+**A reference integration.** It was built and run on the author's stack
+(Elasticsearch, Kibana and Logstash 9.4, Filebeat with the `filestream`
+input, the Logstash branch inside an existing Oracle log pipeline). The
+files below are what that stack needs from this repository, and "Install"
+lists what your stack must provide. The parts that depend on a version are
+the Kibana saved-object format of the generated dashboards (Lens, Kibana
+9.4) and the settings call of `setup.sh --set-utc`.
 
 ```
 DB host (oracle user)
   elk/export.sh                 runs elk/export_capacity.sql through SQL*Plus,
      │                          validates every document against the mapping,
-     │                          appends generated/awrcap-<source>-<day>.ndjson
+     │                          appends <out>/awrcap-<source>-<day>.ndjson
      ▼
-  Filebeat  (elk/filebeat/awrcap.yml, a filestream input in inputs.d/)
-     │  Beats protocol, mTLS
+  Filebeat  (elk/filebeat/awrcap.yml, a filestream input)
+     │  Beats protocol
      ▼
-Logstash   elk/logstash/oracle_capacity.conf next to elk_db_automation's
-     │     oracle.conf: prunes to the contract, writes with the exporter's id
+Logstash   elk/logstash/oracle_capacity.conf (+ awrcap_input.conf in a
+     │     pipeline of its own): prunes to the contract, writes with the
+     │     exporter's id
      ▼
 Elasticsearch  index awrcap-capacity  (mapping: elk/elasticsearch/index-template.json)
      ▼
@@ -35,17 +44,24 @@ index is deliberately not a data stream: every document has a deterministic
 |---------------|--------------------------------------------|---------------------------------|
 | `observation` | container × series × day                   | the day                         |
 | `forecast`    | container × series × method × horizon      | last observed day + horizon     |
-| `fit`         | container × series × export day            | export day                      |
-| `anomaly`     | flagged event × baseline mode (growth, CPU, workload series, level shift) | event day or hour (`cap.obs_day` = its day) |
-| `alert`       | `CAPR_ALERTS` row × export day             | export day (`cap.obs_day` = the day it refers to) |
-| `alert_volume` | alert series (kind × container × series × baseline mode) × export day (`CAPR_ALERT_VOLUME`) | export day |
-| `tbspc_shared` | container × tablespace × export day (`CAPR_TBSPC_SHARED`) | export day |
-| `disk`        | database × shared disk × export day (`CAPR_DISK`) | export day |
-| `family`      | container × tablespace family × export day (`CAPR_TBSPC_FAMILY`) | export day |
-| `family_member` | container × member tablespace × export day (`CAPR_TBSPC_FAMILY_MEMBERS`) | export day |
-| `mem_verdict` | database × instance × memory area × export day (`CAPR_MEM_VERDICT`) | export day |
-| `mem_evidence` | database × instance × area × signal × export day (`CAPR_MEM_EVIDENCE`) | export day |
+| `fit`         | container × series × export day            | the export                      |
+| `anomaly`     | flagged event × baseline mode (growth, CPU, workload series); a level shift: container × metric | event day or hour (`cap.obs_day` = its day) |
+| `alert`       | `CAPR_ALERTS` row × export day             | the export (`cap.obs_day` = the day it refers to) |
+| `alert_volume` | alert series (kind × container × series × baseline mode) × export day (`CAPR_ALERT_VOLUME`) | the export |
+| `tbspc_shared` | container × tablespace × export day (`CAPR_TBSPC_SHARED`) | the export |
+| `disk`        | database × shared disk × export day (`CAPR_DISK`) | the export |
+| `family`      | container × tablespace family × export day (`CAPR_TBSPC_FAMILY`) | the export |
+| `family_member` | container × member tablespace × export day (`CAPR_TBSPC_FAMILY_MEMBERS`) | the export |
+| `mem_verdict` | database × instance × memory area × export day (`CAPR_MEM_VERDICT`) | the export |
+| `mem_evidence` | database × instance × area × signal × export day (`CAPR_MEM_EVIDENCE`) | the export |
 | `mem_component` | database × instance × SGA component × day (`CAPR_MEM_COMP_POINTS`) | the day |
+
+"The export" is `cap.exported_at`, the UTC instant the run started. A
+second run on the same day replaces that day's documents. `cap.key` names
+what a current-state record is about, across the fleet: an alert's
+`state_key` (kind, dbid, con_dbid, series, baseline mode), a fit's or an
+anomaly's `dbid|con_dbid|kind|series`, a verdict's `dbid|instance|area`.
+The dashboards count and group on it.
 
 `cap.kind` is `TBSPC`, `CPU`, `SERIES`, `DISK` or `MEM`; `cap.series` is the
 tablespace, CPU metric or workload series name (`IOPS` and `IO_MBPS` are
@@ -116,10 +132,12 @@ baseline used, and `cap.alerting` whether the row feeds `CAPR_ALERTS`.
 Every day and hour is the database's wall clock written with a `Z`. AWR
 stores local DATEs, and the export labels them instead of converting them, so
 a snapshot that ended at 18:00 on the database host reads 18:00 in Kibana.
-That holds only when Kibana displays UTC: `elk/setup.sh` sets the advanced
-setting `dateFormat:tz` to `UTC` on every run. Leave it there; any other zone
-shifts every point by its offset. `cap.exported_at` is the one true UTC
-instant.
+That holds only when Kibana displays UTC (advanced setting `dateFormat:tz`);
+any other zone shifts every point by its offset. `elk/setup.sh --set-utc`
+sets it, but the setting belongs to a whole Kibana space and changes every
+other dashboard in it: on a shared Kibana, give these boards a space of
+their own (`KIBANA_SPACE`) or set the zone per browser. `cap.exported_at`
+(and the `@timestamp` of the current-state records) is a true UTC instant.
 
 Forecast points are anchors (REGR at +0/+30/+90/+180/+365, ESM at +30);
 Lens joins them with linear fitting. Because they lie in the future, the
@@ -127,47 +145,112 @@ dashboards default to a time range that ends after today.
 
 ## Install
 
-Stack side, once, from a workstation that can reach Elasticsearch and Kibana
+### What your stack must provide
+
+- Elasticsearch and Kibana that `elk/setup.sh` can reach. The dashboards are
+  Kibana 9.4 Lens saved objects; an older Kibana may refuse to import them.
+- A Logstash with the `elasticsearch` output and the `beats` input (both are
+  in the default distribution) and the variables of
+  `elk/logstash/oracle_capacity.conf` in its environment: `ES_HOSTS`
+  (default `https://localhost:9200`), `ES_USER` (default `elastic`),
+  `ES_PASSWORD` (required) and `ES_SSL_ENABLED` (default `true`). The output
+  trusts the JVM's certificate store; for a private CA (the self-signed
+  `http_ca.crt` of a default Elasticsearch 8 or 9 install) add the
+  `ssl_certificate_authorities` line the file's header shows.
+- A Filebeat on the database host with the `filestream` input and the
+  `ndjson` parser, whose `output.logstash` reaches that Logstash. Filebeat
+  labels must be `labels.environment` and `labels.criticality` or none:
+  the mapping is `dynamic: strict`, and Elasticsearch rejects every
+  document that carries another label (the rejection shows only in the
+  Logstash log). Add a label to `index-template.json` before you use it.
+- On the database host: bash, python3 and SQL*Plus with an OS-authenticated
+  SYSDBA login (`export.sh` connects `/ as sysdba`, then sets the container
+  and `CURRENT_SCHEMA`).
+
+### Stack side, once
+
+From a workstation that can reach Elasticsearch and Kibana
 (`ES_URL`/`ES_USER`/`ES_PASSWORD`, `KIBANA_URL`/`KIBANA_USER`/`KIBANA_PASSWORD`,
 defaults `http://localhost:9200`, `:5601`, `elastic`; the two passwords have
-no default and the script stops without them):
+no default and the script stops without them; `KIBANA_SPACE` imports into a
+space other than `default`):
 
 ```bash
-ES_PASSWORD=... KIBANA_PASSWORD=... elk/setup.sh  # index template + tz setting + data view + dashboards
-cp elk/logstash/oracle_capacity.conf <logstash pipeline dir>/   # beside oracle.conf
-docker compose restart logstash                  # or however that Logstash reloads
+ES_PASSWORD=... KIBANA_PASSWORD=... elk/setup.sh             # index template + data view + dashboards
+ES_PASSWORD=... KIBANA_PASSWORD=... elk/setup.sh --set-utc   # same, and dateFormat:tz = UTC for the space
 ```
 
-DB host side, as the Oracle owner, with the suite installed in the schema you
-export from and Filebeat deployed per `elk_db_automation` (the
-`inputs.d/` directory is hot-reloaded, so no restart):
+The index template sets `number_of_replicas` 0 (a single-node stack).
+Raise it in `elk/elasticsearch/index-template.json` before the first
+`setup.sh` on a cluster with more nodes.
+
+### Logstash
+
+The branch is `elk/logstash/oracle_capacity.conf` (filter and output). Run
+it either way:
+
+- **A pipeline of its own** (no other Beats input to share): copy
+  `oracle_capacity.conf` and `elk/logstash/awrcap_input.conf` into one
+  directory and add a `pipelines.yml` entry for it. The input listens on
+  `AWRCAP_BEATS_PORT` (default 5044, plain TCP; add the beats `ssl_*`
+  options for TLS). A configuration error in this pipeline stops only it.
+
+  ```yaml
+  - pipeline.id: awrcap
+    path.config: "/usr/share/logstash/pipeline-awrcap/*.conf"
+  ```
+
+- **Inside an existing Beats pipeline** (the author's setup): copy
+  `oracle_capacity.conf` into that pipeline's directory. Logstash
+  concatenates the directory's `*.conf` files, so an error in this file
+  stops the whole pipeline, and a file with common filters must sort before
+  it so the prune sees the fields they add.
+
+Reload or restart Logstash after the copy.
+
+### Database host
+
+As the Oracle owner, with the suite installed in the schema you export
+from:
 
 ```bash
-cp elk/filebeat/awrcap.yml /u01/app/oracle/filebeat/inputs.d/ && chmod 600 /u01/app/oracle/filebeat/inputs.d/awrcap.yml
-elk/export.sh --sid cdb1 --container PDB1 --schema AWRCAP    # a standalone install (its own target)
-elk/export.sh --sid cdb1 --container PDB1 --schema CAPDEMO   # a fixture/demo schema in a PDB
+cp elk/filebeat/awrcap.yml <filebeat inputs directory>/ && chmod 600 <filebeat inputs directory>/awrcap.yml
+elk/export.sh --sid <SID> --container <PDB> --schema AWRCAP --out <directory awrcap.yml reads>
 ```
+
+`awrcap.yml` reads `/u01/app/oracle/filebeat/generated/awrcap-*.ndjson`,
+`export.sh`'s default `--out`; change both together. Filebeat must reload
+its inputs directory (`filebeat.config.inputs` with `reload.enabled`) or be
+restarted.
 
 Run `export.sh` daily (cron, or a DBMS_SCHEDULER external job). It appends to
-one file per source and day under Filebeat's `generated/` directory, deletes
+one file per source and day under the `--out` directory, deletes
 files older than `--retention-days` (7), and refuses to write anything that
 does not match the mapping. `--stdout` prints the validated NDJSON instead.
-The `--source` label keys every document; keep it stable per database.
+The `--source` label keys every document; keep it stable per database. Each
+run reads the live views, as `report/report.sql` LIVE does, so it costs
+about as much as a LIVE report of the whole schema (see "Notes and limits").
 
-### Upgrading to baseline modes
+### Upgrading
 
-Anomaly ids now include the baseline mode and the hour, and alert ids the
-mode, so documents exported before that change would stay beside the new ones
-as duplicates. Once, after the new `export_capacity.sql` is on the DB host
-and before its next run:
+**To `cap.key` and the export stamp.** Fit, alert and verdict
+documents now carry `cap.key` and the export instant, and a DB CPU level
+shift is one document per container and metric. After the new files are in
+place and before the next export:
 
 ```bash
-ES_PASSWORD=... KIBANA_PASSWORD=... elk/setup.sh --purge-anomaly-docs    # template + one _delete_by_query on cap.record:(anomaly or alert)
+ES_PASSWORD=... KIBANA_PASSWORD=... elk/setup.sh --purge-anomaly-docs   # cap.key in the mapping, new boards, old anomaly ids gone
 ```
 
-The next `export.sh` run re-creates every anomaly and the current day's
-alerts; alert snapshots of earlier export days are gone. Observation, forecast
-and fit documents keep their ids and are not touched.
+Without the template step Elasticsearch rejects every new document
+(`cap.key` is unmapped). The purge removes the per-day level-shift
+documents and the alert snapshots of earlier export days; the next
+`export.sh` run re-creates every current anomaly and alert. Observation,
+forecast and fit documents are not touched.
+
+**To baseline modes.** Anomaly ids include the baseline mode and the hour,
+and alert ids the mode. An index older than that holds duplicates; the same
+`--purge-anomaly-docs` run removes them.
 
 ## Dashboards
 
@@ -209,33 +292,57 @@ emit it from `export_capacity.sql`: one `'name' VALUE t.column` line in the
 record's `JSON_OBJECT`. A field every record needs goes into the `ident`
 define at the top instead, once (`target_name` does). Fields Filebeat adds (`host.name`,
 `labels.*`) are the only ones that bypass the exporter; the Logstash branch
-prunes everything else.
+prunes everything else. The mapping holds `labels.environment` and
+`labels.criticality`; a Filebeat with another label needs it added under
+`labels` in the template first.
 
 ## Notes and limits
 
 - "Latest export" panels (KPI tiles, days-to-full, alert, verdict and
   evidence tables) read fit, alert and memory documents stamped in the last
-  two days. If `export.sh` stops
-  running for longer than that, those panels go empty while the history
-  charts keep working. Run it daily.
+  25 hours: one daily export, and in the hour after a run also the one
+  before it. Tables keep one row per key with its newest value, and tiles
+  count `cap.key`, so the overlap hour neither doubles a row nor counts a
+  tablespace twice; a tile can still count a key that the newer run
+  resolved until the older run leaves the window. If `export.sh` stops
+  running, those panels go empty after 25 hours while the history charts
+  keep working. Run it daily (`LATEST_HOURS` in `elk/kibana/lens_lib.py`
+  sets the window).
 - Forecast points key on (series, method, horizon), so each run overwrites
   the previous run's points. A series whose forecast disappears (quality
   drops to INSUFFICIENT_HISTORY) keeps its last points until it comes back.
-- Columns the export does not carry yet: `CAPR_ALERTS.state_key`,
-  `direction`, `alarm_threshold` and `is_current`, and the appended
-  `CAPR_FIT` columns (`is_current`, `limit_below_used`, the cycle columns,
-  `slope_sig`, `hot_now`, the sizing ask `need_gib_*` / `add_by_day`). The
-  results layer (`CAPR_ALERTS_LATEST`, `CAPR_ALERT_EVENTS`,
-  `CAPR_WEEKLY_DIGEST`) is not exported either.
+- Nothing deletes a document the views no longer return. Anomaly documents
+  stay after the operator raises a floor or clears a bit of `alert_modes_*`
+  (doctor section 12), a level shift that ended keeps its last document, and
+  an alert snapshot stays under its export day. To make the boards match
+  the knobs as they are, run `elk/setup.sh --purge-anomaly-docs` and then
+  `export.sh`: the purge deletes every anomaly and alert document, the
+  export writes back the current ones.
+- Columns the export does not carry yet: `CAPR_ALERTS.direction`,
+  `alarm_threshold` and `is_current` (`state_key` is `cap.key`), and the
+  appended `CAPR_FIT` columns (`is_current`, `limit_below_used`, the cycle
+  columns, `slope_sig`, `hot_now`, the sizing ask `need_gib_*` /
+  `add_by_day`). The results layer (`CAPR_ALERTS_LATEST`,
+  `CAPR_ALERT_EVENTS`, `CAPR_WEEKLY_DIGEST`) is not exported either.
 - An ESM forecast point's horizon is the model's furthest step minus its age,
-  so it moves as the model ages between retrains; the document id hashes it,
-  so an aging model adds a point instead of replacing it until the next
-  retrain.
-- The Logstash file must sort after `oracle.conf` in the pipeline directory
-  (it does, `_` > `.`); its prune runs after that pipeline's common filters.
+  so it moves as the model ages between retrains. Its document id hashes
+  the 30-day comparison bucket, not the horizon, so an aging model replaces
+  its point.
 - A DB CPU level shift is dated at the start of its recent window
   (`shift_days`, default 7), the closest the `CAPA_CPU_SHIFT` view gets to the
-  day the level moved. The window's last day is in `cap.obs_day`.
+  day the level moved. The window's last day is in `cap.obs_day`. One
+  document per container and metric, overwritten every export while the
+  shift lasts.
+- The host CPU chart draws the saturation line from the documents'
+  `cap.limit`, which is `cpu_sat_pct` on every CPU percent row.
+- Cost: `export_capacity.sql` reads the live `CAPR_*` views, as a LIVE
+  report does, plus `CAPR_ALERT_VOLUME` (two passes of the anomaly engine).
+  Its time grows with the number of targets, and its session holds the
+  PGA of a report driver (`docs/reference.html#fleet-size` and `#memory`
+  have the measured figures). `cap_results.refresh` already
+  stores most of these views as `<view>_S` tables (`cap_results.snap_views`);
+  reading those, with the live view only where no refresh has run, is the
+  path for a large fleet. The export does not do that yet.
 - Unfiltered XY charts draw every tablespace or container at once. Pick a
   database or series in the controls at the top to read a single line; the
   fleet anomaly table's drilldowns do that for you.
@@ -244,8 +351,6 @@ prunes everything else.
 - Documents exported before `cap.target_name` existed have no target. The
   Target columns show them with an empty target; the next export of the same
   day or series replaces them.
-- The demo fixture has no I/O statistics, so the two I/O panels are empty
-  for ECOMPRD.
-- The fixture databases loaded here (ECOMPRD, FIXCDB) are the repo's demo and
-  test fixtures re-anchored to the install day, so their last observed day is
-  the day the fixture was installed, not a live AWR feed.
+- The screenshots under `elk/kibana/screenshots/` were taken on the demo
+  story (`test/demo_fixture.sql`) in 2026-10 and 2026-11; the boards have
+  changed since (the saturation line, the alerts tables).

@@ -8,7 +8,8 @@
 --   interval  = 15    minutes
 --   retention = 50400 minutes = 35 days
 --
--- Reversed by bench/teardown.sql. Costs SYSAUX space (~1.8 GB used against a
+-- setup.sh saves the settings it finds first (bench/logs/awr_settings.saved,
+-- once) and bench/teardown.sh puts them back. Costs SYSAUX space (~1.8 GB used against a
 -- 64 GB max here), which is itself a legitimate growth series for the report.
 SET APPINFO OFF
 SET APPINFO "AWRCAP/bench/setup/01_awr_settings.sql"

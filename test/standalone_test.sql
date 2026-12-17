@@ -14,8 +14,10 @@
 --   SA_CAP_Q0_V    ... with quiet_days 0 in prm
 --   SA_CAP_M0_V    ... with cliff_merge_days 0 in prm
 --   SA_CAP_DISK_V  ... with disk_free_gb 30.375 in prm
---   SA_MON_V       tbspc_monitor.sql, unchanged (alerts_only 1)
+--   SA_MON_V       tbspc_monitor.sql (alerts_only 1)
 --   SA_MON_ALL_V   ... with alerts_only 0 in prm
+-- Both monitor views read their clock (as_of in prm) from SA_CTX: the day
+-- clock_i, else asof_i, so the fixture's AWR is not judged against SYSDATE.
 -- This script reads those views once per (world, today) into SA_CAP and
 -- SA_MON and asserts on the rows. Prints PASS / FAIL per check and a
 -- RESULT line, and exits non-zero when a check fails.
@@ -98,6 +100,13 @@ BEGIN
 
     cap('W3', 200);
     mon('W3', 200);
+    -- The monitor 4 and 3 days after the newest snapshot (stale_days 3).
+    UPDATE sa_ctx SET clock_i = 204;
+    INSERT INTO sa_mon SELECT 'STALE4', 'W3', 200, v.* FROM sa_mon_all_v v;
+    UPDATE sa_ctx SET clock_i = 203;
+    INSERT INTO sa_mon SELECT 'STALE3', 'W3', 200, v.* FROM sa_mon_all_v v;
+    UPDATE sa_ctx SET clock_i = NULL;
+    n := n + 2;
 
     ctx('W1', 200);
     COMMIT;
@@ -221,7 +230,7 @@ DECLARE
 BEGIN
     DBMS_OUTPUT.PUT_LINE('== W1 day 200: what is listed ==');
     SELECT COUNT(*) INTO v_n FROM sa_cap WHERE variant = 'SHIPPED' AND world = 'W1' AND asof_i = 200;
-    eqn('W1@200 rows', v_n, 23);
+    eqn('W1@200 rows', v_n, 25);
     SELECT COUNT(*) INTO v_n FROM sa_cap
     WHERE  variant = 'SHIPPED' AND world = 'W1'
       AND  tablespace IN ('UNDO1', 'TEMP1', 'NOBS', 'SEEDTS', 'OLDTS');
@@ -457,33 +466,50 @@ BEGIN
     WHERE  variant = 'SHIPPED' AND world = 'W1' AND tablespace = 'PURGE2' AND asof_i >= 182;
     eqn('W1 PURGE2 days evaluated from day 182', v_n, 67);
     eqn('W1 PURGE2 days with restart PURGE, the days since day 181, 200 MB a day', v_num, 67);
-    -- cliff_merge_days 0: the two cliff days are two purges, CYCLIC, judged
-    -- on the peak (66520 MB on day 179).
+    -- cliff_merge_days 0: the two cliff days are two purges, but two purges
+    -- leave two cycle peaks, under the 3 CYCLIC needs: the latest purge
+    -- (day 181) restarts the fit, as under the default.
     r := cap('W1', 200, 'PURGE2', p_variant => 'M0');
-    eqs('W1@200 PURGE2 cliff_merge_days 0 quality', r.quality, 'CYCLIC');
-    eqs('W1@200 PURGE2 cliff_merge_days 0 restart', r.restart, NULL);
-    eqn('W1@200 PURGE2 cliff_merge_days 0 fit_days', r.fit_days, 90);
-    eqn('W1@200 PURGE2 cliff_merge_days 0 dtf', r.dtf, NULL);
-    eqn('W1@200 PURGE2 cliff_merge_days 0 peak_pct', r.peak_pct, ROUND(100 * 66520 / 82020, 1));
+    chk('W1@200 PURGE2 cliff_merge_days 0', r, 'PURGE', 20, 200, 'OK', FLOOR((82020 - 50240) / 200), 'OK', NULL);
+    eqn('W1@200 PURGE2 cliff_merge_days 0 peak_pct', r.peak_pct, NULL);
     -- A single purge reads the same under either setting.
     r := cap('W1', 200, 'PURGE', p_variant => 'M0');
     chk('W1@200 PURGE cliff_merge_days 0', r, 'PURGE', 21, 200, 'OK', FLOOR((82020 - 50240) / 200), 'OK', NULL);
     -- Cliffs on days 180 and 182, a day between: two purges under the
-    -- default, CYCLIC from day 182.
+    -- default, two cycle peaks (66520 and 56480 MB): not CYCLIC, the fit
+    -- restarts at the latest purge.
     r := cap('W1', 181, 'PURGE3');
     eqs('W1@181 PURGE3 restart (one cliff day so far)', r.restart, 'PURGE');
     eqn('W1@181 PURGE3 fit_days', r.fit_days, 2);
     r := cap('W1', 200, 'PURGE3');
-    eqs('W1@200 PURGE3 quality', r.quality, 'CYCLIC');
-    eqs('W1@200 PURGE3 restart', r.restart, NULL);
-    eqn('W1@200 PURGE3 fit_days', r.fit_days, 90);
-    eqn('W1@200 PURGE3 peak_pct', r.peak_pct, ROUND(100 * 66520 / 82020, 1));
+    chk('W1@200 PURGE3', r, 'PURGE', 19, 200, 'OK', FLOOR((82020 - 50240) / 200), 'OK', NULL);
+    eqn('W1@200 PURGE3 peak_pct', r.peak_pct, NULL);
     -- Three purges in the window: judged on the peak, 24740 of 26624 MB.
     r := cap('W1', 200, 'CYC');
     line('W1', 'CYC', 111, 200, v_mb, v_r2);
     chk('W1@200 CYC', r, NULL, 90, ROUND(v_mb, 3), 'CYCLIC', NULL, 'WARN', 'peak pct >= 90');
     eqn('W1@200 CYC peak_pct', r.peak_pct, ROUND(100 * 24740 / 26624, 1));
     eqn('W1@200 CYC gb_30', r.gb_30, NULL);
+
+    DBMS_OUTPUT.PUT_LINE('== limit: autoextend maximum 1.5 GB under the allocated 2 GB ==');
+    r := cap('W1', 200, 'MAXLOW');
+    eqs('W1@200 MAXLOW lim', r.lim, 'AUTO');
+    eqn('W1@200 MAXLOW limit_gb', r.limit_gb, 2);
+    eqn('W1@200 MAXLOW pct', r.pct, 50);
+
+    DBMS_OUTPUT.PUT_LINE('== accelerating: 100 MB a day, 400 from day 173. Limit 62840 MB ==');
+    -- Window 111 .. 200, OLS slope 171.18 MB a day (R^2 0.89), slope + CI
+    -- 200.70. The last 28 days grow 400 MB a day, 2.34 x the slope: the
+    -- worst case grows at 400, 60.5 days to the limit (at slope + CI 120).
+    -- ADD_GB_90: the recent rate's lead over 90 days (20593 MB) is above
+    -- the band's (5297), so the high edge is used + 400 x 90.
+    r := cap('W1', 200, 'ACCEL');
+    line('W1', 'ACCEL', 111, 200, v_mb, v_r2);
+    chk('W1@200 ACCEL', r, NULL, 90, ROUND(v_mb, 3), 'OK', FLOOR(24200 / v_mb), 'OK', NULL);
+    eqn('W1@200 ACCEL r2', r.r2, ROUND(v_r2, 3));
+    eqn('W1@200 ACCEL dtf_worst', r.dtf_worst, 60);
+    eqs('W1@200 ACCEL full_by', r.full_by, TO_CHAR(c_d0 + 260, 'YYYY-MM-DD'));
+    eqn('W1@200 ACCEL add_gb_90', r.add_gb_90, ROUND((38640 + 400 * 90 - 62840) / 1024, 3));
 
     DBMS_OUTPUT.PUT_LINE('== W2: four tablespaces on one disk, 60.75 GB free ==');
     -- A: 100 GB used, 110 allocated, 1 GB a day.     Files full day 10, own limit day 70.75.
@@ -493,11 +519,13 @@ BEGIN
     --    own limit day 996.8.
     -- Disk: 3 GB taken by day 10, then 1.5 GB a day: full on day
     -- 10 + (60.75 - 3) / 1.5 = 48.5.
+    -- E: 10 days, 1 GB a day, its files full. INSUFFICIENT_HISTORY: it
+    -- takes nothing, so the disk day is the one of A .. D alone.
     SELECT COUNT(*), MIN(disk_free_gb), MAX(disk_free_gb), MIN(disk_dtf), MAX(disk_dtf),
-           SUM(limit_shared_gb)
+           SUM(CASE WHEN tablespace <> 'DISK_E' THEN limit_shared_gb END)
     INTO   v_n, v_lo, v_hi, v_dlo, v_dhi, v_sum
     FROM   sa_cap WHERE variant = 'SHIPPED' AND world = 'W2';
-    eqn('W2 rows', v_n, 4);
+    eqn('W2 rows', v_n, 5);
     eqn('W2 disk_free_gb, lowest', v_lo, 60.75);
     eqn('W2 disk_free_gb, highest', v_hi, 60.75);
     eqn('W2 disk_dtf, lowest', v_dlo, 48);
@@ -523,6 +551,11 @@ BEGIN
     r := cap('W2', 200, 'DISK_D');
     chk('W2@200 DISK_D', r, NULL, 41, 100, 'OK', 996, 'OK', NULL, 374);
     eqn('W2@200 DISK_D limit_shared_gb', r.limit_shared_gb, 40.5);
+    -- E's own forecast still meets the disk day: 60.75 days to its own
+    -- limit, stuck when the disk is full on day 48.5.
+    r := cap('W2', 200, 'DISK_E');
+    chk('W2@200 DISK_E', r, NULL, 10, 1024, 'INSUFFICIENT_HISTORY', 60, 'OK', NULL, 48);
+    eqn('W2@200 DISK_E disk_dtf', r.disk_dtf, 48);
     -- disk_free_gb 30.375 set in prm: full on day 10 + (30.375 - 3) / 1.5
     -- = 28.25. The limits stay the live ceilings.
     r := cap('W2', 200, 'DISK_A', p_variant => 'DISK');
@@ -648,6 +681,32 @@ BEGIN
     eqn('W3@200 M_STAIR dtf_worst', r.dtf_worst, 30);
     eqs('W3@200 M_STAIR full_by', r.full_by, TO_CHAR(c_d0 + 230, 'YYYY-MM-DD'));
 
+    DBMS_OUTPUT.PUT_LINE('== W3: the monitor on stale AWR ==');
+    -- 4 days after the newest snapshot every row at 90% or more is CRIT,
+    -- after the rules that come first (95%, a small tablespace).
+    SELECT COUNT(*), SUM(CASE WHEN alert = 'CRIT' THEN 1 ELSE 0 END)
+    INTO   v_n, v_num
+    FROM   sa_mon WHERE variant = 'STALE4' AND world = 'W3' AND alert IS NOT NULL;
+    eqn('W3 stale 4 days: rows with an alert', v_n, 17);
+    eqn('W3 stale 4 days: rows CRIT', v_num, 17);
+    m := mon('W3', 200, 'M_FLAT', 'STALE4');
+    eqs('W3 stale 4 days M_FLAT alert', m.alert, 'CRIT');
+    eqs('W3 stale 4 days M_FLAT alert_why', m.alert_why, 'pct >= 90, AWR 4 days old');
+    m := mon('W3', 200, 'M_SOON', 'STALE4');
+    eqs('W3 stale 4 days M_SOON alert_why', m.alert_why, 'pct >= 90, AWR 4 days old');
+    m := mon('W3', 200, 'M_MAX', 'STALE4');
+    eqs('W3 stale 4 days M_MAX alert_why', m.alert_why, 'pct >= 95');
+    m := mon('W3', 200, 'M_SMALL', 'STALE4');
+    eqs('W3 stale 4 days M_SMALL alert_why', m.alert_why, 'pct >= 90, under 1024 GB');
+    m := mon('W3', 200, 'M_BELOW', 'STALE4');
+    eqs('W3 stale 4 days M_BELOW alert', m.alert, NULL);
+    -- 3 days: the same verdicts as on the day itself.
+    SELECT COUNT(*) INTO v_n
+    FROM  (SELECT tablespace, alert, alert_why FROM sa_mon WHERE variant = 'STALE3' AND world = 'W3'
+           MINUS
+           SELECT tablespace, alert, alert_why FROM sa_mon WHERE variant = 'ALL' AND world = 'W3');
+    eqn('W3 stale 3 days: rows that differ from the day itself', v_n, 0);
+
     DBMS_OUTPUT.PUT_LINE('== both files: one forecast ==');
     -- Every row of the monitor (alerts_only 0) is a row of the capacity
     -- query with the same forecast, in all three worlds.
@@ -662,7 +721,7 @@ BEGIN
       AND  a.quality = c.quality AND a.last_day = c.last_day
       AND  NVL(a.dtf_shared, -1) = NVL(c.dtf_shared, -1)
       AND  NVL(a.dtf_shared_worst, -1) = NVL(c.dtf_shared_worst, -1);
-    eqn('monitor rows (W1@200, W1@246, W2, W3)', v_n, 23 + 23 + 4 + 18);
+    eqn('monitor rows (W1@200, W1@246, W2, W3)', v_n, 25 + 25 + 5 + 18);
     eqn('monitor rows equal to their capacity row', v_num, v_n);
     -- W2: the monitor's worst case is the shared disk's.
     m := mon('W2', 200, 'DISK_B');

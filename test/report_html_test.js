@@ -369,6 +369,42 @@ try {
   check(false, 'render with a disks block throws: ' + e.message);
 }
 
+// A data block that does not parse (a raw control character in a name, a
+// cut spool) leaves a visible message, not an empty page.
+for (const [bad, what] of [['{"meta":', 'a cut data block'], ['{"meta":{"db":"A\u0001B"}}', 'a raw control character']]) {
+  try {
+    const h = render(bad);
+    check(h.includes('class="banner">The report data could not be read'), what + ': the page says the data could not be read');
+  } catch (e) {
+    check(false, what + ': render throws: ' + e.message);
+  }
+}
+
+// Forecast dates carry their year when it is not the report's, and a horizon
+// past 3650 days prints "> 10 y" with no date (the text report and the
+// briefing use the same rule).
+try {
+  const last = Date.UTC(+d.meta.lastDay.slice(0, 4), +d.meta.lastDay.slice(5, 7) - 1, +d.meta.lastDay.slice(8, 10));
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const day = n => { const t = new Date(last + n * 864e5); return t.getUTCDate() + ' ' + MON[t.getUTCMonth()] + (t.getUTCFullYear() === new Date(last).getUTCFullYear() ? '' : ' ' + t.getUTCFullYear()); };
+  const i = d.fits.findIndex(f => f.k === 'TBSPC' && f.q === 'OK');
+  const n = 400 - Math.floor((last - Date.UTC(new Date(last).getUTCFullYear(), 0, 1)) / 864e5) % 365;
+  const near = JSON.parse(JSON.stringify(d)); Object.assign(near.fits[i], { dtf: n, dtfLo: n, dtfHi: n });
+  const hn = render(JSON.stringify(near));
+  check(/ \d{4}$/.test(day(n)) && hn.includes('→ ' + day(n)), 'a forecast date in another year shows the year (' + day(n) + ')');
+  const far = JSON.parse(JSON.stringify(d)); Object.assign(far.fits[i], { dtf: 360082, dtfLo: 300000, dtfHi: 400000, need90: 5, addBy: '2862-07-28' });
+  const hf = render(JSON.stringify(far));
+  check(hf.includes('> 10 y') && !hf.includes('2862') && !/→ \d+ \w{3} 3\d{3}/.test(hf), 'a forecast past 10 years prints "> 10 y" and no date');
+  check(!hf.includes('undefined') && !hf.includes('NaN'), 'a far forecast renders clean');
+} catch (e) {
+  check(false, 'render with far forecast dates throws: ' + e.message);
+}
+
+// The forecast tally counts every fit, as the text report's coverage line
+// and the briefing do.
+const nOkFits = d.fits.filter(f => f.q === 'OK').length;
+check(html.includes('<b>' + nOkFits + '/' + d.fits.length + '</b><span>forecasts graded OK</span>'), 'tally: ' + nOkFits + '/' + d.fits.length + ' forecasts graded OK, over every fit');
+
 if (failures) process.exit(1);
 console.log('OK   report_html: ' + metrics + ' metrics rendered, ' + count(html, /<article class="card mem"/g) + ' memory cards of the page, memory fixture ' +
   count(mh, /<article class="card mem"/g) + ' cards / ' + count(mh, /<div class="mrow /g) + ' verdicts / ' + count(mh, /<li class="(pr|sl|nu)">/g) + ' evidence lines, every block optional');

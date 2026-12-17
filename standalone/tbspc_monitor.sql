@@ -12,8 +12,9 @@
 -- made is in that file and in standalone/README.md. Only this is needed
 -- here: dtf_shared_worst = days until the tablespace is stuck (at its own
 -- limit, or when the shared disk is full) when every tablespace grows at
--- the top of its 95% CI at once. Empty = not growing, more than 100 years
--- away, or too few days for a CI.
+-- its worst-case rate at once (the top of the wider of two slope CIs, at
+-- least the recent rate when it accelerates). Empty = not growing, more
+-- than 100 years away, or too few days for a CI.
 --
 -- One row per (container, permanent tablespace) still sampled by AWR. With
 -- alerts_only 1 (the default) only the rows with an alert are returned.
@@ -39,6 +40,7 @@
 --   mon_pct >= alert_pct_max                  CRIT   pct >= 95
 --   mon_pct >= alert_pct, then the first of
 --     mon_size under alert_big_gb GB          CRIT   pct >= 90, under 1024 GB
+--     newest AWR day > stale_days old         CRIT   pct >= 90, AWR <n> days old
 --     quality not OK or FLAT                  CRIT   pct >= 90, no trusted forecast
 --     dtf_shared_worst <= alert_dtf           CRIT   pct >= 90, worst dtf <= 30
 --     dtf_shared_worst >  alert_dtf           WATCH  pct >= 90, worst dtf > 30
@@ -50,6 +52,9 @@
 -- forecast. A forecast is trusted at quality OK or FLAT. Fail closed: the
 -- others (INSUFFICIENT_HISTORY, CYCLIC, LOW_CONFIDENCE) are CRIT from
 -- alert_pct, and a live view without a row falls back to the AWR percent.
+-- So is a forecast from a stopped AWR: the day counts run from the newest
+-- AWR day while the percent is live, so when that day is more than
+-- stale_days before today (as_of, NULL = SYSDATE) nothing is held back.
 -- A tablespace that does not grow at all (FLAT, slope exactly 0, including
 -- one whose growth stopped, restart STOP) is a confident "no growth", not
 -- a low-quality forecast: it is held back as WATCH not growing, like an OK
@@ -112,8 +117,12 @@ WITH prm AS (
                0.01      AS quiet_chance,       -- ... and less likely than this by chance
                0.001     AS growth_floor,       -- growth day = a new high by more than this x the rise
                3         AS stale_days,         -- unsampled this long = dropped, hidden
+               28        AS recent_days,        -- recent fit window, days ...
+               1048576   AS accel_slope_floor_bpd, -- ... compared when the slope is at least 1 MiB a day ...
+               1.5       AS accel_ratio_min,    -- ... accelerating at recent / slope this or more
                CAST(NULL AS NUMBER) AS disk_free_gb, -- free GB on the shared disk, NULL = from the live view
                CAST(NULL AS NUMBER) AS dbid,    -- NULL = the dbid of the newest snapshot
+               CAST(NULL AS DATE) AS as_of,     -- the clock: NULL = SYSDATE. AWR older than stale_days holds nothing back
                90        AS alert_pct,          -- ALERT: live pct at/above = an alert row ...
                95        AS alert_pct_max,      -- ... at/above this = CRIT always ...
                1024      AS alert_big_gb,       -- ... a ceiling this big (GB) or more may be held back, at quality OK or FLAT ...
@@ -198,7 +207,8 @@ WITH prm AS (
                l.day_dt - DATE '2020-01-01'  AS day_n,
                l.used_blk * t.block_size      AS used_b,
                l.size_blk * t.block_size      AS alloc_b,
-               CASE WHEN l.max_blk > 0 THEN l.max_blk ELSE l.size_blk END * t.block_size AS limit_b,
+               CASE WHEN l.max_blk > 0 THEN GREATEST(l.max_blk, l.size_blk)
+                    ELSE l.size_blk END * t.block_size                                  AS limit_b,
                CASE WHEN l.max_blk > 0 THEN 'AUTO' ELSE 'ALLOC' END                        AS lim,
                MAX(l.day_dt) OVER (PARTITION BY l.con_dbid, l.tablespace_id)              AS last_day,
                l.used_blk * t.block_size
@@ -209,7 +219,8 @@ WITH prm AS (
         WHERE  t.block_size IS NOT NULL
      ),
      tw AS (
-        SELECT d.* FROM d CROSS JOIN prm
+        SELECT d.*, MIN(d.day_dt) OVER (PARTITION BY d.con_dbid, d.tablespace_id) AS tw_first
+        FROM   d CROSS JOIN prm
         WHERE  d.day_dt > d.last_day - prm.train_days
      ),
      dmed AS (
@@ -228,10 +239,10 @@ WITH prm AS (
      -- The cliff days. is_ev = 1 on the first of each purge: cliff days at
      -- most cliff_merge_days days apart are one purge.
      cday AS (
-        SELECT c.con_dbid, c.tablespace_id, c.day_dt,
+        SELECT c.con_dbid, c.tablespace_id, c.day_dt, c.tw_first,
                CASE WHEN c.prev_days IS NULL OR c.prev_days > prm.cliff_merge_days
                     THEN 1 ELSE 0 END AS is_ev
-        FROM  (SELECT t.con_dbid, t.tablespace_id, t.day_dt,
+        FROM  (SELECT t.con_dbid, t.tablespace_id, t.day_dt, t.tw_first,
                       t.day_dt - LAG(t.day_dt) OVER (PARTITION BY t.con_dbid, t.tablespace_id
                                                      ORDER BY t.day_dt) AS prev_days
                FROM   tw t
@@ -241,12 +252,16 @@ WITH prm AS (
         CROSS  JOIN prm
      ),
      -- last_cliff = the last cliff day of the latest purge, where used is
-     -- the level after it.
+     -- the level after it. CYCLIC also needs 3 cycle peaks, the maxima
+     -- before each purge: one per purge, less one when the window begins on
+     -- a purge.
      cliff AS (
         SELECT c.con_dbid, c.tablespace_id,
                MAX(c.day_dt)  AS last_cliff,
                CASE WHEN MAX(prm.cyclic_min_cliffs) >= 2
                      AND SUM(c.is_ev) >= MAX(prm.cyclic_min_cliffs)
+                     AND SUM(c.is_ev)
+                         - MAX(CASE WHEN c.is_ev = 1 AND c.day_dt = c.tw_first THEN 1 ELSE 0 END) >= 3
                     THEN 1 ELSE 0 END AS is_cyclic
         FROM   cday c
         CROSS  JOIN prm
@@ -357,8 +372,12 @@ WITH prm AS (
                REGR_SXY(used_b, day_n)                              AS sxy,
                REGR_AVGX(used_b, day_n)                             AS xbar,
                STDDEV_SAMP(rate)                                    AS rate_sd,
-               COUNT(rate)                                          AS rate_n
+               COUNT(rate)                                          AS rate_n,
+               -- The slope of the last recent_days days of the window.
+               REGR_SLOPE(CASE WHEN day_dt > last_day - prm.recent_days THEN used_b END,
+                          CASE WHEN day_dt > last_day - prm.recent_days THEN day_n END) AS recent_slope
         FROM   w
+        CROSS  JOIN prm
         GROUP  BY con_dbid, tablespace_id
      ),
      lim AS (
@@ -380,13 +399,20 @@ WITH prm AS (
                     THEN SQRT(GREATEST(0, f.syy - f.sxy * f.sxy / f.sxx) / (f.n - 2)) END AS resid_se,
                CASE WHEN f.n > 2 THEN 1.96 + 2.4 / (f.n - 2) END                         AS tval,
                CASE WHEN f.rate_n > 1 THEN f.rate_sd / SQRT(f.rate_n) END                AS rate_se,
-               CASE WHEN f.rate_n > 1 THEN 1.96 + 2.4 / (f.rate_n - 1) END               AS rate_t
+               CASE WHEN f.rate_n > 1 THEN 1.96 + 2.4 / (f.rate_n - 1) END               AS rate_t,
+               CASE WHEN f.is_cyclic = 0 AND f.slope <> 0
+                     AND ABS(f.slope) >= prm.accel_slope_floor_bpd
+                    THEN f.recent_slope / f.slope END                                    AS accel
         FROM   lim f
+        CROSS  JOIN prm
      ),
      -- The wider of the OLS and the rate model (header, "Worst case"). n > 2
      -- days leave at least two rates, so both sides exist together.
+     -- fast_slope = the recent slope when accelerating, else the slope.
      band AS (
         SELECT s.*,
+               CASE WHEN s.accel >= prm.accel_ratio_min
+                    THEN s.recent_slope ELSE s.slope END                 AS fast_slope,
                CASE WHEN s.resid_se IS NOT NULL THEN GREATEST(
                  s.tval * s.resid_se * SQRT(1 + 1/s.n + POWER(s.last_day_n + 90 - s.xbar, 2) / s.sxx),
                  s.rate_t * (s.rate_sd * SQRT(90) + 90 * s.rate_se)) END AS h90,
@@ -394,13 +420,14 @@ WITH prm AS (
                  s.tval * s.resid_se / SQRT(s.sxx),
                  s.rate_t * s.rate_se) END                               AS slope_ci
         FROM   se s
+        CROSS  JOIN prm
      ),
      -- Every forecast below runs twice. E: each tablespace grows at its
-     -- fitted rate. W: each grows at the top of its 95% CI, all at once.
+     -- fitted rate. W: each grows at its worst-case rate, all at once.
      scen AS (
-        SELECT 'E' AS scen, 0 AS ci_k FROM dual
+        SELECT 'E' AS scen FROM dual
         UNION  ALL
-        SELECT 'W', 1 FROM dual
+        SELECT 'W' FROM dual
      ),
      -- Per tablespace and scenario: its rate, and at that rate the days
      -- until its files are full (ext_days) and until its own limit
@@ -409,10 +436,12 @@ WITH prm AS (
         SELECT p.*,
                (p.alloc_b - p.cur_b) / p.rate AS ext_days,
                (p.limit_b - p.cur_b) / p.rate AS own_days
-        FROM  (SELECT b.con_dbid, b.tablespace_id, b.is_current, b.cur_b, b.alloc_b, b.limit_b,
+        FROM  (SELECT b.con_dbid, b.tablespace_id, b.is_current, b.n, b.cur_b, b.alloc_b, b.limit_b,
                       sc.scen,
                       CASE WHEN b.is_cyclic = 0 AND b.slope > 0
-                           THEN b.slope + sc.ci_k * NVL(b.slope_ci, 0) END AS rate
+                           THEN CASE WHEN sc.scen = 'E' OR b.slope_ci IS NULL THEN b.slope
+                                     ELSE GREATEST(b.slope + b.slope_ci, b.fast_slope) END
+                      END AS rate
                FROM   band b
                CROSS  JOIN scen sc) p
      ),
@@ -427,10 +456,12 @@ WITH prm AS (
      ),
      -- A growing tablespace takes from the disk from the day its files are
      -- full (ext_days) to the day it reaches its own limit (own_days).
+     -- One with fewer than min_train_days days takes nothing.
      grower AS (
         SELECT p.scen, p.rate, GREATEST(0, p.ext_days) AS t_from, p.own_days AS t_to
         FROM   path p
-        WHERE  p.is_current = 1
+        CROSS  JOIN prm
+        WHERE  p.is_current = 1 AND p.n >= prm.min_train_days
           AND  p.own_days > GREATEST(0, p.ext_days)
      ),
      -- The disk's daily take changes only on those days. One row per stretch
@@ -524,6 +555,7 @@ WITH prm AS (
                CASE m.alert_code
                     WHEN 'PCT_MAX'     THEN 'pct >= ' || prm.alert_pct_max
                     WHEN 'SMALL'       THEN 'pct >= ' || prm.alert_pct || ', under ' || prm.alert_big_gb || ' GB'
+                    WHEN 'STALE'       THEN 'pct >= ' || prm.alert_pct || ', AWR ' || m.awr_age || ' days old'
                     WHEN 'UNTRUSTED'   THEN 'pct >= ' || prm.alert_pct || ', no trusted forecast'
                     WHEN 'DTF_SOON'    THEN 'pct >= ' || prm.alert_pct || ', worst dtf <= ' || prm.alert_dtf
                     WHEN 'DTF_LATE'    THEN 'pct >= ' || prm.alert_pct || ', worst dtf > ' || prm.alert_dtf
@@ -534,6 +566,8 @@ WITH prm AS (
                            WHEN x.mon_pct >= prm.alert_pct
                            THEN CASE WHEN x.mon_size < prm.alert_big_gb * 1073741824
                                           THEN 'SMALL'
+                                     WHEN x.awr_age > prm.stale_days
+                                          THEN 'STALE'
                                      WHEN x.quality NOT IN ('OK', 'FLAT')
                                           THEN 'UNTRUSTED'
                                      WHEN x.dtf_shared_worst_raw <= prm.alert_dtf THEN 'DTF_SOON'
@@ -543,8 +577,11 @@ WITH prm AS (
                       END AS alert_code
                FROM  (SELECT r.*,
                              NVL(r.live_pct, 100 * r.cur_b / NULLIF(r.limit_b, 0)) AS mon_pct,
-                             NVL(r.live_cap_b, r.limit_b)                          AS mon_size
-                      FROM   res r) x
+                             NVL(r.live_cap_b, r.limit_b)                          AS mon_size,
+                             TRUNC(NVL(p.as_of, SYSDATE)) - n.newest_day           AS awr_age
+                      FROM   res r
+                      CROSS  JOIN newest n
+                      CROSS  JOIN prm p) x
                CROSS  JOIN prm) m
         CROSS  JOIN prm
      )

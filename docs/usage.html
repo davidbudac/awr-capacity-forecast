@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Usage — AWR Capacity Forecast</title>
-<meta name="description" content="Run the read-only capacity report and read its eight sections, drill into one series, poll CAPR_ALERTS, set tablespace limit overrides, add the optional Tier 2 OML forecast, and tune through CAP_CONFIG.">
+<meta name="description" content="Run the read-only capacity report and read its sections, drill into one series, poll CAPR_ALERTS, set tablespace limit overrides, add the optional Tier 2 OML forecast, and tune through CAP_CONFIG.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23b06a0d'/><path d='M16 8L24 23L8 23Z' fill='%23fff'/></svg>">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="assets/style.css">
@@ -126,7 +126,9 @@
         (<code>--target</code> scopes them to one target by name, its dbid with the newest snapshot), prints
         each file it wrote, and exits non-zero when sqlplus exits non-zero (a failed
         <code>--container</code> / <code>--schema</code> aborts the run), when the session output has an
-        <code>ORA-</code> or <code>SP2-</code> line, or when a spool is missing or contains one.</p>
+        <code>ORA-</code>, <code>SP2-</code> or <code>AWRCAP-ERROR:</code> line, or when a spool is missing or contains one.
+        It sends the connect string on sqlplus's standard input, so <code>ps</code> never shows a password.
+        <code>--keep N</code> keeps the newest N files of each kind per target (or <code>fleet</code>).</p>
       <div class="term in">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">crontab</span><span class="term__tag in">daily 06:30</span></div>
@@ -240,7 +242,7 @@
             </tr>
             <tr>
               <td class="num">1</td><td><b>Days-to-full &amp; near-full</b><br><span class="small"><span class="inline">CAPR_TBSPC_DAYS_TO_FULL</span></span></td>
-              <td class="def"><b>1a</b> ranks tablespaces by <code>days_to_full</code> at <em>any</em> fit quality; QUALITY says how far to trust it. <span class="pill crit">CRIT</span> at/below <code>dtf_crit</code> days, <span class="pill warn">WARN</span> at/below <code>dtf_warn</code>; <code>ACCEL &gt; 1.5</code> = accelerating growth. WORST/BEST bound the estimate with the 95% slope CI (empty BEST = might never fill). <b>1b</b> ranks by <code>PCT_USED</code> alone, independent of fit quality. <code>GATE</code> says why a row inside the warning window does not page (<code>stale</code>, <code>cyclic</code>, <code>lim&lt;used</code>, <code>low-q</code>, <code>short</code>), so SEV matches <span class="inline">CAPR_ALERTS</span>. <code>NEED_90_GIB</code>: space to add so the upper 95% band stays under the ceiling for 90 days; <code>ADD_BY</code>: worst-case fill date. A <span class="pill warn">CYCLIC</span> tablespace is ranked on its peak line.</td>
+              <td class="def"><b>1a</b> ranks tablespaces by <code>days_to_full</code> at <em>any</em> fit quality; QUALITY says how far to trust it. <span class="pill crit">CRIT</span> at/below <code>dtf_crit</code> days, <span class="pill warn">WARN</span> at/below <code>dtf_warn</code>; <code>ACCEL</code> at or above <code>accel_ratio_min</code> (1.5) = accelerating growth. WORST/BEST bound the estimate with the slope CI, the wider of the regression and the daily-rate model; WORST is at least the recent rate when accelerating (empty BEST = might never fill). <b>1b</b> ranks by <code>PCT_USED</code> alone, independent of fit quality. <code>GATE</code> says why a row inside the warning window does not page (<code>stale</code>, <code>cyclic</code>, <code>lim&lt;used</code>, <code>low-q</code>, <code>short</code>), so SEV matches <span class="inline">CAPR_ALERTS</span>. <code>NEED_90_GIB</code>: space to add so the upper 95% band stays under the ceiling for 90 days; <code>ADD_BY</code>: worst-case fill date. A <span class="pill warn">CYCLIC</span> tablespace is ranked on its peak line.</td>
             </tr>
             <tr>
               <td class="num">2</td><td><b>Tablespace forecast</b><br><span class="small"><span class="inline">CAPR_TBSPC_FORECAST</span></span></td>
@@ -480,7 +482,7 @@
         <span class="inline">CAPR_TBSPC_DAYS_TO_FULL</span> run the whole view chain on every query; the
         forecast changes only when AWR adds a day, so poll those hourly or daily. Events:
         <code>NEW</code>, <code>ESCALATED</code>, <code>DEESCALATED</code>, <code>RESOLVED</code>,
-        <code>REOPENED</code> (<a href="#results">Alert state</a>).</p>
+        <code>REOPENED</code>, <code>RECURRED</code> (<a href="#results">Alert state</a>).</p>
 
       <h3 id="notify">Level 3 delivered: mail or webhook from cron</h3>
       <p><span class="inline">report/notify.sh</span> does that polling for you. It reads the events
@@ -506,7 +508,7 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
             <tr><td><code>--webhook URL</code>, <code>--webhook-file F</code>, <code>AWRCAP_WEBHOOK_URL</code></td><td class="def">none</td><td class="def">POST the message with <code>curl</code>. The URL is usually a secret: the file and the environment variable keep it off the command line, curl gets it on stdin, and no output line contains it.</td></tr>
             <tr><td><code>--webhook-format</code></td><td class="def"><code>generic</code></td><td class="def"><code>generic</code>: <code>subject</code>, <code>text</code>, <code>counts</code>, <code>position</code> and one object per event with every field. <code>slack</code>: <code>{"text": …}</code> only, for Slack and other endpoints that take that shape.</td></tr>
             <tr><td><code>--min-severity</code></td><td class="def"><code>WARN</code></td><td class="def"><code>INFO</code>, <code>WARN</code> or <code>CRIT</code>. An event passes when its severity or its previous severity is at least this.</td></tr>
-            <tr><td><code>--transitions LIST</code>, <code>--include-resolved</code></td><td class="def"><code>NEW,ESCALATED,REOPENED</code></td><td class="def">Which events. <code>--include-resolved</code> adds <code>RESOLVED</code>.</td></tr>
+            <tr><td><code>--transitions LIST</code>, <code>--include-resolved</code></td><td class="def"><code>NEW,ESCALATED,REOPENED,RECURRED</code></td><td class="def">Which events. <code>--include-resolved</code> adds <code>RESOLVED</code>.</td></tr>
             <tr><td><code>--include-acked</code></td><td class="def">off</td><td class="def">Also send the events of alerts that are acknowledged now (<span class="inline">cap_results.ack</span>, <span class="inline">CAPR_ALERT_EVENTS.acked</span>). By default they are skipped and the position moves past them, so a later <span class="inline">unack</span> does not send them.</td></tr>
             <tr><td><code>--target NAME</code>, <code>--scope D[:C]</code></td><td class="def">every database</td><td class="def">One target, dbid or container, as in <span class="inline">run_report.sh</span>.</td></tr>
             <tr><td><code>--state-file F</code></td><td class="def"><span class="inline">reports/notify.state</span></td><td class="def">Holds the <code>event_id</code> of the last delivery. One file per job: two jobs with different selections or channels need two files.</td></tr>
@@ -524,8 +526,8 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
         2 a usage error. An acknowledgement hides an alert from
         <span class="inline">CAPR_ALERTS_LATEST</span> and keeps its later events
         (<code>DEESCALATED</code>, <code>RESOLVED</code>) out of the message unless
-        <code>--include-acked</code> is given. An escalation or a reopen clears the acknowledgement, so
-        those events are delivered. <span class="inline">test/notify_sh_test.sh</span> tests the script
+        <code>--include-acked</code> is given. An escalation, a reopen or a recurrence clears the
+        acknowledgement, so those events are delivered. <span class="inline">test/notify_sh_test.sh</span> tests the script
         without a database.</p>
 
       <div class="callout">
@@ -597,14 +599,14 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
             <tr><td><span class="k">DBCPU_SAT</span></td><td class="def"><span class="pill crit">CRIT</span> ≤ <span class="inline">dtf_crit</span>, else <span class="pill warn">WARN</span></td><td class="def">Same rule on <code>DB_CPU_PCT</code>, per container.</td></tr>
             <tr><td><span class="k">CPU_HOT</span></td><td class="def"><span class="pill warn">WARN</span> (no CRIT line)</td><td class="def"><code>hot_now = 'Y'</code> on <code>BUSY_P95</code>: the median of the recent daily p95 is at or above <span class="inline">cpu_sat_pct</span>, at any fit quality.</td></tr>
             <tr><td><span class="k">DBCPU_HOT</span></td><td class="def">as <code>CPU_HOT</code></td><td class="def">Same rule on <code>DB_CPU_P95</code>, per container.</td></tr>
-            <tr><td><span class="k">TBSPC_ANOM</span></td><td class="def"><span class="pill warn">WARN</span> on HIGH, <span class="pill">INFO</span> on LOW</td><td class="def">A tablespace growth rate flagged inside the last <span class="inline">anomaly_report_days</span> under a mode enabled in <span class="inline">alert_modes_tbspc</span> (default 1 = TRAILING). One row per episode (consecutive flagged days) of a tablespace and mode; <code>value</code> is the last day's rate in bytes/day, <code>threshold</code> the bound it crossed.</td></tr>
+            <tr><td><span class="k">TBSPC_ANOM</span></td><td class="def"><span class="pill warn">WARN</span> on HIGH, <span class="pill">INFO</span> on LOW</td><td class="def">A tablespace growth rate flagged inside the last <span class="inline">anomaly_report_days</span> under a mode enabled in <span class="inline">alert_modes_tbspc</span> (default 1 = TRAILING). The newest day is not scored (its growth so far is partial). A HIGH on a day the tablespace shrank (only less than usual) is INFO. One row per episode (consecutive flagged days of one direction) of a tablespace and mode; <code>value</code> is the last day's rate in bytes/day, <code>threshold</code> the bound it crossed.</td></tr>
             <tr><td><span class="k">CPU_ANOM</span></td><td class="def"><span class="pill warn">WARN</span> on HIGH, <span class="pill">INFO</span> on LOW</td><td class="def">Host busy% (<code>BUSY_PCT</code>), same window and severity mapping, modes from <span class="inline">alert_modes_cpu</span> (default 2 = SAME_DOW). An HOUR_OF_WEEK day raises one row carrying its worst hour and the number of flagged hours.</td></tr>
             <tr><td><span class="k">DBCPU_ANOM</span></td><td class="def"><span class="pill warn">WARN</span> on HIGH, <span class="pill">INFO</span> on LOW</td><td class="def">Same rule on <code>DB_CPU_PCT</code>, per container, same <span class="inline">alert_modes_cpu</span> bitmask.</td></tr>
             <tr><td><span class="k">CPU_SHIFT</span></td><td class="def"><span class="pill warn">WARN</span> on UP, <span class="pill">INFO</span> on DOWN</td><td class="def"><span class="inline">CAPA_CPU_SHIFT</span>: a confirmed sustained level shift. No day window; the view holds only the current state of each series.</td></tr>
             <tr><td><span class="k">SERIES_LIMIT</span></td><td class="def"><span class="pill crit">CRIT</span> ≤ <span class="inline">dtf_crit</span>, else <span class="pill warn">WARN</span></td><td class="def"><span class="inline">CAPF_SERIES_FORECAST</span>: quality OK and <code>days_to_limit ≤ dtf_warn</code> to <span class="inline">series_sat_pct</span>% of the limit.</td></tr>
             <tr><td><span class="k">SERIES_NEARLIMIT</span></td><td class="def"><span class="pill crit">CRIT</span> ≥ <span class="inline">nearfull_crit_pct</span>, else <span class="pill warn">WARN</span></td><td class="def"><code>pct_of_limit ≥ nearfull_warn_pct</code> now, at any fit quality (every series with a ceiling: <code>PROCESSES</code>, <code>SESSIONS</code>, <code>PGA_ALLOC_GB</code>, <code>DB_SIZE_GB</code>, <code>ASM_DG:</code>, <code>TEMP_PEAK:</code>, <code>UNDO_PEAK:</code>; on RAC the worse of the summed percent and the worst instance's).</td></tr>
-            <tr><td><span class="k">SERIES_ANOM</span></td><td class="def"><span class="pill warn">WARN</span> on HIGH, <span class="pill">INFO</span> on LOW</td><td class="def">An anomaly on <code>PROCESSES</code>, <code>SESSIONS</code>, <code>PGA_ALLOC_GB</code>, <code>REDO_GB_DAY</code>, <code>IOPS</code>, <code>IO_MBPS</code> (level) or <code>DB_SIZE_GB</code> (daily growth), modes from <span class="inline">alert_modes_series</span> (default 1 = TRAILING).</td></tr>
-            <tr><td><span class="k">DATA_STALE</span></td><td class="def"><span class="pill warn">WARN</span></td><td class="def">A dbid's newest AWR snapshot ended at least <span class="inline">stale_hours</span> (36) ago. A dbid older than <span class="inline">data_stale_max_days</span> (14) is retired and listed in <span class="inline">CAPR_COVERAGE</span> instead. In repository mode the message names the target, says no snapshot was copied, and why when <span class="inline">CAPR_TARGETS</span> knows: collects failing (with the newest error) or never collected. A disabled target raises none.</td></tr>
+            <tr><td><span class="k">SERIES_ANOM</span></td><td class="def"><span class="pill warn">WARN</span> on HIGH, <span class="pill">INFO</span> on LOW</td><td class="def">An anomaly on <code>PROCESSES</code>, <code>SESSIONS</code>, <code>PGA_ALLOC_GB</code>, <code>REDO_GB_DAY</code>, <code>IOPS</code>, <code>IO_MBPS</code> (level) or <code>DB_SIZE_GB</code> (daily growth), modes from <span class="inline">alert_modes_series</span> (default 2 = SAME_DOW). A HIGH level episode is WARN only when it lasts <span class="inline">anom_warn_min_days</span> (2) or its robust z reaches <span class="inline">anom_warn_z_factor</span> × <span class="inline">mad_k</span> (6); else INFO. <code>DB_SIZE_GB</code> follows the <code>TBSPC_ANOM</code> rules.</td></tr>
+            <tr><td><span class="k">DATA_STALE</span></td><td class="def"><span class="pill warn">WARN</span></td><td class="def">A dbid's newest AWR snapshot ended at least <span class="inline">stale_hours</span> (36) ago. A dbid older than <span class="inline">data_stale_max_days</span> (14) is retired and listed in <span class="inline">CAPR_COVERAGE</span> instead. In repository mode the message names the target, says no snapshot was copied, and why when <span class="inline">CAPR_TARGETS</span> knows: collects failing (with the newest error) or never collected. A registered DBID with no snapshot at all raises it too, <span class="inline">stale_hours</span> after its target was added. A disabled target raises none, and a retired or disabled database lists no alert of any kind.</td></tr>
             <tr><td><span class="k">MODEL_HEALTH</span></td><td class="def"><span class="pill warn">WARN</span> failed, <span class="pill">INFO</span> stale</td><td class="def">A Tier 2 model failed its last build, or is older than <span class="inline">esm_max_age_days</span>, per <span class="inline">CAPF_ESM_HEALTH_SUMMARY</span>.</td></tr>
           </tbody>
         </table>
@@ -672,10 +674,14 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
         fits only, no alert state. Each change writes a
         <span class="inline">CAP_ALERT_EVENT</span>: <code>NEW</code>, <code>ESCALATED</code>,
         <code>DEESCALATED</code>, <code>RESOLVED</code> (after <span class="inline">resolve_grace_runs</span>,
-        2, runs without it) and <code>REOPENED</code>. It commits; call it with no pending work of your own.
+        2, runs without it), <code>REOPENED</code> and <code>RECURRED</code> (an anomaly alert that is
+        still open got a new episode, which starts after the newest day a run saw for it). It commits;
+        call it with no pending work of your own.
         <span class="inline">ack</span> takes a <span class="inline">state_key</span> or the last
-        <span class="inline">alert_key</span> the state carried; an escalation or a reopen clears the ack.
-        <span class="inline">cap_results.purge(p_keep_days)</span> (default 400) trims old runs;
+        <span class="inline">alert_key</span> the state carried; an escalation, a reopen or a recurrence
+        clears the ack.
+        <span class="inline">cap_results.purge(p_keep_days)</span> trims old runs (without an argument it keeps
+        <span class="inline">results_retention_days</span>, 400; the nightly <code>PURGE</code> step calls it so);
         <span class="inline">cap_results.reset</span> forgets everything, acks included.</p>
 
       <div class="tablewrap">
@@ -704,6 +710,12 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <p>A script on the database host writes NDJSON, Filebeat tails it, Logstash indexes it. Nothing
         on the database host talks to Elasticsearch, and nothing writes to Oracle.</p>
+
+      <p><strong>A reference integration.</strong> It runs on the author's stack (Elasticsearch,
+        Kibana and Logstash 9.4, Filebeat with the <code>filestream</code> input).
+        <a href="https://github.com/davidbudac/awr-capacity-forecast/blob/main/elk/README.md">elk/README.md</a>
+        lists what your stack must provide: the Beats input, the variables the Logstash file reads,
+        the labels the strict mapping accepts.</p>
 
       <figure class="dd-fig">
 <div class="dd-scroll">
@@ -824,19 +836,21 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <figure class="figure">
         <img src="assets/kibana-fleet-anomalies.png" alt="The fleet anomalies dashboard: target, database, kind, baseline mode and severity filters, anomaly counts per day by kind, the most anomalous series, a database-by-day heatmap, the newest anomalies with their explanations, the alert volume per series and the fleet alerts" loading="lazy">
-        <figcaption>Fleet anomalies board, two demo databases.</figcaption>
+        <figcaption>Fleet anomalies board, two demo databases (taken 2026-11, before the alerts table
+          kept one row per alert).</figcaption>
       </figure>
 
       <div class="term in">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">shell</span><span class="term__tag in">install</span></div>
-<pre><span class="c-cmt"># stack side, once (index template, data view, dashboards)</span>
-<span class="c-prompt">$</span> ES_PASSWORD=... KIBANA_PASSWORD=... elk/setup.sh
-<span class="c-prompt">$</span> cp elk/logstash/oracle_capacity.conf &lt;logstash pipeline dir&gt;/   <span class="c-cmt"># beside the Oracle pipeline</span>
+<pre><span class="c-cmt"># stack side, once (index template, data view, dashboards; --set-utc also sets the</span>
+<span class="c-cmt"># Kibana space's time zone to UTC, which the boards need to show the DB clock)</span>
+<span class="c-prompt">$</span> ES_PASSWORD=... KIBANA_PASSWORD=... elk/setup.sh --set-utc
+<span class="c-prompt">$</span> cp elk/logstash/awrcap_input.conf elk/logstash/oracle_capacity.conf &lt;pipeline dir&gt;/   <span class="c-cmt"># a pipeline of its own</span>
 
 <span class="c-cmt"># database host, as the Oracle owner, with Filebeat deployed</span>
-<span class="c-prompt">$</span> cp elk/filebeat/awrcap.yml /u01/app/oracle/filebeat/inputs.d/
-<span class="c-prompt">$</span> elk/export.sh --sid cdb1 --container PDB1 --schema AWRCAP   <span class="c-cmt"># daily; validates against the mapping, appends NDJSON</span></pre>
+<span class="c-prompt">$</span> cp elk/filebeat/awrcap.yml &lt;filebeat inputs dir&gt;/
+<span class="c-prompt">$</span> elk/export.sh --sid &lt;SID&gt; --container &lt;PDB&gt; --schema AWRCAP   <span class="c-cmt"># daily; validates against the mapping, appends NDJSON</span></pre>
       </div>
 
       <p>Documents carry deterministic ids, so a re-export overwrites rather than duplicates. The
@@ -889,13 +903,13 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <figure class="figure">
         <img src="assets/grafana-tablespaces.png" alt="The Grafana tablespaces dashboard: days-to-full table, used space with dashed forecasts and red anomaly markers, daily growth, the anomaly table, the shared disk and the tablespaces on it, the tablespace family with its members, and the alert table" loading="lazy">
-        <figcaption>Grafana tablespaces board, demo database.</figcaption>
+        <figcaption>Grafana tablespaces board, demo database (2026-11). The demo story is anchored to the day it is loaded, so its dates differ from the sample reports'.</figcaption>
       </figure>
 
       <div class="term in">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">shell</span><span class="term__tag in">install</span></div>
-<pre><span class="c-cmt"># 1. ORDS against the database (lab recipe: grafana/ords/README.md)</span>
+<pre><span class="c-cmt"># 1. ORDS against the database (a Docker recipe: grafana/ords/README.md)</span>
 <span class="c-cmt"># 2. publish the module, as the schema owner (or a DBA with ORDS_ADMIN). It is protected:</span>
 <span class="c-cmt">#    every endpoint answers 401 without a bearer token</span>
 <span class="c-prompt">SQL&gt;</span> @grafana/ords/awrcap_module.sql
@@ -903,14 +917,16 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 <span class="c-cmt">#    send them to the gitignored grafana/.env, not to the screen</span>
 <span class="c-prompt">$</span> (umask 077; sqlplus -S -L / @grafana/ords/awrcap_client.sql | grep '^ORDS_CLIENT_' &gt;&gt; grafana/.env)
 <span class="c-cmt"># 4. Grafana with the Infinity plugin, data source and dashboards provisioned</span>
-<span class="c-cmt">#    (set GF_ADMIN_PASSWORD in grafana/.env first: the admin password, no default)</span>
-<span class="c-prompt">$</span> docker compose -f grafana/docker-compose.yml up -d     <span class="c-cmt"># http://&lt;host&gt;:3001</span></pre>
+<span class="c-cmt">#    (set GF_ADMIN_PASSWORD in grafana/.env first: the admin password, no default;</span>
+<span class="c-cmt">#    ORDS_ALIAS when the schema's URL alias is not awrcap)</span>
+<span class="c-prompt">$</span> docker compose -f grafana/docker-compose.yml up -d     <span class="c-cmt"># http://127.0.0.1:3001, no anonymous access</span></pre>
       </div>
 
       <div class="callout">
         <span class="ico">i</span>
         <p><strong>Live queries.</strong> Every refresh runs the forecast and anomaly views (seconds at
-        fixture size), and one module serves one schema. For a daily history of the fits, or a fleet
+        fixture size, growing with the number of targets; the two memory endpoints read the last
+        refresh's snapshot tables instead), and one module serves one schema. For a daily history of the fits, or a fleet
         already in Elastic, use <a href="#kibana">ELK</a>. Contract, limits and security notes:
         <a href="https://github.com/davidbudac/awr-capacity-forecast/blob/main/grafana/README.md">grafana/README.md</a>.</p>
       </div>
@@ -940,6 +956,16 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
           <span class="inline">CAPR_TBSPC_FAMILY_MEMBERS</span>).</p>
       </div>
 
+      <div class="callout">
+        <span class="ico">i</span>
+        <p><strong>Experimental.</strong> The application is generated and probe-tested
+        (<span class="inline">apex/test/apex_probe.sql</span> runs every query of it against the suite),
+        but its import into APEX has not been run since 2026-11: no APEX instance was available. The
+        Targets and Memory sizing pages and the shared-disk, family, track-record and I/O regions
+        have never been rendered. The screenshots below show the October 2026 build, without
+        them.</p>
+      </div>
+
       <div class="tablewrap">
         <table>
           <caption>Pages and filters</caption>
@@ -961,10 +987,10 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <figure class="figure">
         <img src="assets/apex-tablespaces.png" alt="The APEX Tablespaces page: filter bar and data-freshness badges, days-to-full ranking with severity badges, used space with the dashed projection, band, ceiling and red anomaly days, daily growth bars, growth anomalies and tablespace alerts" loading="lazy">
-        <figcaption>APEX Tablespaces page, demo database.</figcaption>
+        <figcaption>APEX Tablespaces page, demo database (October 2026 build).</figcaption>
       </figure>
 
-      <p><strong>Prerequisites.</strong> APEX 26.2 or later with ORDS, the suite installed in a schema
+      <p><strong>Prerequisites.</strong> APEX 26.2 (the import API the export is written for) with ORDS, the suite installed in a schema
         (any deploy mode), and a workspace whose parsing schema is that schema. No plug-ins, static files
         or grants beyond the suite's own. Users sign in with APEX accounts; the viewer account has no
         App Builder or SQL Workshop access.</p>
@@ -991,7 +1017,7 @@ report/notify.sh "/ as sysdba" --container PDB1 --schema AWRCAP --dry-run
 
       <figure class="figure">
         <img src="assets/apex-overview.png" alt="The APEX Overview page: alert counts by severity, worst days to full, recent anomalies and database size as badges, the live alert list with severity badges, the worst-days-to-full table and a used-percent bar chart" loading="lazy">
-        <figcaption>APEX Overview page.</figcaption>
+        <figcaption>APEX Overview page (October 2026 build).</figcaption>
       </figure>
 
       <div class="callout">
@@ -1331,7 +1357,7 @@ COMMIT;</pre>
       <div class="term in">
         <div class="term__bar"><span class="term__title">SQL*Plus · suite owner</span></div>
 <pre><span class="c-prompt">SQL&gt;</span> MERGE INTO cap_disk_override o
-  2  USING (SELECT 1214129087 AS dbid, '/u02' AS disk_name FROM dual) s
+  2  USING (SELECT 1234567890 AS dbid, '/u02' AS disk_name FROM dual) s
   3  ON (o.dbid = s.dbid AND o.disk_name = s.disk_name)
   4  WHEN MATCHED THEN UPDATE SET o.free_gb = 180, o.set_at = SYSDATE
   5  WHEN NOT MATCHED THEN INSERT (dbid, disk_name, free_gb, note)
@@ -1566,7 +1592,7 @@ COMMIT;</pre>
 <div class="dd-scroll">
 <svg class="dd" viewBox="0 24 760 292" role="img" aria-labelledby="dd-jobs-title dd-jobs-desc">
 <title id="dd-jobs-title">One night of scheduler jobs</title>
-<desc id="dd-jobs-desc">Default schedule. Every install has one nightly job, CAP_NIGHTLY_JOB, which starts at 01:00 and runs its steps one after the other in one session: PURGE (old copies, repository mode only), RETRAIN (the Tier 2 models), REFRESH (the results layer) and SPOOL (the alert file). The box widths show the order of the steps, not how long each one runs. A repository also runs CAP_COLLECT_JOB every hour at five past, beside the nightly job.</desc>
+<desc id="dd-jobs-desc">Default schedule. Every install has one nightly job, CAP_NIGHTLY_JOB, which starts at 01:00 and runs its steps one after the other in one session: PURGE (old copies and old refresh runs), RETRAIN (the Tier 2 models), REFRESH (the results layer) and SPOOL (the alert file). The box widths show the order of the steps, not how long each one runs. A repository also runs CAP_COLLECT_JOB every hour at five past, beside the nightly job.</desc>
 <rect class="paper" width="760" height="316"/>
 <!-- lanes -->
 <text class="nm" x="12" y="86">Every install</text>
@@ -1591,9 +1617,9 @@ COMMIT;</pre>
 <text class="nm" x="304" y="52">Nightly job, daily at 01:00</text>
 <text class="sub" x="304" y="65">CAP_NIGHTLY_JOB calls cap_nightly</text>
 <rect class="paper" x="304" y="76" width="92" height="24" rx="4"/>
-<rect class="n-opt" x="304" y="76" width="92" height="24" rx="4"/>
+<rect class="n" x="304" y="76" width="92" height="24" rx="4"/>
 <text class="nm" x="350" y="92" text-anchor="middle">PURGE</text>
-<text class="sub" x="350" y="114" text-anchor="middle">old copies</text>
+<text class="sub" x="350" y="114" text-anchor="middle">copies, runs</text>
 <rect class="paper" x="402" y="76" width="92" height="24" rx="4"/>
 <rect class="n" x="402" y="76" width="92" height="24" rx="4"/>
 <text class="nm" x="448" y="92" text-anchor="middle">RETRAIN</text>
@@ -1621,10 +1647,8 @@ COMMIT;</pre>
 <text class="lg" x="12" y="306">LEGEND</text>
 <rect class="n-focal" x="84" y="297" width="16" height="12" rx="3"/>
 <text class="lgt" x="108" y="307">writes the results layer</text>
-<rect class="n-opt" x="252" y="297" width="16" height="12" rx="3"/>
-<text class="lgt" x="276" y="307">repository mode only</text>
-<circle class="mk" cx="404" cy="303" r="3"/>
-<text class="lgt" x="416" y="307">hourly run (default times, every job arrives disabled)</text>
+<circle class="mk" cx="256" cy="303" r="3"/>
+<text class="lgt" x="268" y="307">hourly run (default times, every job arrives disabled)</text>
 </svg>
 </div>
       </figure>
@@ -1650,8 +1674,10 @@ COMMIT;</pre>
 
       <p><span class="inline">CAP_NIGHTLY_JOB</span> calls <span class="inline">cap_nightly</span>,
         which runs the night's steps one after the other in one session, always in this order.
-        <code>PURGE</code> (repository mode) calls <span class="inline">cap_repo.purge</span>, which
-        deletes the copies older than <span class="inline">repo_retention_days</span>.
+        <code>PURGE</code> calls <span class="inline">cap_repo.purge</span> (repository mode), which
+        deletes the copies older than <span class="inline">repo_retention_days</span>, then
+        <span class="inline">cap_results.purge</span>, which deletes the refresh runs older than
+        <span class="inline">results_retention_days</span>.
         <code>RETRAIN</code> retrains the Tier 2 models every night, because a model older than
         <span class="inline">esm_max_age_days</span> drops out of the comparison.
         <code>REFRESH</code> runs <span class="inline">cap_results.refresh</span>
@@ -1671,12 +1697,17 @@ COMMIT;</pre>
 
       <p><span class="inline">DEFINE nightly_steps</span> before
         <span class="inline">@install_jobs.sql</span> picks the steps, blank-separated; the order
-        stays fixed. By default the job runs all four, <code>PURGE</code> only in repository mode and
-        <code>SPOOL</code> only when the directory object exists at install time. A failed step is
+        stays fixed. By default the job runs <code>PURGE RETRAIN REFRESH</code>, and
+        <code>SPOOL</code> when the directory object exists at install time. A failed step is
         rolled back and the later steps still run. The run then ends <code>FAILED</code> with
         <code>ORA-20080</code>, which names every failed step. One job cannot overlap itself, so on a
         large fleet the refresh never runs while the retrain does.
-        <span class="inline">CAP_COLLECT_JOB</span> runs beside the nightly job.</p>
+        <span class="inline">CAP_COLLECT_JOB</span> runs beside the nightly job.
+        Re-running <span class="inline">@install_jobs.sql</span> keeps each job enabled or disabled as it
+        was, and stops with <code>ORA-20082</code> before changing anything while the nightly job runs.
+        Each job has a <code>max_run_duration</code> (<code>DEFINE nightly_max_hours</code>, 8;
+        <code>collect_max_minutes</code>, 60): past it the scheduler raises <code>JOB_OVER_MAX_DUR</code>
+        and <span class="inline">doctor.sql</span> warns, but the job goes on.</p>
 
       <div class="callout">
         <span class="ico">i</span>
@@ -1751,7 +1782,7 @@ COMMIT;</pre>
       <nav class="pager" id="pager" aria-label="Previous and next page"></nav>
 
       <footer class="foot">
-        AWR Capacity Forecast · in-database capacity forecasting · Oracle 19c floor<br>
+        AWR Capacity Forecast · in-database capacity forecasting · Oracle Database 19c<br>
         Hand-maintained documentation. Design rationale lives in
         <span class="inline">docs/design.md</span>.
       </footer>

@@ -63,16 +63,20 @@ WHENEVER SQLERROR CONTINUE
 
 VARIABLE cap_doctor_fail_n NUMBER
 VARIABLE cap_doctor_mode_v VARCHAR2(30)
+VARIABLE cap_doctor_sys_v  VARCHAR2(1)
 
 -- Optional cap_doctor_mode, read without prompting: a zero-row NEW_VALUE
 -- query defines an unset variable as empty and leaves a set one alone.
 SET DEFINE '&'
 SET TERMOUT OFF
 COLUMN cap_mode_in NEW_VALUE cap_doctor_mode NOPRINT
-SELECT NULL AS cap_mode_in FROM dual WHERE 1 = 0;
+COLUMN cap_sys_in  NEW_VALUE cap_allow_sys   NOPRINT
+SELECT NULL AS cap_mode_in, NULL AS cap_sys_in FROM dual WHERE 1 = 0;
 COLUMN cap_mode_in CLEAR
+COLUMN cap_sys_in  CLEAR
 SET TERMOUT ON
 EXEC :cap_doctor_mode_v := LOWER(TRIM('&cap_doctor_mode'))
+EXEC :cap_doctor_sys_v  := UPPER(SUBSTR(TRIM('&cap_allow_sys'), 1, 1))
 SET DEFINE OFF
 
 DECLARE
@@ -239,6 +243,49 @@ DECLARE
             WHEN NO_DATA_FOUND THEN emit('INFO', p_job || ' last run', 'never ran');
             WHEN OTHERS THEN emit('INFO', p_job || ' last run', 'cannot read job history: ' || err);
         END;
+        -- A run in progress for longer than it should take: one hour for the
+        -- collect, for the others twice the longest of their last seven runs
+        -- (at least an hour; the job's max_run_duration without history). A
+        -- hung DB link is the usual cause (SQLNET.RECV_TIMEOUT).
+        DECLARE
+            v_run NUMBER;
+            v_max NUMBER;
+        BEGIN
+            EXECUTE IMMEDIATE
+                'SELECT MAX(EXTRACT(DAY FROM elapsed_time) * 24 + EXTRACT(HOUR FROM elapsed_time)'
+                || ' + EXTRACT(MINUTE FROM elapsed_time) / 60)'
+                || ' FROM all_scheduler_running_jobs WHERE owner = :o AND job_name = :j'
+                INTO v_run USING v_schema, p_job;
+            IF v_run IS NOT NULL THEN
+                IF p_job = 'CAP_COLLECT_JOB' THEN
+                    v_max := 1;
+                ELSE
+                    EXECUTE IMMEDIATE
+                        'SELECT MAX(EXTRACT(DAY FROM run_duration) * 24 + EXTRACT(HOUR FROM run_duration)'
+                        || ' + EXTRACT(MINUTE FROM run_duration) / 60) FROM (SELECT run_duration'
+                        || ' FROM all_scheduler_job_run_details WHERE owner = :o AND job_name = :j'
+                        || ' ORDER BY log_date DESC) WHERE ROWNUM <= 7'
+                        INTO v_max USING v_schema, p_job;
+                    IF v_max IS NULL THEN
+                        EXECUTE IMMEDIATE
+                            'SELECT EXTRACT(DAY FROM max_run_duration) * 24 + EXTRACT(HOUR FROM max_run_duration)'
+                            || ' FROM all_scheduler_jobs WHERE owner = :o AND job_name = :j'
+                            INTO v_max USING v_schema, p_job;
+                        v_max := NVL(v_max, 1);
+                    ELSE
+                        v_max := GREATEST(1, 2 * v_max);
+                    END IF;
+                END IF;
+                emit(CASE WHEN v_run > v_max THEN 'WARN' ELSE 'INFO' END, p_job || ' running',
+                     'for ' || TO_CHAR(v_run, 'FM9999990.0') || ' h'
+                     || CASE WHEN v_run > v_max
+                             THEN ', more than ' || TO_CHAR(v_max, 'FM9999990.0') || ' h: hung?'
+                                  || ' A DB link without SQLNET.RECV_TIMEOUT waits forever'
+                                  || ' (V$SESSION event ''SQL*Net message from dblink'')' END);
+            END IF;
+        EXCEPTION
+            WHEN OTHERS THEN emit('INFO', p_job || ' running', 'cannot read ALL_SCHEDULER_RUNNING_JOBS: ' || err);
+        END;
     EXCEPTION
         WHEN NO_DATA_FOUND THEN
             emit('INFO', p_job, 'not created (' || p_hint || ')');
@@ -322,8 +369,13 @@ BEGIN
     -- 1. Target schema
     -- =================================================================
     hdr(' 1. Target schema (where install.sql would create objects)');
-    IF v_schema = 'SYS' THEN
-        emit('WARN', 'current schema', 'SYS -- every CAP* object would be owned by SYS');
+    IF v_schema IN ('SYS', 'SYSTEM') THEN
+        IF :cap_doctor_sys_v = 'Y' THEN
+            emit('WARN', 'current schema', v_schema || ' -- every CAP* object would be owned by '
+                 || v_schema || ' (cap_allow_sys = Y)');
+        ELSE
+            emit('FAIL', 'current schema', v_schema || ' -- install.sql refuses a dictionary schema');
+        END IF;
         note('Install into a dedicated owner instead: run @create_owner.sql as SYSDBA,');
         note('then install as that user (or under ALTER SESSION SET CURRENT_SCHEMA).');
     ELSE
@@ -374,6 +426,75 @@ BEGIN
                 emit('WARN', 'direct MINING MODEL', v_schema
                      || ' lacks a direct CREATE MINING MODEL; Tier 2 training will fail');
             END IF;
+        END;
+    END IF;
+
+    -- Installed by another session user (SYSDBA under CURRENT_SCHEMA), the
+    -- objects are created with that user's privileges, but the owner's
+    -- definer's-rights code runs with its own: cap_results.build_snap_tables
+    -- creates the SNAPSHOT tables at the end of install.sql, and every
+    -- table's first row needs the owner's quota.
+    IF v_schema <> v_session AND v_schema NOT IN ('SYS', 'SYSTEM') THEN
+        FOR i IN 1 .. 4 LOOP
+            DECLARE
+                v_p VARCHAR2(40) := CASE i WHEN 1 THEN 'CREATE TABLE' WHEN 2 THEN 'CREATE VIEW'
+                                           WHEN 3 THEN 'CREATE PROCEDURE' ELSE 'CREATE TYPE' END;
+                v_g NUMBER := direct_sys_priv(v_p);
+            BEGIN
+                IF v_g IS NULL THEN
+                    emit('WARN', 'direct ' || SUBSTR(v_p, 8), 'cannot read DBA_SYS_PRIVS for ' || v_schema);
+                ELSIF v_g = 1 THEN
+                    emit('PASS', 'direct ' || SUBSTR(v_p, 8), 'granted directly to ' || v_schema);
+                ELSIF i = 1 THEN
+                    emit('FAIL', 'direct TABLE', v_schema || ' lacks a direct CREATE TABLE: install.sql'
+                         || ' fails at its end (cap_results.build_snap_tables). GRANT CREATE TABLE TO '
+                         || v_schema || ' (create_owner.sql grants it)');
+                ELSE
+                    emit('WARN', 'direct ' || SUBSTR(v_p, 8), v_schema || ' lacks a direct ' || v_p
+                         || ': installs work only from a privileged session (create_owner.sql grants it)');
+                END IF;
+            END;
+        END LOOP;
+    END IF;
+    IF v_schema NOT IN ('SYS', 'SYSTEM') THEN
+        DECLARE
+            v_ts    VARCHAR2(128);
+            v_unl   NUMBER;
+            v_max   NUMBER;
+            v_used  NUMBER;
+        BEGIN
+            BEGIN
+                EXECUTE IMMEDIATE 'SELECT default_tablespace FROM dba_users WHERE username = :u'
+                    INTO v_ts USING v_schema;
+                EXECUTE IMMEDIATE 'SELECT MAX(max_bytes), MAX(bytes) FROM dba_ts_quotas'
+                                  || ' WHERE username = :u AND tablespace_name = :t'
+                    INTO v_max, v_used USING v_schema, v_ts;
+            EXCEPTION
+                WHEN OTHERS THEN
+                    IF v_schema <> v_session THEN RAISE; END IF;
+                    EXECUTE IMMEDIATE 'SELECT default_tablespace FROM user_users' INTO v_ts;
+                    EXECUTE IMMEDIATE 'SELECT MAX(max_bytes), MAX(bytes) FROM user_ts_quotas'
+                                      || ' WHERE tablespace_name = :t'
+                        INTO v_max, v_used USING v_ts;
+            END;
+            v_unl := direct_sys_priv('UNLIMITED TABLESPACE');
+            IF v_unl = 1 OR v_max = -1 THEN
+                emit('PASS', 'quota', 'unlimited on ' || v_ts);
+            ELSIF NVL(v_max, 0) = 0 THEN
+                emit('FAIL', 'quota', v_schema || ' has no quota on its default tablespace ' || v_ts
+                     || ': install.sql fails at its first insert (ORA-01950). ALTER USER ' || v_schema
+                     || ' QUOTA UNLIMITED ON ' || v_ts);
+            ELSIF v_max - NVL(v_used, 0) < 100 * 1048576 THEN
+                emit('WARN', 'quota', ROUND((v_max - NVL(v_used, 0)) / 1048576) || ' MB left of '
+                     || ROUND(v_max / 1048576) || ' MB on ' || v_ts
+                     || ': the copies and the results grow; raise it');
+            ELSE
+                emit('PASS', 'quota', ROUND(v_max / 1048576) || ' MB on ' || v_ts || ', '
+                     || ROUND(NVL(v_used, 0) / 1048576) || ' MB used (the copies grow with every collect)');
+            END IF;
+        EXCEPTION
+            WHEN OTHERS THEN
+                emit('WARN', 'quota', 'cannot read DBA_USERS / DBA_TS_QUOTAS for ' || v_schema || ': ' || err);
         END;
     END IF;
 
@@ -560,6 +681,50 @@ BEGIN
             WHEN OTHERS THEN
                 emit('WARN', 'CAP_CFG_CHECK', 'cannot read: ' || err || ' (re-run install.sql)');
         END;
+        -- Operator rows that do nothing: an override or family row that
+        -- matches no tablespace AWR has seen (a lower-case name, a typo),
+        -- or an override row older than ddl/05's checks that breaks one.
+        DECLARE
+            v_cur  SYS_REFCURSOR;
+            v_row  VARCHAR2(300);
+            v_list VARCHAR2(4000);
+            v_n    PLS_INTEGER := 0;
+        BEGIN
+            OPEN v_cur FOR
+                'SELECT ''override '' || o.dbid || ''/'' || o.con_dbid || ''/'' || o.tablespace_name'
+                || '       || CASE WHEN o.limit_bytes <= 0 THEN '' (limit_bytes <= 0)'' END'
+                || ' FROM cap_tbspc_override o'
+                || ' WHERE o.limit_bytes <= 0'
+                || '    OR NOT EXISTS (SELECT 1 FROM capv_tablespace t'
+                || '                   WHERE t.tablespace_name = o.tablespace_name'
+                || '                     AND o.dbid IN (0, t.dbid) AND o.con_dbid IN (0, t.con_dbid))'
+                || ' UNION ALL'
+                || ' SELECT ''family '' || f.dbid || ''/'' || f.con_dbid || ''/'' || f.name_regex'
+                || ' FROM cap_tbspc_family f'
+                || ' WHERE NOT EXISTS (SELECT 1 FROM capv_tablespace t'
+                || '                   WHERE REGEXP_LIKE(t.tablespace_name, f.name_regex)'
+                || '                     AND f.dbid IN (0, t.dbid) AND f.con_dbid IN (0, t.con_dbid))'
+                || ' ORDER BY 1';
+            LOOP
+                FETCH v_cur INTO v_row;
+                EXIT WHEN v_cur%NOTFOUND;
+                v_n := v_n + 1;
+                IF v_n <= 5 THEN
+                    v_list := v_list || CASE WHEN v_n > 1 THEN '; ' END || SUBSTR(v_row, 1, 300);
+                END IF;
+            END LOOP;
+            CLOSE v_cur;
+            IF v_n = 0 THEN
+                emit('PASS', 'override / family rows', 'every row matches a tablespace');
+            ELSE
+                emit('WARN', 'override / family rows', v_n || ' match no tablespace or break a check'
+                     || ' (dbid/con_dbid/name): ' || v_list || CASE WHEN v_n > 5 THEN '; ...' END);
+            END IF;
+        EXCEPTION
+            WHEN OTHERS THEN
+                IF v_cur%ISOPEN THEN CLOSE v_cur; END IF;
+                emit('WARN', 'override / family rows', 'cannot read: ' || err);
+        END;
     END IF;
 
     -- =================================================================
@@ -645,22 +810,39 @@ BEGIN
             -- the jobs and their last scheduler run
             job_check('CAP_NIGHTLY_JOB', 'install_jobs.sql; until then nothing refreshes, retrains'
                                          || ' or purges unless you run cap_nightly');
-            -- The steps the last nightly run failed (its OUTPUT, one line per step).
+            -- The steps the last nightly run failed (its output, one line per
+            -- step). OUTPUT keeps the first 2000 characters only (verified
+            -- 19.27), which a verbose PURGE step fills, so the whole output is
+            -- read from BINARY_OUTPUT when there is one.
+            DECLARE
+                v_out  CLOB;
+                v_bin  BLOB;
+                v_dst  INTEGER := 1;
+                v_src  INTEGER := 1;
+                v_ctx  INTEGER := DBMS_LOB.DEFAULT_LANG_CTX;
+                v_warn INTEGER;
+                v_line VARCHAR2(4000);
+                v_i    PLS_INTEGER := 0;
             BEGIN
-                -- CONNECT BY always returns its first row, hence the outer filter.
-                FOR r IN (SELECT line
-                          FROM  (SELECT REGEXP_SUBSTR(output, '^[A-Z]+ +FAILED.*$', 1, LEVEL, 'm') AS line
-                                 FROM  (SELECT output FROM (SELECT output FROM all_scheduler_job_run_details
-                                                            WHERE  owner = v_schema
-                                                              AND  job_name = 'CAP_NIGHTLY_JOB'
-                                                            ORDER  BY log_date DESC)
-                                        WHERE ROWNUM = 1)
-                                 CONNECT BY LEVEL <= REGEXP_COUNT(output, '^[A-Z]+ +FAILED', 1, 'm'))
-                          WHERE  line IS NOT NULL) LOOP
-                    emit('WARN', 'nightly step', SUBSTR(r.line, 1, 160));
+                SELECT output, binary_output INTO v_out, v_bin
+                FROM  (SELECT TO_CLOB(output) AS output, binary_output FROM all_scheduler_job_run_details
+                       WHERE  owner = v_schema AND job_name = 'CAP_NIGHTLY_JOB'
+                       ORDER  BY log_date DESC)
+                WHERE  ROWNUM = 1;
+                IF v_bin IS NOT NULL AND DBMS_LOB.GETLENGTH(v_bin) > 0 THEN
+                    DBMS_LOB.CREATETEMPORARY(v_out, TRUE);
+                    DBMS_LOB.CONVERTTOCLOB(v_out, v_bin, DBMS_LOB.LOBMAXSIZE, v_dst, v_src,
+                                           DBMS_LOB.DEFAULT_CSID, v_ctx, v_warn);
+                END IF;
+                LOOP
+                    v_i := v_i + 1;
+                    v_line := REGEXP_SUBSTR(v_out, '^[A-Z]+ +FAILED.*$', 1, v_i, 'm');
+                    EXIT WHEN v_line IS NULL OR v_i > 10;
+                    emit('WARN', 'nightly step', SUBSTR(v_line, 1, 160));
                 END LOOP;
             EXCEPTION
-                WHEN OTHERS THEN emit('INFO', 'nightly steps', 'cannot read the job run OUTPUT: ' || err);
+                WHEN NO_DATA_FOUND THEN NULL;
+                WHEN OTHERS THEN emit('INFO', 'nightly steps', 'cannot read the job run output: ' || err);
             END;
             IF v_check_mode = 'repository' THEN
                 job_check('CAP_COLLECT_JOB', 'install_jobs.sql; until then nothing is copied'
@@ -753,6 +935,7 @@ BEGIN
             v_opt     t_names;
             v_miss    VARCHAR2(1000);
             v_short   VARCHAR2(1000);
+            v_last    VARCHAR2(10);
             v_targets PLS_INTEGER := 0;
             v_stale_h NUMBER := knob('stale_hours', 36);
             v_warn_d  NUMBER := knob('reader_expiry_warn_days', 30);
@@ -809,6 +992,20 @@ BEGIN
                     IF v_targets <= c_max AND v_on = 'N' THEN
                         emit('INFO', 'target ' || v_name, 'disabled (cap_repo.set_enabled); not checked');
                     ELSIF v_targets <= c_max THEN
+                        -- DBIDs discover left out: imported AWR (awrload).
+                        BEGIN
+                            EXECUTE IMMEDIATE 'SELECT LISTAGG(dbid, '', '') WITHIN GROUP (ORDER BY dbid)'
+                                              || ' FROM (SELECT DISTINCT dbid FROM cap_collect_log'
+                                              || ' WHERE target_name = :t AND status = ''IGNORED'''
+                                              || ' AND dbid NOT IN (SELECT dbid FROM cap_target_dbid))'
+                                INTO v_miss USING v_name;
+                            IF v_miss IS NOT NULL THEN
+                                emit('INFO', 'target ' || v_name, 'DBID(s) ' || v_miss || ' hold imported'
+                                     || ' AWR only on the target: not copied');
+                            END IF;
+                        EXCEPTION
+                            WHEN OTHERS THEN NULL;
+                        END;
                         BEGIN
                             EXECUTE IMMEDIATE 'BEGIN :r := cap_repo.ping(:n); END;'
                                 USING OUT v_ping, IN v_name;
@@ -851,6 +1048,22 @@ BEGIN
                     emit('WARN', 'collect ' || v_tag, v_gaps || ' gap(s): snapshots the target purged'
                          || ' before they were copied; collect more often or raise its AWR retention');
                 END IF;
+                -- BEHIND: the target's snap_ids went back below the copy's
+                -- high-water mark; nothing is copied until cap_repo.rewind.
+                -- Only while the DBID's newest collect outcome says so.
+                BEGIN
+                    EXECUTE IMMEDIATE 'SELECT MAX(status) KEEP (DENSE_RANK LAST ORDER BY log_id),'
+                                      || ' MAX(message) KEEP (DENSE_RANK LAST ORDER BY log_id)'
+                                      || ' FROM cap_collect_log WHERE target_name = :t AND dbid = :d'
+                                      || ' AND status IN (''OK'', ''NOTHING'', ''BEHIND'', ''REWOUND'')'
+                                      || ' AND logged_at > SYSDATE - 1'
+                        INTO v_last, v_err USING v_name, v_dbid;
+                    IF v_last = 'BEHIND' THEN
+                        emit('WARN', 'collect ' || v_tag, 'BEHIND: ' || SUBSTR(v_err, 1, 300));
+                    END IF;
+                EXCEPTION
+                    WHEN OTHERS THEN emit('WARN', 'collect ' || v_tag, 'cannot read CAP_COLLECT_LOG: ' || err);
+                END;
 
                 -- M26: collect skips an optional source (the memory history)
                 -- the reader cannot read, e.g. one prepared before the source

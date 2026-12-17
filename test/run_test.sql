@@ -17,6 +17,44 @@ SET SERVEROUTPUT ON SIZE UNLIMITED
 SET FEEDBACK OFF VERIFY OFF LINES 200 PAGES 0
 WHENEVER SQLERROR EXIT FAILURE
 
+-- Guards, before anything writes. The script runs only in a fixture install
+-- (it drops every Tier 2 model below, and creates a table of its own), and
+-- only on the day its fixture was loaded: every series is anchored to
+-- TRUNC(SYSDATE) at load, so a fixture from another day fails date
+-- assertions all over the run instead of in one place.
+DECLARE
+    v_mode VARCHAR2(16);
+    v_last DATE;
+BEGIN
+    BEGIN
+        EXECUTE IMMEDIATE 'SELECT cap_results.deploy_mode FROM dual' INTO v_mode;
+    EXCEPTION
+        WHEN OTHERS THEN v_mode := NULL;
+    END;
+    IF v_mode IS NULL OR v_mode <> 'fixture' THEN
+        RAISE_APPLICATION_ERROR(-20001, 'run_test.sql: schema '
+            || SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') || ' is not a fixture install (deploy mode '
+            || NVL(v_mode, 'unknown') || '). Nothing was changed. Run it in a throwaway schema after '
+            || 'test/fixture_install.sql and install.sql with deploy_mode = fixture.');
+    END IF;
+    BEGIN
+        EXECUTE IMMEDIATE 'SELECT dval FROM cap_fixture_meta WHERE mkey = ''LAST_DAY''' INTO v_last;
+    EXCEPTION
+        WHEN OTHERS THEN v_last := NULL;
+    END;
+    IF v_last IS NULL THEN
+        RAISE_APPLICATION_ERROR(-20002, 'run_test.sql: no LAST_DAY row in CAP_FIXTURE_META. '
+            || 'Run test/fixture_install.sql, then install.sql with deploy_mode = fixture.');
+    END IF;
+    IF v_last <> TRUNC(SYSDATE) THEN
+        RAISE_APPLICATION_ERROR(-20003, 'run_test.sql: the fixture was loaded for '
+            || TO_CHAR(v_last, 'YYYY-MM-DD') || ', today is ' || TO_CHAR(SYSDATE, 'YYYY-MM-DD')
+            || '. Its dates are anchored to the load day: reload it (test/fixture_install.sql, '
+            || 'then install.sql with deploy_mode = fixture) and run again.');
+    END IF;
+END;
+/
+
 -- CAP_FIXTURE_ALERTS_SNAP: CAPR_ALERTS copied once per stretch of reads with
 -- no knob, data or block boundary between them (snap_alerts), so those reads
 -- scan a table instead of evaluating the whole view chain each time. A
@@ -244,10 +282,26 @@ BEGIN
     chk_close('ZIGZAG slope_bpd',       v_num,  meta_n('ZZ_SLOPE'),  0.000001);
     chk_close('ZIGZAG proj_30_bytes',   v_num2, meta_n('ZZ_P30'),    0.000001);
     chk_str  ('ZIGZAG quality', v_str, 'OK');
+    -- worst_case_model 0: the OLS band (ZZ_). Uncommitted, then reset.
+    knob('worst_case_model', 0);
     SELECT proj_30_lo, proj_30_hi INTO v_num, v_num2
       FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
-    chk_close('ZIGZAG proj_30_lo',      v_num,  meta_n('ZZ_P30_LO'), 0.000001);
-    chk_close('ZIGZAG proj_30_hi',      v_num2, meta_n('ZZ_P30_HI'), 0.000001);
+    chk_close('ZIGZAG proj_30_lo (worst_case_model 0)', v_num,  meta_n('ZZ_P30_LO'), 0.000001);
+    chk_close('ZIGZAG proj_30_hi (worst_case_model 0)', v_num2, meta_n('ZZ_P30_HI'), 0.000001);
+    SELECT days_to_full_lo, days_to_full_hi, slope_ci_bpd INTO v_num, v_num2, v_num3
+      FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
+    chk_int('ZIGZAG days_to_full_lo (worst_case_model 0)', v_num,  meta_n('ZZ_DTF_LO'));
+    chk_int('ZIGZAG days_to_full_hi (worst_case_model 0)', v_num2, meta_n('ZZ_DTF_HI'));
+    knob('worst_case_model', 1);
+    -- The default, 1: the daily-rate model is wider for a zigzag (its rates
+    -- swing by 40 MiB a day), so the band and the slope CI are its (ZZ1_).
+    SELECT proj_30_lo, proj_30_hi, slope_ci_bpd INTO v_num, v_num2, v_num3
+      FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
+    chk_close('ZIGZAG proj_30_lo',      v_num,  meta_n('ZZ1_P30_LO'), 0.000001);
+    chk_close('ZIGZAG proj_30_hi',      v_num2, meta_n('ZZ1_P30_HI'), 0.000001);
+    chk_close('ZIGZAG slope_ci_bpd (the daily-rate CI)', v_num3, meta_n('ZZ1_CI'), 0.000001);
+    chk_true ('ZIGZAG model 1 band wider than model 0',
+              meta_n('ZZ1_P30_HI') - meta_n('ZZ1_P30_LO') > meta_n('ZZ_P30_HI') - meta_n('ZZ_P30_LO'));
     -- The anchor is the last actual (an even day, +20 MiB off the line); icept
     -- is still the fitted intercept, so the fitted line still reaches the old
     -- +30 value and the gap between the two is the last day's residual.
@@ -272,8 +326,10 @@ BEGIN
     SELECT days_to_full, days_to_full_lo, days_to_full_hi INTO v_num, v_num2, v_num3
       FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
     chk_int('ZIGZAG days_to_full',    v_num,  meta_n('ZZ_DTF'));
-    chk_int('ZIGZAG days_to_full_lo', v_num2, meta_n('ZZ_DTF_LO'));
-    chk_int('ZIGZAG days_to_full_hi', v_num3, meta_n('ZZ_DTF_HI'));
+    chk_int('ZIGZAG days_to_full_lo', v_num2, meta_n('ZZ1_DTF_LO'));
+    chk_int('ZIGZAG days_to_full_hi', v_num3, meta_n('ZZ1_DTF_HI'));
+    SELECT worst_slope_bpd INTO v_num FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_ZIGZAG';
+    chk_close('ZIGZAG worst_slope_bpd = slope + CI', v_num, meta_n('ZZ_SLOPE') + meta_n('ZZ1_CI'), 0.000001);
     chk_int('ZIGZAG anomaly count (TRAILING)', anom_n('TBSPC', 'FIX_ZIGZAG', 'TRAILING', 'ANY', v_dbid), 0);
 
     DBMS_OUTPUT.PUT_LINE('=== M9.4 backtest (REGR engine, pure SQL) ===');
@@ -381,8 +437,15 @@ BEGIN
 
     -- Section 6: the Tier 2 report views compile and answer even with no
     -- ESM models trained (REGR backtest is pure SQL, so it always scores).
-    SELECT COUNT(*) INTO v_n FROM capr_esm_compare;
-    chk_true('CAPR_ESM_COMPARE queryable (' || v_n || ' rows)', v_n >= 0);
+    -- drop_all above left no model: one REGR row per fitted series and
+    -- horizon (4 per tablespace, 2 per CPU metric), no ESM value.
+    SELECT COUNT(*), COUNT(esm) INTO v_n, v_num FROM capr_esm_compare;
+    SELECT 4 * (SELECT COUNT(*) FROM capf_tbspc_forecast WHERE quality <> 'INSUFFICIENT_HISTORY')
+         + 2 * (SELECT COUNT(*) FROM capf_cpu_trend      WHERE quality <> 'INSUFFICIENT_HISTORY')
+      INTO v_num2 FROM dual;
+    chk_true('CAPR_ESM_COMPARE rows = 4 x TBSPC fits + 2 x CPU fits (got ' || v_n || ' of ' || v_num2 || ')',
+             v_n = v_num2 AND v_n > 0);
+    chk_int('CAPR_ESM_COMPARE ESM values without models', v_num, 0);
     SELECT COUNT(*) INTO v_n FROM capr_backtest WHERE regr_mape IS NOT NULL;
     chk_true('CAPR_BACKTEST scores REGR (' || v_n || ' series)', v_n >= 1);
 
@@ -415,6 +478,48 @@ BEGIN
     SELECT COUNT(*) INTO v_n FROM capf_cpu_trend
       WHERE dbid = v_dbid AND metric = 'DB_CPU_SEC' AND days_to_sat IS NOT NULL;
     chk_int('DB_CPU_SEC has no days_to_sat (no ceiling)', v_n, 0);
+
+    -- U2: in_peak is judged on the hour_ts bucket (5 minutes of flush grace,
+    -- labelled by its end), not on the raw end hour. The probe day's 18:00
+    -- snapshot moved to 17:58 is still the 18:00 bucket, inside (8,18] (the
+    -- raw hour, 17, was outside). Moved to 18:20, with its 06:00 snapshot at
+    -- 06:30 so the interval stays under cpu_gap_hours (11.83 h), it is the
+    -- 19:00 bucket, outside (the raw hour, 18, was inside).
+    DECLARE
+        n_p  CONSTANT NUMBER := meta_n('PROBE_DAY');
+        d_h  DATE;
+    BEGIN
+        SAVEPOINT u2_peak;
+        UPDATE cap_fixture_snapshot SET end_interval_time = end_interval_time - INTERVAL '2' MINUTE
+         WHERE dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        SELECT in_peak, hour_ts INTO v_n, d_h FROM capd_cpu_interval
+         WHERE dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        chk_int('U2 interval ending 17:58: hour_ts 18:00', ROUND((d_h - d_probe) * 24), 18);
+        chk_int('U2 interval ending 17:58: in_peak', v_n, 1);
+        SELECT in_peak INTO v_n FROM capd_dbtime_interval
+         WHERE dbid = v_dbid AND con_dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        chk_int('U2 interval ending 17:58: DBTIME in_peak', v_n, 1);
+        SELECT peak_intervals INTO v_n FROM capd_cpu_daily WHERE dbid = v_dbid AND day_dt = d_probe;
+        chk_int('U2 probe day peak_intervals, 17:58', v_n, 1);
+        UPDATE cap_fixture_snapshot SET end_interval_time = end_interval_time + INTERVAL '22' MINUTE
+         WHERE dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        UPDATE cap_fixture_snapshot SET end_interval_time = end_interval_time + INTERVAL '30' MINUTE
+         WHERE dbid = v_dbid AND snap_id = 2000 + 2 * n_p;
+        SELECT in_peak, hour_ts INTO v_n, d_h FROM capd_cpu_interval
+         WHERE dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        chk_int('U2 interval ending 18:20: hour_ts 19:00', ROUND((d_h - d_probe) * 24), 19);
+        chk_int('U2 interval ending 18:20: in_peak', v_n, 0);
+        SELECT in_peak INTO v_n FROM capd_dbtime_interval
+         WHERE dbid = v_dbid AND con_dbid = v_dbid AND snap_id = 2001 + 2 * n_p;
+        chk_int('U2 interval ending 18:20: DBTIME in_peak', v_n, 0);
+        SELECT peak_intervals, busy_peak_pct INTO v_n, v_num FROM capd_cpu_daily
+         WHERE dbid = v_dbid AND day_dt = d_probe;
+        chk_int ('U2 probe day peak_intervals, 18:20', v_n, 0);
+        chk_true('U2 probe day busy_peak_pct NULL, 18:20', v_num IS NULL);
+        ROLLBACK TO SAVEPOINT u2_peak;
+    EXCEPTION
+        WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u2_peak; RAISE;
+    END;
 
     DBMS_OUTPUT.PUT_LINE('=== M10.2 DB CPU as % of logical-CPU capacity ===');
     SELECT db_cpu_sec, db_cpu_pct, db_cpu_peak_pct, host_share_pct
@@ -461,6 +566,27 @@ BEGIN
     chk_int('EXCLUDED absent from CAPF_TBSPC_FORECAST', v_n, 0);
     SELECT COUNT(*) INTO v_n FROM cap_fixture_alerts_snap WHERE series_key = 'FIX_EXCLUDED';
     chk_int('EXCLUDED raises no CAPR_ALERTS', v_n, 0);
+    -- U2: the checks ddl/05 adds to CAP_TBSPC_OVERRIDE reject a lower-case
+    -- name (it would match no tablespace) and a limit of 0 (a forced CRIT).
+    SAVEPOINT u2_ovr;
+    BEGIN
+        INSERT INTO cap_tbspc_override (dbid, con_dbid, tablespace_name, exclude_flag)
+        VALUES (0, 0, 'fix_linear', 'Y');
+        v_n := 0;
+    EXCEPTION
+        WHEN OTHERS THEN v_n := SQLCODE;
+    END;
+    ROLLBACK TO SAVEPOINT u2_ovr;
+    chk_int('U2 CAP_TBSPC_OVERRIDE rejects a lower-case name (ORA-02290)', v_n, -2290);
+    BEGIN
+        INSERT INTO cap_tbspc_override (dbid, con_dbid, tablespace_name, limit_bytes)
+        VALUES (0, 0, 'FIX_U2_NONE', 0);
+        v_n := 0;
+    EXCEPTION
+        WHEN OTHERS THEN v_n := SQLCODE;
+    END;
+    ROLLBACK TO SAVEPOINT u2_ovr;
+    chk_int('U2 CAP_TBSPC_OVERRIDE rejects limit_bytes 0 (ORA-02290)', v_n, -2290);
 
     DBMS_OUTPUT.PUT_LINE('=== M7.4 report bound / M7.7 accel floor ===');
     -- M7.7: accel_ratio is meaningless when the baseline slope is ~0, so it is
@@ -571,6 +697,11 @@ BEGIN
         SELECT slope_method, slope_bpd INTO v_str, v_num
           FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_SPIKE';
         chk_str  ('SPIKE slope_method with knob=1', v_str, 'THEILSEN');
+        -- The worst case is never later than the expected case, even where
+        -- the Theil-Sen line is steeper than OLS + its CI.
+        SELECT COUNT(*) INTO v_n FROM capf_tbspc_forecast
+          WHERE days_to_full_lo > days_to_full OR worst_slope_bpd < slope_bpd;
+        chk_int  ('THEILSEN rows whose worst case is later than the expected one', v_n, 0);
         chk_close('SPIKE slope_bpd with knob=1 (robust 5 MiB/day)',
                   v_num, meta_n('SPIKE_RATE'), 0.01);
         SELECT days_to_full INTO v_num2
@@ -669,22 +800,23 @@ BEGIN
     chk_int('CYCLIC cycle_n = its cliffs (one-day purges)', v_n, meta_n('CYC0_N'));
     chk_int('CYCLIC cycle_days', v_num, meta_n('CYC0_DAYS'));
     -- cliff_merge_days = 0: every cliff day is an event again. Two cliffs one
-    -- day apart, so CYCLIC, no reset, no full date. Uncommitted, then reset.
+    -- day apart are two events, but they leave two cycle peaks, under the 3
+    -- that CYCLIC needs: the latest cliff day resets the window, as under the
+    -- default. Uncommitted, then reset.
     SAVEPOINT u05_merge;
     BEGIN
         knob('cliff_merge_days', 0);
         SELECT quality, reset_day, train_n, cycle_n, cycle_days, cycle_peak_bytes,
-               days_to_full, days_to_full_lo
+               days_to_full, last_peak_bytes
           INTO v_str, d_reset, v_n, v_num, v_num2, v_num3, v_r2, n_aux
           FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_PURGE2';
-        chk_str ('cliff_merge_days = 0: PURGE2 quality', v_str, 'CYCLIC');
-        chk_true('cliff_merge_days = 0: PURGE2 reset_day IS NULL', d_reset IS NULL);
-        chk_int ('cliff_merge_days = 0: PURGE2 train_n (the whole window)', v_n, 90);
+        chk_str ('cliff_merge_days = 0: PURGE2 quality (two peaks, not CYCLIC)', v_str, 'OK');
+        chk_int ('cliff_merge_days = 0: PURGE2 reset_day - the second cliff day', d_reset - meta_d('PURGE2_DAY'), 0);
+        chk_int ('cliff_merge_days = 0: PURGE2 train_n (the days from the second cliff day)', v_n, meta_n('PURGE2_TRAIN_N'));
         chk_int ('cliff_merge_days = 0: PURGE2 cycle_n', v_num, 2);
-        chk_int ('cliff_merge_days = 0: PURGE2 cycle_days', v_num2, 1);
-        chk_int ('cliff_merge_days = 0: PURGE2 cycle_peak_bytes (the day before the purge)',
-                 v_num3, meta_n('PURGE2_PEAK'));
-        chk_true('cliff_merge_days = 0: PURGE2 days_to_full / _lo NULL', v_r2 IS NULL AND n_aux IS NULL);
+        chk_true('cliff_merge_days = 0: PURGE2 cycle_days / cycle_peak_bytes / last_peak_bytes NULL',
+                 v_num2 IS NULL AND v_num3 IS NULL AND n_aux IS NULL);
+        chk_int ('cliff_merge_days = 0: PURGE2 days_to_full off the post-purge line', v_r2, meta_n('PURGE2_DTF'));
         SELECT quality, reset_day INTO v_str, d_reset
           FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_PURGE';
         chk_str ('cliff_merge_days = 0: PURGE quality unchanged', v_str, 'OK');
@@ -812,6 +944,36 @@ BEGIN
         chk_close('quiet_days = 0: STARTED r2', v_num2, meta_n('STARTED_Q0_R2'), 0.000001);
         chk_str  ('quiet_days = 0: STARTED quality', v_str2, 'LOW_CONFIDENCE');
         chk_int  ('quiet_days = 0: STARTED days_to_full', v_num3, meta_n('STARTED_Q0_DTF'));
+        -- Accelerating (accel_ratio_min): the last recent_days days climb at
+        -- STARTED_Q0_RECENT, 5 x the window's slope, so the worst case grows
+        -- at least that fast. Slope + CI alone would allow 690 days (856
+        -- with the OLS CI of worst_case_model 0).
+        SELECT accel_ratio, recent_slope_bpd, worst_slope_bpd, days_to_full_lo
+          INTO v_num, v_num2, v_num3, v_r2
+          FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_STARTED';
+        chk_close('quiet_days = 0: STARTED recent_slope_bpd', v_num2, meta_n('STARTED_Q0_RECENT'), 0.000001);
+        chk_close('quiet_days = 0: STARTED accel_ratio', v_num,
+                  meta_n('STARTED_Q0_RECENT') / meta_n('STARTED_Q0_SLOPE'), 0.000001);
+        chk_close('quiet_days = 0: STARTED worst_slope_bpd = the recent slope', v_num3, meta_n('STARTED_Q0_RECENT'), 0.000001);
+        chk_int  ('quiet_days = 0: STARTED days_to_full_lo at the recent slope', v_r2, meta_n('STARTED_Q0_LO_ACC'));
+        knob('accel_ratio_min', 10);
+        SELECT days_to_full_lo INTO v_n FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_STARTED';
+        chk_int  ('accel_ratio_min = 10: STARTED days_to_full_lo (slope + the daily-rate CI)', v_n, meta_n('STARTED_Q0_LO_M1'));
+        knob('worst_case_model', 0);
+        SELECT days_to_full_lo INTO v_n FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_STARTED';
+        chk_int  ('accel_ratio_min = 10, worst_case_model 0: STARTED days_to_full_lo (slope + OLS CI)', v_n, meta_n('STARTED_Q0_LO_M0'));
+        knob('worst_case_model', 1);
+        knob('accel_ratio_min', 1.5);
+        -- The sizing ask follows the recent line: against a 4000 MiB ceiling
+        -- it is short at +180 days, not at +90.
+        INSERT INTO cap_tbspc_override (dbid, con_dbid, tablespace_name, limit_bytes, exclude_flag, note)
+        VALUES (v_dbid, v_dbid, 'FIX_STARTED', 4000 * 1048576, 'N', 'run_test accel probe');
+        SELECT need_gib_180, need_gib_90 INTO v_num, v_num2
+          FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_STARTED';
+        chk_close('quiet_days = 0, ceiling 4000 MiB: STARTED need_gib_180 (cur + recent x 180)', v_num,
+                  meta_n('STARTED_Q0_NEED180_4000'), 0.000001);
+        chk_int  ('quiet_days = 0, ceiling 4000 MiB: STARTED need_gib_90', v_num2, 0);
+        DELETE FROM cap_tbspc_override WHERE note = 'run_test accel probe';
         SELECT COUNT(CASE WHEN restart_reason IN ('STOP', 'START') THEN 1 END),
                COUNT(CASE WHEN restart_reason = 'PURGE' THEN 1 END)
           INTO v_n, v_num FROM capf_tbspc_forecast;
@@ -993,8 +1155,9 @@ BEGIN
         SELECT COUNT(*) INTO v_n FROM capf_tbspc_forecast WHERE dbid = v_dbid AND is_current = 'Y';
         chk_int ('n_tbspc = the current tablespaces', k_nts, v_n);
         SELECT COUNT(*) INTO v_n FROM capf_tbspc_forecast
-          WHERE dbid = v_dbid AND is_current = 'Y' AND quality <> 'CYCLIC' AND slope_bpd > 0;
-        chk_int ('n_growing = current, not CYCLIC, slope > 0', k_ngr, v_n);
+          WHERE dbid = v_dbid AND is_current = 'Y' AND quality NOT IN ('CYCLIC', 'INSUFFICIENT_HISTORY')
+            AND slope_bpd > 0;
+        chk_int ('n_growing = current, not CYCLIC or INSUFFICIENT_HISTORY, slope > 0', k_ngr, v_n);
         chk_true('disk fills after dtf_warn (got ' || k_dtf || '): no DISK_FULL as loaded',
                  k_dtf > 90 AND k_sev = 'OK' AND k_raw = 'OK' AND k_msg IS NULL AND k_gate IS NULL);
         chk_true('disk_dtf_worst <= disk_dtf (got ' || k_dtfw || ')', k_dtfw <= k_dtf);
@@ -1133,6 +1296,28 @@ BEGIN
             chk_str ('1408 MiB: DISK_FULL state_key', k_msg, 'DISK_FULL|' || v_dbid || '|' || v_dbid || '|DISK:/u02|-');
             chk_int ('1408 MiB: DISK_FULL day_dt = newest day', d_rsd - meta_last_day, 0);
 
+            -- FIX_LINEAR with its last 10 days only: INSUFFICIENT_HISTORY,
+            -- it takes nothing. The disk gives 26 MiB/day to day 20 (520
+            -- MiB), then 16: full on day 20 + (1408 - 520) / 16 = 75.5.
+            -- LINEAR's own row still meets that day (its files are full on
+            -- day 10.5).
+            SAVEPOINT u3a_insuff;
+            DELETE FROM cap_fixture_tbspc_usage
+             WHERE dbid = v_dbid AND tablespace_id = 10
+               AND snap_id < (SELECT MAX(snap_id) - 18 FROM cap_fixture_tbspc_usage
+                              WHERE dbid = v_dbid AND tablespace_id = 10);
+            load;
+            chk_str ('LINEAR, 10 days: quality', t('FIX_LINEAR').quality, 'INSUFFICIENT_HISTORY');
+            chk_true('LINEAR, 10 days: takes nothing (grow_bpd NULL), 2 growing (got ' || k_ngr || ')',
+                     t('FIX_LINEAR').grow IS NULL AND k_ngr = 2 AND k_nok = 2);
+            chk_close('LINEAR, 10 days: grow_mb = 10 + 16', k_grow, 26, 0.000000001);
+            chk_int ('LINEAR, 10 days: disk_dtf = FLOOR(20 + (1408 - 520) / 16) = FLOOR(75.5)', k_dtf, 75);
+            chk_int ('LINEAR, 10 days: STARTED dtf_shared', t('FIX_STARTED').dtf_sh, 75);
+            chk_close('LINEAR, 10 days: takes 200 + 1208 MiB = the free space', k_take, 1408 * c_mib, 0.000000001);
+            chk_int ('LINEAR, 10 days: LINEAR dtf_shared (its own forecast, stuck on the disk day)', t('FIX_LINEAR').dtf_sh, 75);
+            ROLLBACK TO SAVEPOINT u3a_insuff;
+            load;
+
             -- 758 MiB: 615 by day 20, then 26 MiB/day for 5.5 days. CRIT.
             free_mib(758);
             chk_int ('758 MiB: disk_dtf = FLOOR(25.5)', k_dtf, 25);
@@ -1167,11 +1352,22 @@ BEGIN
             chk_int ('143 MiB: STARTED dtf_shared', t('FIX_STARTED').dtf_sh, 5);
             chk_close('143 MiB: takes 0 + 55 + 88 MiB', k_take, 143 * c_mib, 0.000000001);
 
-            -- The gate: no growing tablespace at quality OK (every fit short).
-            knob('min_train_days', 200);
+            -- The gate: no growing tablespace at quality OK. Every fit
+            -- LOW_CONFIDENCE (no R2 reaches 1.1): the growers keep their
+            -- rates, so the disk still fills on day 5.5 and only the gate
+            -- holds the alert back.
+            knob('r2_gate', 1.1);
             load;
             chk_true('gate: raw_sev CRIT, NO OK FIT, sev OK, no message (got ' || k_raw || ' ' || k_gate || ' ' || k_sev || ' ' || k_nok || ')',
                      k_raw = 'CRIT' AND k_gate = 'NO OK FIT' AND k_sev = 'OK' AND k_msg IS NULL AND k_nok = 0);
+            chk_int ('gate: disk_dtf as with OK fits', k_dtf, 5);
+            knob('r2_gate', 0.6);
+            -- Every fit short: an INSUFFICIENT_HISTORY tablespace takes
+            -- nothing, so nothing fills the disk and there is nothing to gate.
+            knob('min_train_days', 200);
+            load;
+            chk_true('every fit short: no grower, disk_dtf NULL, raw_sev OK (got ' || k_raw || ' ' || k_gate || ' ' || k_dtf || ')',
+                     k_raw = 'OK' AND k_sev = 'OK' AND k_dtf IS NULL AND k_msg IS NULL AND k_nok = 0);
             knob('min_train_days', 14);
 
             -- No free space: full now.
@@ -1321,9 +1517,15 @@ BEGIN
     chk_close('SESSIONS proj_30 = 440 + 2 * 30', v_num, meta_n('SESS_CUR') + 2 * 30, 0.000001);
     SELECT COUNT(*) INTO v_n FROM capf_series_forecast
       WHERE slope_per_day IS NOT NULL
-        AND (ABS(proj_30 - (cur_val + slope_per_day * 30)) > 0.000001
-          OR ABS(proj_90 - (cur_val + slope_per_day * 90)) > 0.000001);
-    chk_int('SERIES rows off the anchored projection', v_n, 0);
+        AND (ABS(proj_30 - (anchor_value + slope_per_day * 30)) > 0.000001
+          OR ABS(proj_90 - (anchor_value + slope_per_day * 90)) > 0.000001);
+    chk_int('SERIES rows off the anchored projection (anchor_value)', v_n, 0);
+    -- On a straight line (or a constant) the anchor is the last day's value.
+    SELECT COUNT(*) INTO v_n FROM capf_series_forecast
+      WHERE dbid = v_dbid AND con_dbid = v_dbid
+        AND series IN ('SESSIONS', 'PROCESSES', 'ASM_DG:+DATA', 'IOPS', 'IO_MBPS', 'PGA_ALLOC_GB')
+        AND ABS(anchor_value - cur_val) <= 0.000001 * GREATEST(1, ABS(cur_val));
+    chk_int('SERIES anchor_value = cur_val on the six straight-line series', v_n, 6);
 
     DBMS_OUTPUT.PUT_LINE('=== complete-day fits (is_complete = Y only) ===');
     SELECT train_n, train_start INTO v_n, d_tstart FROM capf_cpu_trend
@@ -1453,6 +1655,64 @@ BEGIN
         END;
         UPDATE cap_config SET cfg_value = cfg_default WHERE cfg_name = 'cyclic_min_cliffs';
         COMMIT;
+    END;
+
+    DBMS_OUTPUT.PUT_LINE('=== CYCLIC needs 3 cycle peaks; its message prints the last one ===');
+    DECLARE
+        v_lpk NUMBER; v_pp NUMBER; v_blk NUMBER; v_rd DATE; v_dtf NUMBER; v_msg VARCHAR2(4000);
+    BEGIN
+        SELECT last_peak_bytes INTO v_lpk FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC';
+        chk_int('CYCLIC last_peak_bytes', v_lpk, meta_n('CYC0_LPK'));
+        SELECT last_peak_bytes INTO v_lpk FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC_UP';
+        chk_int('CYCLIC_UP last_peak_bytes', v_lpk, meta_n('CYC1_LPK'));
+        SELECT COUNT(*) INTO v_n FROM capf_tbspc_forecast
+          WHERE quality <> 'CYCLIC' AND last_peak_bytes IS NOT NULL;
+        chk_int('last_peak_bytes NULL off CYCLIC rows', v_n, 0);
+        SAVEPOINT u3a_cyc;
+        BEGIN
+            -- A window that begins on a cliff day holds three cliffs, but the
+            -- first closes no peak inside it: two peaks, so the latest cliff
+            -- resets the window. One day more and the first peak is in.
+            knob('train_days', meta_n('CYC0_LEGACY_N') + 60);
+            SELECT quality, reset_day, train_n, days_to_full INTO v_str, v_rd, v_n, v_dtf
+              FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC';
+            chk_str('train_days ' || (meta_n('CYC0_LEGACY_N') + 60) || ': FIX_CYCLIC quality (two peaks)', v_str, 'OK');
+            chk_int('train_days ' || (meta_n('CYC0_LEGACY_N') + 60) || ': FIX_CYCLIC reset_day = the last cliff',
+                    v_rd - meta_d('CYC0_LAST_CLIFF'), 0);
+            chk_int('train_days ' || (meta_n('CYC0_LEGACY_N') + 60) || ': FIX_CYCLIC train_n', v_n, meta_n('CYC0_LEGACY_N'));
+            chk_int('train_days ' || (meta_n('CYC0_LEGACY_N') + 60) || ': FIX_CYCLIC days_to_full', v_dtf, meta_n('CYC0_LEGACY_DTF'));
+            knob('train_days', meta_n('CYC0_LEGACY_N') + 61);
+            SELECT quality, reset_day INTO v_str, v_rd FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC';
+            chk_true('train_days ' || (meta_n('CYC0_LEGACY_N') + 61) || ': FIX_CYCLIC CYCLIC, no reset (three peaks)',
+                     v_str = 'CYCLIC' AND v_rd IS NULL);
+            knob('train_days', 90);
+            -- The cycle in progress 5 GiB above the last completed peak: the
+            -- window maximum is that day, but the peak line and the message
+            -- stay on the last completed peak.
+            v_blk := meta_n('CYC1_LPK') / 8192 + 5 * 131072;
+            UPDATE cap_fixture_tbspc_usage SET tablespace_usedsize = v_blk, tablespace_size = v_blk
+             WHERE dbid = v_dbid AND tablespace_id = 23
+               AND snap_id = (SELECT MAX(snap_id) FROM cap_fixture_tbspc_usage
+                              WHERE dbid = v_dbid AND tablespace_id = 23);
+            SELECT quality, cycle_peak_pct, last_peak_bytes, days_to_full INTO v_str, v_pp, v_lpk, v_dtf
+              FROM capf_tbspc_forecast WHERE tablespace_name = 'FIX_CYCLIC_UP';
+            chk_str ('CYCLIC_UP, cycle above its last peak: quality', v_str, 'CYCLIC');
+            chk_true('CYCLIC_UP, cycle above its last peak: cycle_peak_pct (' || v_pp || ') above the last peak''s',
+                     v_pp > meta_n('CYC1_LPCT'));
+            chk_int ('CYCLIC_UP, cycle above its last peak: last_peak_bytes', v_lpk, meta_n('CYC1_LPK'));
+            chk_int ('CYCLIC_UP, cycle above its last peak: days_to_full off the peak line', v_dtf, meta_n('CYC1_DTF'));
+            -- CAPR_SEVERITY carries a message only for a row that alerts:
+            -- widen the window past the peak line's day.
+            knob('dtf_warn', 7000);
+            SELECT MAX(message) INTO v_msg FROM capr_severity
+             WHERE dbid = v_dbid AND kind = 'TBSPC_FULL' AND series_key = 'FIX_CYCLIC_UP';
+            chk_true('CYCLIC_UP TBSPC_FULL message prints the last peak, '
+                     || TO_CHAR(meta_n('CYC1_LPCT'), 'FM990.0') || '% (got ' || SUBSTR(v_msg, 1, 200) || ')',
+                     INSTR(v_msg, '(last peak ' || TO_CHAR(meta_n('CYC1_LPCT'), 'FM990.0') || '% of the limit)') > 0);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u3a_cyc; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u3a_cyc;
     END;
 
     DBMS_OUTPUT.PUT_LINE('=== DRIFT estimator (slope_method = 2) ===');
@@ -1699,7 +1959,10 @@ BEGIN
             AND baseline_mode = 'TRAILING' AND ts = d_spike;
         chk_close('SPIKE avg_value = SPIKE_RATE', v_num, n_rate, 0.000001);
         chk_int  ('SPIKE avg_days (calendar days the average covers)', v_n, n_avgd);
-        chk_close('SPIKE pct_vs_expected (TRAILING)', v_num2, n_pct, 0.000001);
+        -- The 5 MiB median is below the 100 MiB threshold floor
+        -- (abs_floor_bytes): no percent against it.
+        chk_true('SPIKE pct_vs_expected (TRAILING) NULL: median below the floor (got: ' || v_num2 || ')',
+                 v_num2 IS NULL);
         chk_close('SPIKE pct_vs_avg',    v_num3, n_pct, 0.000001);
 
         -- Injected Tuesday: 70% busy vs the 40% weekday median -> +75%.
@@ -1742,7 +2005,7 @@ BEGIN
             AND r.baseline_mode = 'TRAILING';
         chk_close('CAPR_TBSPC_ANOMALIES SPIKE avg_mb = 5', v_num, n_rate / 1048576, 0.000001);
         chk_int  ('CAPR_TBSPC_ANOMALIES SPIKE avg_days', v_n, n_avgd);
-        chk_close('CAPR_TBSPC_ANOMALIES SPIKE pct_vs_med = CAPA', v_num2, v_r2, 0.000001);
+        chk_true('CAPR_TBSPC_ANOMALIES SPIKE pct_vs_med = CAPA, both NULL', v_num2 IS NULL AND v_r2 IS NULL);
         chk_close('CAPR_TBSPC_ANOMALIES SPIKE pct_vs_avg = CAPA', v_num3, n_capa, 0.000001);
         SELECT r.pct_vs_med, a.pct_vs_expected INTO v_num, v_num2
           FROM capr_cpu_anomalies r
@@ -1755,6 +2018,40 @@ BEGIN
     EXCEPTION
         WHEN OTHERS THEN
             fail('anomaly-% block raised ' || SQLERRM);
+    END;
+
+    DBMS_OUTPUT.PUT_LINE('=== the newest day is not scored for growth (TBSPC, DB_SIZE_GB) ===');
+    -- A day's growth is its last sample minus the day before, so the newest
+    -- day (today, still filling on a real database) is incomplete for the
+    -- growth series: CAPA_OBS marks it, CAPA_ANOM never flags it. A level
+    -- series (IOPS) keeps its complete newest day.
+    DECLARE
+        d_last DATE := meta_d('LAST_DAY');
+    BEGIN
+        SELECT COUNT(*), COUNT(CASE WHEN is_complete = 'Y' THEN 1 END) INTO v_n, v_num
+          FROM capa_obs WHERE kind = 'TBSPC' AND grain = 'DAY' AND ts = d_last;
+        chk_true('CAPA_OBS TBSPC rows of LAST_DAY: some, none complete (got ' || v_n || ' / ' || v_num || ')',
+                 v_n > 0 AND v_num = 0);
+        SELECT COUNT(CASE WHEN ts = d_last AND is_complete = 'N' THEN 1 END),
+               COUNT(CASE WHEN ts = d_last - 1 AND is_complete = 'Y' THEN 1 END)
+          INTO v_n, v_num
+          FROM capa_obs
+         WHERE dbid = v_dbid AND con_dbid = v_dbid AND grain = 'DAY'
+           AND ((kind = 'TBSPC' AND series = 'FIX_LINEAR') OR (kind = 'SERIES' AND series = 'DB_SIZE_GB'))
+           AND ts IN (d_last, d_last - 1);
+        chk_true('FIX_LINEAR and DB_SIZE_GB: LAST_DAY incomplete, the day before complete (got ' || v_n || ' / '
+                 || v_num || ')', v_n = 2 AND v_num = 2);
+        SELECT COUNT(*) INTO v_n FROM capa_obs
+         WHERE dbid = v_dbid AND con_dbid = v_dbid AND grain = 'DAY' AND kind = 'SERIES' AND series = 'IOPS'
+           AND ts = d_last AND is_complete = 'Y';
+        chk_int('IOPS (a level series): LAST_DAY stays complete', v_n, 1);
+        SELECT COUNT(*) INTO v_n FROM capa_anom
+         WHERE ts = d_last AND anomaly_flag IS NOT NULL
+           AND (kind = 'TBSPC' OR (kind = 'SERIES' AND series = 'DB_SIZE_GB'));
+        chk_int('CAPA_ANOM: no growth flag on LAST_DAY', v_n, 0);
+    EXCEPTION
+        WHEN OTHERS THEN
+            fail('newest-day block raised ' || SQLERRM);
     END;
 
     -- M11 uses a local DATE for the last collected day: meta_d() is a nested
@@ -1798,6 +2095,40 @@ BEGIN
         SELECT COUNT(*) INTO v_n FROM capf_series_forecast
           WHERE dbid = v_dbid AND series = 'PROCESSES' AND days_to_limit IS NULL;
         chk_int('PROCESSES has no days_to_limit (not growing)', v_n, 1);
+
+        -- series_deseason: a weekly rhythm (weekends 150 lower) leaves the
+        -- +2 a day trend in place but takes R2 under r2_gate (about 0.37:
+        -- trend variance 2700 against 4592 of the swing). Less the class
+        -- means the days are the straight line again.
+        SELECT cfg_value INTO v_num FROM cap_config WHERE cfg_name = 'series_deseason';
+        chk_int('knob series_deseason default', v_num, 1);
+        SELECT COUNT(*) INTO v_n FROM capf_series_forecast
+         WHERE dbid = v_dbid AND series = 'DB_SIZE_GB' AND quality = 'LOW_CONFIDENCE'
+           AND NVL(r2_deseasoned, 0) < 0.6;
+        chk_int('DB_SIZE_GB (a sawtooth, no weekly rhythm) stays LOW_CONFIDENCE', v_n, 1);
+        SAVEPOINT series_gate;
+        BEGIN
+            UPDATE cap_fixture_resource_limit r
+               SET r.current_utilization = r.current_utilization - 150
+             WHERE r.dbid = v_dbid AND r.resource_name = 'sessions'
+               AND EXISTS (SELECT NULL FROM cap_fixture_snapshot s
+                           WHERE  s.dbid = r.dbid AND s.snap_id = r.snap_id
+                             AND  s.instance_number = r.instance_number
+                             AND  MOD(TRUNC(CAST(s.end_interval_time AS DATE)) - DATE '1900-01-01', 7) >= 5);
+            SELECT quality, r2, r2_deseasoned, slope_per_day INTO v_str, v_r2, v_num2, v_num
+              FROM capf_series_forecast WHERE dbid = v_dbid AND series = 'SESSIONS';
+            chk_true('weekly SESSIONS: r2 under r2_gate (got ' || ROUND(v_r2, 3) || ')', v_r2 < 0.6);
+            chk_true('weekly SESSIONS: r2_deseasoned above 0.99 (got ' || ROUND(v_num2, 4) || ')', v_num2 > 0.99);
+            chk_true('weekly SESSIONS: the slope is the plain fit''s, near 2 (got ' || ROUND(v_num, 3) || ')',
+                     v_num BETWEEN 1.5 AND 2.5);
+            chk_str ('weekly SESSIONS: quality under series_deseason 1', v_str, 'OK');
+            knob('series_deseason', 0);
+            SELECT quality INTO v_str FROM capf_series_forecast WHERE dbid = v_dbid AND series = 'SESSIONS';
+            chk_str ('weekly SESSIONS: quality under series_deseason 0 (the plain R2)', v_str, 'LOW_CONFIDENCE');
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT series_gate; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT series_gate;
 
         DBMS_OUTPUT.PUT_LINE('=== M11.2 redo GiB/day ===');
         SELECT value, unit INTO v_num, v_str FROM capd_series_daily
@@ -2088,10 +2419,10 @@ BEGIN
                         CAST(d_last - 40 AS TIMESTAMP));
                 INSERT INTO cap_fixture_resource_limit
                 VALUES (c_rac, c_rac, i, 9000000 + k, 'sessions',
-                        DECODE(i, 1, 8, 980), DECODE(i, 1, 10, 990), 1000);
+                        DECODE(i, 1, 10, 990), DECODE(i, 1, 10, 990), 1000);
                 INSERT INTO cap_fixture_resource_limit
                 VALUES (c_rac, c_rac, i, 9000000 + k, 'processes',
-                        DECODE(i, 1, 500, 300), DECODE(i, 1, 600, 400), 1000);
+                        DECODE(i, 1, 600, 400), DECODE(i, 1, 600, 400), 1000);
             END LOOP;
         END LOOP;
 
@@ -2120,7 +2451,7 @@ BEGIN
         chk_close('RAC SESSIONS SERIES_NEARLIMIT value = worst instance pct', v_num, 99, 0.000001);
         chk_str  ('RAC SESSIONS sev_reason names worst_inst_pct', v_str2, 'worst_inst_pct');
         chk_true ('RAC SESSIONS message names instance 2 (got ' || SUBSTR(v_msg, 1, 90) || ')',
-                  INSTR(v_msg, 'SESSIONS on instance 2 is at 99.0% of its own limit') = 1);
+                  INSTR(v_msg, 'SESSIONS peaked at 99.0% of its limit on instance 2 (database now ') = 1);
         SELECT sev INTO v_str FROM capr_severity
          WHERE dbid = c_rac AND kind = 'SERIES_NEARLIMIT' AND series_key = 'PROCESSES';
         chk_str('RAC PROCESSES SERIES_NEARLIMIT sev (worst 60, fleet 50)', v_str, 'OK');
@@ -2146,6 +2477,66 @@ BEGIN
         DELETE FROM cap_fixture_snapshot       WHERE dbid = c_rac;
         SELECT COUNT(*) INTO v_n FROM capf_series_forecast WHERE dbid = c_rac;
         chk_int('RAC fixture rows removed again', v_n, 0);
+    END;
+
+    -- U2 (forecast F4, anomaly 1): PROCESSES / SESSIONS read the sampled
+    -- level (current_utilization), not the high-water mark since startup.
+    -- The fixture keeps the two equal. A burst to 480 sessions at 18:00 of
+    -- day 115 (after the day-60 restart): the mark stays at 480 for the rest
+    -- of the startup, the level is back on the line 200 + 2i the next day.
+    -- One TRAILING anomaly day (expected = the 28-day median 200 + 2 x
+    -- (115 - 14.5) = 401, MAD sigma 1.4826 x 14, threshold 3 x 20.76), not a
+    -- run of them, and SERIES_NEARLIMIT still sees the mark (96% of 500).
+    DECLARE
+        k      CONSTANT PLS_INTEGER := 115;
+        d_k    DATE := meta_d('BASE_DAY') + 115;
+        d_last DATE := meta_d('LAST_DAY');
+    BEGIN
+        DBMS_OUTPUT.PUT_LINE('=== U2 PROCESSES / SESSIONS: level, high-water mark ===');
+        SELECT value, hwm_value, worst_inst_pct INTO v_num, v_num2, v_num3
+          FROM capd_series_daily WHERE dbid = v_dbid AND series = 'SESSIONS' AND day_dt = d_last;
+        chk_int  ('U2 SESSIONS last day value = hwm_value = 440', v_num, meta_n('SESS_CUR'));
+        chk_int  ('U2 SESSIONS last day hwm_value', v_num2, meta_n('SESS_CUR'));
+        chk_close('U2 SESSIONS last day worst_inst_pct 88', v_num3, 88, 0.000001);
+        SELECT COUNT(*) INTO v_n FROM capd_series_daily
+          WHERE dbid = v_dbid AND hwm_value IS NOT NULL AND series NOT IN ('PROCESSES', 'SESSIONS');
+        chk_int('U2 hwm_value NULL off PROCESSES / SESSIONS', v_n, 0);
+        SAVEPOINT u2_burst;
+        BEGIN
+            UPDATE cap_fixture_resource_limit SET current_utilization = 480, max_utilization = 480
+             WHERE dbid = v_dbid AND resource_name = 'sessions' AND snap_id = 2001 + 2 * k;
+            UPDATE cap_fixture_resource_limit SET max_utilization = 480
+             WHERE dbid = v_dbid AND resource_name = 'sessions' AND snap_id > 2001 + 2 * k;
+            SELECT value, hwm_value INTO v_num, v_num2
+              FROM capd_series_daily WHERE dbid = v_dbid AND series = 'SESSIONS' AND day_dt = d_k;
+            chk_int('U2 burst day value 480', v_num, 480);
+            chk_int('U2 burst day hwm_value 480', v_num2, 480);
+            SELECT value, hwm_value, worst_inst_pct INTO v_num, v_num2, v_num3
+              FROM capd_series_daily WHERE dbid = v_dbid AND series = 'SESSIONS' AND day_dt = d_k + 1;
+            chk_int  ('U2 day after the burst: value back on the line 200 + 2 x 116', v_num, 200 + 2 * (k + 1));
+            chk_int  ('U2 day after the burst: hwm_value stays 480', v_num2, 480);
+            chk_close('U2 day after the burst: worst_inst_pct 96 (the mark)', v_num3, 96, 0.000001);
+            SELECT value INTO v_num FROM capd_series_daily
+              WHERE dbid = v_dbid AND series = 'SESSIONS' AND day_dt = d_last;
+            chk_int('U2 burst: last day value stays 440', v_num, meta_n('SESS_CUR'));
+            chk_str('U2 burst day TRAILING flag HIGH',
+                    anom_flag('SERIES', 'SESSIONS', 'TRAILING', d_k, v_dbid), 'HIGH');
+            SELECT expected INTO v_num FROM capa_anom
+              WHERE dbid = v_dbid AND con_dbid = v_dbid AND kind = 'SERIES' AND series = 'SESSIONS'
+                AND baseline_mode = 'TRAILING' AND ts = d_k;
+            chk_close('U2 burst day TRAILING expected 401', v_num, 200 + 2 * (k - 14.5), 0.000001);
+            chk_int('U2 burst: one TRAILING HIGH day, not a run',
+                    anom_n('SERIES', 'SESSIONS', 'TRAILING', 'HIGH', v_dbid), 1);
+            SELECT sev, value, SUBSTR(sev_reason, 1, 14) INTO v_str, v_num, v_str2
+              FROM capr_severity
+             WHERE dbid = v_dbid AND kind = 'SERIES_NEARLIMIT' AND series_key = 'SESSIONS';
+            chk_str  ('U2 burst: SESSIONS SERIES_NEARLIMIT WARN (mark 96%, level 88%)', v_str, 'WARN');
+            chk_close('U2 burst: SERIES_NEARLIMIT value 96', v_num, 96, 0.000001);
+            chk_str  ('U2 burst: SERIES_NEARLIMIT judged on worst_inst_pct', v_str2, 'worst_inst_pct');
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u2_burst; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u2_burst;
     END;
 
     -- Seam extensions: CAPV_PARAMETER and the cpu_count ceiling, FRA days on
@@ -2253,6 +2644,46 @@ BEGIN
             WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u8_cage; RAISE;
         END;
         ROLLBACK TO SAVEPOINT u8_cage;
+        -- U2: a PDB's own cpu_count (the 19c PDB CPU limit) is its ceiling.
+        -- FIXPDB1 gets cpu_count 4 on the probe day's two snapshots: its
+        -- percentages double, the root and FIXPDB2 keep the root's 8.
+        -- cpu_count is the one CAPV_PARAMETER name kept under a PDB's
+        -- con_dbid.
+        SAVEPOINT u2_pdbcage;
+        BEGIN
+            INSERT INTO cap_fixture_parameter
+            SELECT dbid, n_pdbc, instance_number, snap_id, parameter_name, n_caged
+            FROM   cap_fixture_parameter
+            WHERE  parameter_name = 'cpu_count' AND con_dbid = dbid
+              AND  snap_id IN (2000 + 2 * n_probe, 2001 + 2 * n_probe);
+            SELECT COUNT(*) INTO v_n FROM capv_parameter
+              WHERE parameter_name = 'cpu_count' AND con_dbid = n_pdbc;
+            chk_int('U2 CAPV_PARAMETER keeps the PDB cpu_count rows', v_n, 2);
+            SELECT cpu_count, cpu_ceiling, db_cpu_pct INTO v_num, v_num2, v_num3
+              FROM capd_dbtime_daily
+              WHERE dbid = v_dbid AND con_dbid = n_pdbc AND day_dt = d_probe;
+            chk_int  ('U2 PDB cpu_count 4: PDB cpu_count', v_num, n_caged);
+            chk_int  ('U2 PDB cpu_count 4: PDB cpu_ceiling', v_num2, n_caged);
+            chk_close('U2 PDB cpu_count 4: PDB db_cpu_pct = 2 x pdb_pct(probe)',
+                      v_num3, 2 * meta_n('PDB_PROBE_PCT'), 0.000001);
+            SELECT value INTO v_num FROM capd_cpu_hourly
+              WHERE dbid = v_dbid AND con_dbid = n_pdbc AND metric = 'DB_CPU_PCT' AND hour_ts = d_probe + 18/24;
+            chk_close('U2 PDB cpu_count 4: PDB hourly DB_CPU_PCT 18:00 = 2 x pdb_pct(probe)',
+                      v_num, 2 * meta_n('PDB_PROBE_PCT'), 0.000001);
+            SELECT cpu_count, db_cpu_pct INTO v_num, v_num2
+              FROM capd_dbtime_daily
+              WHERE dbid = v_dbid AND con_dbid = v_dbid AND day_dt = d_probe;
+            chk_int  ('U2 PDB cpu_count 4: root cpu_count stays', v_num, meta_n('CPU_COUNT'));
+            chk_close('U2 PDB cpu_count 4: root db_cpu_pct unchanged', v_num2, meta_n('DBCPU_PROBE_PCT'), 0.000001);
+            v_num := meta_n('CPU_COUNT');
+            SELECT COUNT(*) INTO v_n FROM capd_dbtime_daily
+              WHERE dbid = v_dbid AND con_dbid <> n_pdbc AND day_dt = d_probe
+                AND cpu_count = v_num;
+            chk_int('U2 PDB cpu_count 4: root and FIXPDB2 keep cpu_count 8', v_n, 2);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u2_pdbcage; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u2_pdbcage;
 
         DBMS_OUTPUT.PUT_LINE('=== FRA days on REDO_GB_DAY ===');
         SELECT fra_size_gb, fra_days_at_cur INTO v_num, v_num2
@@ -2341,6 +2772,51 @@ BEGIN
         chk_close('ASM_DG:+FRA cur_limit', v_num2, meta_n('ASM_FRA_LIMIT'), 0.000001);
         chk_str  ('ASM_DG:+FRA quality (constant -> FLAT)', v_str, 'FLAT');
         chk_true ('ASM_DG:+FRA days_to_limit IS NULL', v_n IS NULL);
+
+        -- The anchor on a weekly shape (ddl/35, header "Anchor"). +DATA reads
+        -- 200 + 5i GiB, 40 GiB lower once a week on the last day's weekday:
+        -- the last day is such a dip. Fit i = i_last - 89 .. i_last
+        -- (train_days 90). Of the last 7 days (shift_days) the dip is the
+        -- lowest, so the median value is day i_last - 4's (780 GiB), the
+        -- median day i_last - 3: anchor = 780 + 3 x slope. The last day's
+        -- 760 GiB would start every projection 35 GiB low.
+        SAVEPOINT u3b_anchor;
+        DECLARE
+            i_last  PLS_INTEGER := d_last - meta_d('BASE_DAY');
+            c_dip   CONSTANT NUMBER := 40;
+            sx NUMBER := 0; sy NUMBER := 0; sxx NUMBER := 0; sxy NUMBER := 0; k NUMBER := 0; y NUMBER;
+            e_slope NUMBER;
+            e_anc   NUMBER;
+        BEGIN
+            FOR i IN 0 .. i_last LOOP
+                IF MOD(i_last - i, 7) = 0 THEN
+                    UPDATE cap_fixture_asm_diskgroup SET free_mb = free_mb + c_dip * 1024
+                     WHERE dbid = v_dbid AND group_name = 'DATA' AND snap_id IN (2000 + 2 * i, 2001 + 2 * i);
+                END IF;
+            END LOOP;
+            FOR i IN i_last - 89 .. i_last LOOP
+                y  := 200 + 5 * i - CASE WHEN MOD(i_last - i, 7) = 0 THEN c_dip ELSE 0 END;
+                k  := k + 1; sx := sx + i; sy := sy + y; sxx := sxx + i * i; sxy := sxy + i * y;
+            END LOOP;
+            e_slope := (sxy - sx * sy / k) / (sxx - sx * sx / k);
+            e_anc   := 200 + 5 * (i_last - 4) + 3 * e_slope;
+            SELECT cur_val, pct_of_limit, slope_per_day, anchor_value, proj_30, days_to_limit
+              INTO v_num, v_num2, v_num3, v_a, v_b, v_n
+              FROM capf_series_forecast WHERE dbid = v_dbid AND series = 'ASM_DG:+DATA';
+            chk_close('anchor: +DATA cur_val = the dip day, 200 + 5 x 120 - 40 GiB', v_num, 200 + 5 * i_last - c_dip, 1e-9);
+            chk_close('anchor: +DATA pct_of_limit judges the last day (76)', v_num2,
+                      ROUND(100 * (200 + 5 * i_last - c_dip) / meta_n('ASM_DATA_LIMIT'), 1), 1e-9);
+            chk_close('anchor: +DATA slope = OLS over the weekly dips', v_num3, e_slope, 1e-9);
+            chk_close('anchor: +DATA anchor_value = 780 + 3 x slope', v_a, e_anc, 1e-9);
+            chk_close('anchor: +DATA proj_30 = anchor_value + 30 x slope', v_b, e_anc + 30 * e_slope, 1e-9);
+            chk_int  ('anchor: +DATA days_to_limit from the anchor (21, not 28 from the dip)', v_n,
+                      FLOOR((0.9 * meta_n('ASM_DATA_LIMIT') - e_anc) / e_slope));
+            chk_true ('anchor: the last day would have anchored 35 GiB low (got ' || ROUND(v_a - v_num, 3) || ')',
+                      v_a - v_num > 30 AND FLOOR((0.9 * meta_n('ASM_DATA_LIMIT') - v_num) / e_slope) <> v_n);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u3b_anchor; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u3b_anchor;
 
         DBMS_OUTPUT.PUT_LINE('=== TEMP / UNDO peaks ===');
         SELECT value, limit_value, unit INTO v_num, v_num2, v_str
@@ -2705,6 +3181,31 @@ BEGIN
             chk_true('pga_aggregate_limit 0: no cur_limit, no days_to_limit', v_num IS NULL AND v_num2 IS NULL);
             ROLLBACK TO SAVEPOINT m25_param;
 
+            -- The high-water mark just under and exactly at 90% of the 2 GiB
+            -- limit: the evidence shows 2 decimals cut, the grade reads the
+            -- exact percentage, and a suggestion is always above the limit.
+            UPDATE cap_fixture_pgastat SET value = 0.89996 * 2 * n_gib
+             WHERE stat_name = 'maximum PGA allocated' AND value = 1.9 * n_gib;
+            SELECT value, direction INTO v_num, v_str2
+              FROM capm_evidence WHERE dbid = v_dbid AND area = 'PGA_LIMIT' AND signal = 'PGA_HWM_PEAK_PCT';
+            chk_close('hwm at 89.996%: PGA_HWM_PEAK_PCT value 89.99 (cut, not rounded to 90)', v_num, 89.99, 0.000001);
+            chk_str  ('hwm at 89.996%: PGA_HWM_PEAK_PCT direction', v_str2, 'NEUTRAL');
+            verdict;
+            chk_str ('hwm at 89.996%: grade',  v_grade, 'OK');
+            chk_str ('hwm at 89.996%: reason', v_reason, 'PEAK_BELOW_LIMIT');
+            chk_true('hwm at 89.996%: suggested_bytes NULL', v_sug IS NULL);
+            UPDATE cap_fixture_pgastat SET value = 0.9 * 2 * n_gib
+             WHERE stat_name = 'maximum PGA allocated' AND value = 0.89996 * 2 * n_gib;
+            verdict;
+            chk_str('hwm at 90%: grade',  v_grade, 'UNDERSIZED');
+            chk_str('hwm at 90%: reason', v_reason, 'PEAK_NEAR_LIMIT');
+            chk_int('hwm at 90%: suggested_bytes 2049 MiB (CEIL gives 2048, the limit itself: one MiB above it)',
+                    v_sug, 2049 * n_mib);
+            SELECT headline INTO v_txt FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'PGA_LIMIT';
+            chk_true('hwm at 90%: headline (got ' || v_txt || ')',
+                     v_txt = 'PGA limit is undersized. Raise pga_aggregate_limit from 2 GiB to 2049 MiB.');
+            ROLLBACK TO SAVEPOINT m25_param;
+
             -- A repository target whose reader cannot read DBA_HIST_PGASTAT.
             DELETE FROM cap_fixture_pgastat;
             verdict;
@@ -2843,7 +3344,7 @@ BEGIN
         BEGIN UPDATE cap_config SET cfg_value = cfg_default WHERE cfg_name LIKE 'mem!_%' ESCAPE '!'; END;
         -- One CAPR_MEM_VERDICT row: its headline and whether it is actionable.
         PROCEDURE chk_h(p_label VARCHAR2, p_area VARCHAR2, p_act VARCHAR2, p_headline VARCHAR2) IS
-            l_head VARCHAR2(400);
+            l_head VARCHAR2(600);
             l_act  VARCHAR2(1);
         BEGIN
             SELECT headline, actionable INTO l_head, l_act
@@ -3095,17 +3596,23 @@ BEGIN
         chk_v('shipped', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', meta_n('MEM_PGA_SUGGEST_MIB'));
         chk_int('PGA_TARGET current_bytes 1 GiB', v_cur, n_gib);
         chk_str('PGA_TARGET suggested_param', v_param, 'pga_aggregate_target');
-        chk_str('PGA_TARGET exceeds_host_ram (4 GiB SGA + 1792 MiB within 80% of 16 GiB)', v_xram, 'N');
+        chk_str('PGA_TARGET exceeds_host_ram (4 GiB SGA + a 3584 MiB limit within 80% of 16 GiB)', v_xram, 'N');
         chk_true('PGA_TARGET exceeds_sga NULL (no SGA pool)', v_xsga IS NULL);
         chk_int('PGA_TARGET n_days', v_days, 30);
         chk_int('PGA_TARGET n_evidence', v_nev, 8);
         chk_int('PGA_TARGET n_pressure (advisor gain, advisor over-allocation, multi-pass, over-allocations)', v_npr, 4);
         chk_str('PGA_TARGET mem_mode', v_mode, 'ASMM');
-        chk_v('shipped', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', meta_n('MEM_CACHE_SLACK_MIB'));
+        SELECT limit_raise_bytes, exceeds_sga_max INTO v_num, v_c1
+          FROM capm_verdict WHERE dbid = v_dbid AND area = 'PGA_TARGET';
+        chk_int ('PGA_TARGET limit_raise_bytes = 2 x 1792 MiB, above the 2 GiB limit', v_num, 3584 * n_mib);
+        chk_true('PGA_TARGET exceeds_sga_max NULL (not an SGA row)', v_c1 IS NULL);
+        -- Under ASMM db_cache_size is a floor: the slack is reported, and
+        -- no size is suggested for it.
+        chk_v('shipped', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
         chk_int('BUFFER_CACHE current_bytes 2560 MiB', v_cur, 2560 * n_mib);
-        chk_str('BUFFER_CACHE suggested_param', v_param, 'db_cache_size');
+        chk_true('BUFFER_CACHE POOL_SLACK_ASMM names no parameter', v_param IS NULL);
         chk_true('BUFFER_CACHE exceeds_host_ram NULL (a pool row)', v_xram IS NULL);
-        chk_str('BUFFER_CACHE exceeds_sga (1536 MiB within the two pools'' 2560 + 1024)', v_xsga, 'N');
+        chk_true('BUFFER_CACHE exceeds_sga NULL without a suggestion', v_xsga IS NULL);
         chk_int('BUFFER_CACHE n_pressure', v_npr, 0);
         chk_v('shipped', 'SHARED_POOL', 'OK', 'ADVISOR_ONLY', NULL);
         chk_str('SHARED_POOL suggested_param', v_param, 'shared_pool_size');
@@ -3115,6 +3622,9 @@ BEGIN
         chk_int('SGA_TOTAL current_bytes 4 GiB', v_cur, 4 * n_gib);
         chk_str('SGA_TOTAL suggested_param', v_param, 'sga_target');
         chk_true('SGA_TOTAL exceeds_host_ram NULL without a suggestion', v_xram IS NULL);
+        SELECT COUNT(limit_raise_bytes), COUNT(exceeds_sga_max) INTO v_num, v_num2
+          FROM capm_verdict WHERE dbid = v_dbid AND area <> 'PGA_TARGET';
+        chk_true('limit_raise_bytes and exceeds_sga_max NULL on every other shipped row', v_num = 0 AND v_num2 = 0);
         chk_v('shipped', 'SGA_BALANCE', 'OK', 'STABLE', NULL);
         chk_int('SGA_BALANCE current_bytes = sga_target', v_cur, 4 * n_gib);
         chk_true('SGA_BALANCE names no parameter while stable', v_param IS NULL);
@@ -3157,10 +3667,13 @@ BEGIN
         chk_true('CAPR_MEM_VERDICT report order (got ' || v_txt || ')',
                  v_txt = 'SGA_TOTAL,BUFFER_CACHE,SHARED_POOL,SGA_BALANCE,PGA_TARGET,PGA_LIMIT');
         chk_h('shipped', 'SGA_TOTAL',    'N', 'SGA total needs no change.');
-        chk_h('shipped', 'BUFFER_CACHE', 'Y', 'Buffer cache is oversized. It could shrink from 2560 MiB to 1536 MiB.');
+        chk_h('shipped', 'BUFFER_CACHE', 'N', 'Buffer cache is oversized. Under ASMM its size parameter is a floor,'
+                                              || ' so lowering it frees nothing. A smaller SGA is the SGA total verdict''s call.');
         chk_h('shipped', 'SHARED_POOL',  'N', 'Shared pool needs no change.');
         chk_h('shipped', 'SGA_BALANCE',  'N', 'SGA balance needs no change.');
-        chk_h('shipped', 'PGA_TARGET',   'Y', 'PGA target is undersized. Raise pga_aggregate_target from 1 GiB to 1792 MiB.');
+        chk_h('shipped', 'PGA_TARGET',   'Y', 'PGA target is undersized. Raise pga_aggregate_target from 1 GiB to 1792 MiB.'
+                                              || ' pga_aggregate_limit defaults to the greater of 2 GB, twice the target and'
+                                              || ' 3 MB per process: if it is set explicitly, raise it to at least 3584 MiB.');
         chk_h('shipped', 'PGA_LIMIT',    'Y', 'PGA limit is undersized. Raise pga_aggregate_limit from 2 GiB to '
                                               || meta_n('PGA_SUGGEST_MIB') || ' MiB.');
         SELECT current_size, suggested_size, change_pct INTO v_str, v_txt, v_num
@@ -3168,6 +3681,10 @@ BEGIN
         chk_str  ('CAPR_MEM_VERDICT PGA_TARGET current_size (a whole GiB)', v_str, '1 GiB');
         chk_str  ('CAPR_MEM_VERDICT PGA_TARGET suggested_size (whole MiB)', v_txt, '1792 MiB');
         chk_close('CAPR_MEM_VERDICT PGA_TARGET change_pct', v_num, 75, 0.000001);
+        SELECT limit_raise_size, limit_raise_bytes INTO v_txt, v_num
+          FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'PGA_TARGET';
+        chk_true('CAPR_MEM_VERDICT PGA_TARGET limit_raise_size 3584 MiB',
+                 v_txt = '3584 MiB' AND v_num = 3584 * n_mib);
         SELECT suggested_size, change_pct INTO v_txt, v_num
           FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'SGA_BALANCE';
         chk_true('CAPR_MEM_VERDICT SGA_BALANCE: no suggested_size, no change_pct', v_txt IS NULL AND v_num IS NULL);
@@ -3235,13 +3752,17 @@ BEGIN
             chk_v('mem_max_step 1.6 (no size inside the cap ends the over-allocation: the largest)', 'PGA_TARGET',
                   'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1536);
             chk_e('mem_max_step 1.6', 'PGA_ADV_HIT_GAIN_PTS', meta_n('MEM_PGA_KNEE_GAIN'), 'PRESSURE');
-            chk_v('mem_max_step 1.6 (1536 MiB is outside the cap, 1792 is the smallest slack size)', 'BUFFER_CACHE',
-                  'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1792);
+            chk_v('mem_max_step 1.6', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            area('BUFFER_CACHE');
+            chk_int('mem_max_step 1.6: BUFFER_CACHE slack_bytes (1536 MiB is outside the cap, 1792 is the smallest slack size)',
+                    a_slack, 1792 * n_mib);
             reset_knobs;
 
             -- The shrink rule.
             knob('mem_shrink_dbtime_pct', 0.2);
-            chk_v('mem_shrink_dbtime_pct 0.2 (1792 MiB loses 0.3%)', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 2048);
+            chk_v('mem_shrink_dbtime_pct 0.2', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            area('BUFFER_CACHE');
+            chk_int('mem_shrink_dbtime_pct 0.2: BUFFER_CACHE slack_bytes (1792 MiB loses 0.3%)', a_slack, 2048 * n_mib);
             chk_e('mem_shrink_dbtime_pct 0.2', 'CACHE_ADV_SHRINK_LOSS_DBTIME_PCT', pct(60, 0.1, n_dbt), 'SLACK');
             knob('mem_shrink_dbtime_pct', 0.01);
             chk_v('mem_shrink_dbtime_pct 0.01 (every smaller size loses more)', 'BUFFER_CACHE', 'OK', 'SIZED_RIGHT', NULL);
@@ -3287,7 +3808,7 @@ BEGIN
             chk_str ('SHARED_POOL UNDERSIZED: exceeds_sga (1536 MiB within the two pools'' 3584)', v_xsga, 'N');
             chk_e('mem_symptom_dbtime_pct 0.03', 'SGA_POOLS_PRESSED', 1, 'NEUTRAL');
             chk_v('mem_symptom_dbtime_pct 0.03 (free buffer waits 0.02%)', 'BUFFER_CACHE',
-                  'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
+                  'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
             knob('mem_knee_pct', 70);
             chk_v('mem_knee_pct 70 (1280 MiB captures 1.1 of 1.5)', 'SHARED_POOL', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1280);
             knob('mem_knee_pct', 90);
@@ -3342,7 +3863,27 @@ BEGIN
             -- The host memory flag of PGA_TARGET.
             knob('mem_host_ram_pct', 30);
             chk_v('mem_host_ram_pct 30', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
-            chk_str('mem_host_ram_pct 30: PGA_TARGET exceeds_host_ram (4 GiB + 1792 MiB over 4.8 GiB)', v_xram, 'Y');
+            chk_str('mem_host_ram_pct 30: PGA_TARGET exceeds_host_ram (4 GiB + 3584 MiB over 4.8 GiB)', v_xram, 'Y');
+            -- 40% of 16 GiB is 6553.6 MiB: the SGA and the target (5888 MiB)
+            -- fit, the SGA and the limit the target needs (7680 MiB) do not.
+            knob('mem_host_ram_pct', 40);
+            chk_v('mem_host_ram_pct 40', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
+            chk_str('mem_host_ram_pct 40: PGA_TARGET exceeds_host_ram (4096 + 2 x 1792 MiB over 6553.6)', v_xram, 'Y');
+            chk_h('mem_host_ram_pct 40', 'PGA_TARGET', 'Y',
+                  'PGA target is undersized. Raise pga_aggregate_target from 1 GiB to 1792 MiB.'
+                  || ' pga_aggregate_limit defaults to the greater of 2 GB, twice the target and'
+                  || ' 3 MB per process: if it is set explicitly, raise it to at least 3584 MiB.'
+                  || ' With the rest of the instance that passes 40% of the host''s memory.');
+            reset_knobs;
+
+            -- UNDERSIZED needs mem_min_days sampled days (30 in the window).
+            knob('mem_min_days', 31);
+            chk_v('mem_min_days 31 (30 sampled days)', 'PGA_TARGET', 'OK', 'GROW_UNPROVEN', NULL);
+            chk_h('mem_min_days 31', 'PGA_TARGET', 'N', 'PGA target needs no change.');
+            chk_v('mem_min_days 31 (a peak at the limit grades on any number of days)', 'PGA_LIMIT',
+                  'UNDERSIZED', 'PEAK_NEAR_LIMIT', meta_n('PGA_SUGGEST_MIB'));
+            knob('mem_min_days', 30);
+            chk_v('mem_min_days 30', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
             reset_knobs;
 
             -- Every restart pulled into the window: 237 intervals over three
@@ -3408,6 +3949,53 @@ BEGIN
             chk_true('memory_target > 0: CAPR_MEM_VERDICT nothing actionable, six AMM sentences', v_n = 0 AND v_num = 6);
             ROLLBACK TO SAVEPOINT m25_mem;
 
+            -- A switched-off advisor: its rows of the latest snapshot are OFF
+            -- (STATISTICS_LEVEL BASIC or db_cache_advice OFF), or
+            -- pga_aggregate_target is 0.
+            UPDATE cap_fixture_cache_advice SET advice_status = 'OFF' WHERE snap_id = n_latest;
+            chk_v('cache advisor OFF', 'BUFFER_CACHE', 'INSUFFICIENT_EVIDENCE', 'ADVISOR_OFF', NULL);
+            SELECT advisor_off INTO v_c1 FROM capm_area WHERE dbid = v_dbid AND area = 'BUFFER_CACHE';
+            chk_str('cache advisor OFF: CAPM_AREA advisor_off', v_c1, 'Y');
+            SELECT reason_text, actionable INTO v_txt, v_c1
+              FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'BUFFER_CACHE';
+            chk_true('cache advisor OFF: the reason names db_cache_advice (got ' || v_txt || ')',
+                     INSTR(v_txt, 'db_cache_advice is ON') > 0);
+            chk_str ('cache advisor OFF: not actionable', v_c1, 'N');
+            chk_v('cache advisor OFF (the PGA advisor is on)', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
+            ROLLBACK TO SAVEPOINT m25_mem;
+            UPDATE cap_fixture_pga_advice SET advice_status = 'OFF' WHERE snap_id = n_latest;
+            chk_v('PGA advisor OFF', 'PGA_TARGET', 'INSUFFICIENT_EVIDENCE', 'ADVISOR_OFF', NULL);
+            chk_v('PGA advisor OFF (the cache advisor is on)', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            ROLLBACK TO SAVEPOINT m25_mem;
+            UPDATE cap_fixture_parameter SET value_num = 0
+             WHERE parameter_name = 'pga_aggregate_target' AND snap_id = n_latest;
+            chk_v('pga_aggregate_target 0', 'PGA_TARGET', 'INSUFFICIENT_EVIDENCE', 'ADVISOR_OFF', NULL);
+            SELECT reason_text INTO v_txt FROM capr_mem_verdict WHERE dbid = v_dbid AND area = 'PGA_TARGET';
+            chk_true('pga_aggregate_target 0: the reason names it (got ' || v_txt || ')',
+                     INSTR(v_txt, 'pga_aggregate_target is above 0') > 0);
+            ROLLBACK TO SAVEPOINT m25_mem;
+            UPDATE cap_fixture_cache_advice SET advice_status = 'OFF' WHERE snap_id = n_latest;
+            UPDATE cap_fixture_parameter SET value_num = 4294967296
+             WHERE parameter_name = 'memory_target' AND snap_id = n_latest;
+            chk_v('cache advisor OFF under AMM (AMM first)', 'BUFFER_CACHE', 'INSUFFICIENT_EVIDENCE', 'AMM', NULL);
+            ROLLBACK TO SAVEPOINT m25_mem;
+
+            -- pga_aggregate_limit 4 GiB: twice the suggested 1792 MiB fits,
+            -- no note, and the host check counts the target.
+            UPDATE cap_fixture_parameter SET value_num = 4 * n_gib
+             WHERE parameter_name = 'pga_aggregate_limit' AND snap_id = n_latest;
+            chk_v('pga_aggregate_limit 4 GiB', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
+            SELECT limit_raise_bytes INTO v_num FROM capm_verdict WHERE dbid = v_dbid AND area = 'PGA_TARGET';
+            chk_true('pga_aggregate_limit 4 GiB: limit_raise_bytes NULL (3584 MiB fits)', v_num IS NULL);
+            chk_h('pga_aggregate_limit 4 GiB', 'PGA_TARGET', 'Y',
+                  'PGA target is undersized. Raise pga_aggregate_target from 1 GiB to 1792 MiB.');
+            knob('mem_host_ram_pct', 40);
+            chk_v('pga_aggregate_limit 4 GiB, mem_host_ram_pct 40', 'PGA_TARGET', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
+            chk_str('pga_aggregate_limit 4 GiB, mem_host_ram_pct 40: exceeds_host_ram (4096 + 1792 MiB within 6553.6)',
+                    v_xram, 'N');
+            reset_knobs;
+            ROLLBACK TO SAVEPOINT m25_mem;
+
             UPDATE cap_fixture_parameter SET value_num = 0
              WHERE parameter_name = 'sga_target' AND snap_id = n_latest;
             chk_v('sga_target 0', 'SGA_TOTAL',    'INSUFFICIENT_EVIDENCE', 'MANUAL_SIZING', NULL);
@@ -3415,6 +4003,8 @@ BEGIN
             chk_v('sga_target 0', 'SGA_BALANCE',  'INSUFFICIENT_EVIDENCE', 'MANUAL_SIZING', NULL);
             chk_v('sga_target 0 (graded from its own advisor)', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
             chk_true('sga_target 0: BUFFER_CACHE exceeds_sga NULL (no sga_target to fit in)', v_xsga IS NULL);
+            chk_str('sga_target 0: BUFFER_CACHE names db_cache_size (a size, not a floor)', v_param, 'db_cache_size');
+            chk_h('sga_target 0', 'BUFFER_CACHE', 'Y', 'Buffer cache is oversized. It could shrink from 2560 MiB to 1536 MiB.');
             chk_v('sga_target 0 (graded from its own advisor)', 'SHARED_POOL',  'OK', 'ADVISOR_ONLY', NULL);
             chk_v('sga_target 0', 'PGA_TARGET',   'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1792);
             ROLLBACK TO SAVEPOINT m25_mem;
@@ -3487,9 +4077,31 @@ BEGIN
             chk_close('cache advisor reset: dbtime_sec = the DB time of the 59 intervals', v_num3, v_exp, 0.000001);
             chk_e('cache advisor reset', 'CACHE_ADV_SHRINK_LOSS_DBTIME_PCT', pct(59, 0.45, v_exp), 'SLACK');
             chk_e('cache advisor reset', 'CACHE_ADV_GAIN_DBTIME_PCT', pct(59, 0.2, v_exp), 'NEUTRAL');
-            chk_v('cache advisor reset', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
+            chk_v('cache advisor reset', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            chk_int('cache advisor reset: BUFFER_CACHE slack_bytes', a_slack, 1536 * n_mib);
             area('SHARED_POOL');
             chk_int('cache advisor reset: the shared pool advisor keeps its 720 hours', a_cover, 720);
+            ROLLBACK TO SAVEPOINT m25_mem;
+
+            -- The cache is resized at day 105 06:00 (snapshot 2210) and the
+            -- advisor keeps counting. That interval's increments are dropped:
+            -- the figures of the reset above.
+            UPDATE cap_fixture_mem_comp
+               SET oper_count = 1, last_oper_type = 'GROW', last_oper_mode = 'DEFERRED'
+             WHERE component = 'DEFAULT buffer cache' AND snap_id >= 2210;
+            v_exp := n_dbt - dbt(2209, 2210);
+            area('BUFFER_CACHE');
+            chk_int('cache resized: cover_hours = 59 intervals x 12 h', a_cover, 708);
+            chk_int('cache resized: n_days', a_days, 30);
+            SELECT n_intervals, est_cost, cur_cost, dbtime_sec INTO v_n, v_num, v_num2, v_num3
+              FROM capm_advice WHERE dbid = v_dbid AND area = 'BUFFER_CACHE' AND size_bytes = 1536 * n_mib;
+            chk_int  ('cache resized: n_intervals', v_n, 59);
+            chk_close('cache resized: est_cost = 59 x 2.45 u', v_num, 59 * 2.45 * n_u, 0.000001);
+            chk_close('cache resized: cur_cost = 59 x 2 u', v_num2, 59 * 2 * n_u, 0.000001);
+            chk_close('cache resized: dbtime_sec = the DB time of the 59 intervals', v_num3, v_exp, 0.000001);
+            chk_e('cache resized', 'CACHE_ADV_SHRINK_LOSS_DBTIME_PCT', pct(59, 0.45, v_exp), 'SLACK');
+            area('SHARED_POOL');
+            chk_int('cache resized: the shared pool advisor keeps its 720 hours', a_cover, 720);
             ROLLBACK TO SAVEPOINT m25_mem;
 
             -- A snapshot without buffer cache advisor rows (day 115 18:00,
@@ -3511,7 +4123,9 @@ BEGIN
             chk_close('advisor gap: cache 1536 MiB gain -0.45 u in percent of DB time, as without the gap',
                       n_aux, -pct(60, 0.45, n_dbt), 0.000001);
             chk_e('advisor gap', 'CACHE_ADV_SHRINK_LOSS_DBTIME_PCT', pct(60, 0.45, n_dbt), 'SLACK');
-            chk_v('advisor gap', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
+            chk_v('advisor gap', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+            area('BUFFER_CACHE');
+            chk_int('advisor gap: BUFFER_CACHE slack_bytes', a_slack, 1536 * n_mib);
             ROLLBACK TO SAVEPOINT m25_mem;
 
             -- The same gap on the last snapshot before the window (day 90
@@ -3622,7 +4236,7 @@ BEGIN
                    cache_max_bytes, cache_bytes, shpool_min_bytes, shpool_bytes
               INTO v_num, v_num2, v_num3, v_r2, n_aux, v_str, v_cur, v_sug, v_exp, a_cur
               FROM capm_sga_balance WHERE dbid = v_dbid AND instance_number = 1;
-            chk_int  ('one-way shift: n_ops = 3 moves x 2 pools', v_num, 6);
+            chk_int  ('one-way shift: n_ops = 3 moves, each counted once', v_num, 3);
             chk_int  ('one-way shift: n_reversals', v_num2, 0);
             chk_int  ('one-way shift: shpool_forced_grows', v_num3, 0);
             chk_int  ('one-way shift: shift_bytes = cache_max_bytes - cache_bytes', v_r2, 768 * n_mib);
@@ -3639,7 +4253,7 @@ BEGIN
                              || ' shared pool grew from its window low of 1.00 GiB to 1.75 GiB, a shift of 18.75%'
                              || ' of sga_target (threshold 10%).');
             chk_e('one-way shift', 'SGA_RESIZE_REVERSALS', 0, 'NEUTRAL');
-            chk_e('one-way shift', 'SGA_RESIZE_OPS_DAY', 6 / 30, 'NEUTRAL');
+            chk_e('one-way shift', 'SGA_RESIZE_OPS_DAY', 3 / 30, 'NEUTRAL');
             chk_v('one-way shift', 'SGA_BALANCE', 'DRIFTING', 'ONE_WAY_SHIFT', NULL);
             chk_true('one-way shift: SGA_BALANCE names no parameter', v_param IS NULL);
             chk_h('one-way shift', 'SGA_BALANCE', 'Y', 'SGA balance is drifting.');
@@ -3668,6 +4282,19 @@ BEGIN
             knob('mem_shift_pct', 19);
             chk_e('one-way shift, mem_shift_pct 19', 'SGA_POOL_SHIFT_PCT', 18.75, 'NEUTRAL');
             chk_v('one-way shift, mem_shift_pct 19', 'SGA_BALANCE', 'OK', 'STABLE', NULL);
+            knob('mem_shift_pct', 10);
+            -- The same moves made by the DBA (MANUAL): no resize activity,
+            -- the shift stays.
+            UPDATE cap_fixture_mem_comp SET last_oper_mode = 'MANUAL'
+             WHERE component IN ('shared pool', 'DEFAULT buffer cache') AND snap_id >= 2200;
+            SELECT n_ops, n_reversals, cache_grows, shift_pct INTO v_num, v_num2, v_num3, n_aux
+              FROM capm_sga_balance WHERE dbid = v_dbid AND instance_number = 1;
+            chk_true('one-way shift, MANUAL: no operation, reversal or cache grow counted',
+                     v_num = 0 AND v_num2 = 0 AND v_num3 = 0);
+            chk_close('one-way shift, MANUAL: shift_pct stays 18.75', n_aux, 18.75, 0.000001);
+            chk_e('one-way shift, MANUAL', 'SGA_RESIZE_OPS_DAY', 0, 'NEUTRAL');
+            chk_v('one-way shift, MANUAL', 'SGA_BALANCE', 'DRIFTING', 'ONE_WAY_SHIFT', NULL);
+            reset_knobs;
             ROLLBACK TO SAVEPOINT m25_mem;
 
             -- The shared pool is the one squeezed: it loses 512 MiB to the
@@ -3705,20 +4332,23 @@ BEGIN
             SELECT n_ops, n_reversals, shift_bytes, shift_pool, floor_bytes
               INTO v_num, v_num2, v_num3, v_str, v_exp
               FROM capm_sga_balance WHERE dbid = v_dbid AND instance_number = 1;
-            chk_int('drifting oscillation: n_ops = 8 intervals x 2 pools', v_num, 16);
-            chk_int('drifting oscillation: n_reversals = 7 turns a pool', v_num2, 14);
+            chk_int('drifting oscillation: n_ops = 8 intervals, a move counted once', v_num, 8);
+            chk_int('drifting oscillation: n_reversals = 7 turns, the two pools'' mirror images counted once', v_num2, 7);
             chk_int('drifting oscillation: shift_bytes (the cache lost 512 MiB, the shared pool is 128 under its peak)',
                     v_num3, 512 * n_mib);
             chk_str('drifting oscillation: shift_pool', v_str, 'DEFAULT buffer cache');
             chk_e('drifting oscillation', 'SGA_POOL_SHIFT_PCT', 12.5, 'PRESSURE');
-            chk_e('drifting oscillation', 'SGA_RESIZE_REVERSALS', 14, 'PRESSURE');
+            chk_e('drifting oscillation', 'SGA_RESIZE_REVERSALS', 7, 'PRESSURE');
             chk_v('drifting oscillation (churn wins by rule order)', 'SGA_BALANCE', 'THRASHING', 'RESIZE_CHURN', 1664);
             chk_str('drifting oscillation: SGA_BALANCE suggested_param', v_param, 'shared_pool_size');
             chk_int('drifting oscillation: SGA_BALANCE n_pressure (reversals and shift)', v_npr, 2);
-            knob('mem_resize_reversals', 15);
-            chk_v('drifting oscillation, mem_resize_reversals 15 (no churn left, the shift stays)', 'SGA_BALANCE',
+            knob('mem_resize_reversals', 7);
+            chk_v('drifting oscillation, mem_resize_reversals 7 (at the knob)', 'SGA_BALANCE',
+                  'THRASHING', 'RESIZE_CHURN', 1664);
+            knob('mem_resize_reversals', 8);
+            chk_v('drifting oscillation, mem_resize_reversals 8 (no churn left, the shift stays)', 'SGA_BALANCE',
                   'DRIFTING', 'ONE_WAY_SHIFT', NULL);
-            chk_true('drifting oscillation, mem_resize_reversals 15: SGA_BALANCE names no parameter', v_param IS NULL);
+            chk_true('drifting oscillation, mem_resize_reversals 8: SGA_BALANCE names no parameter', v_param IS NULL);
             ROLLBACK TO SAVEPOINT m25_mem;
 
             -- A thin advisor falls back. The shared pool has just been resized
@@ -3861,9 +4491,10 @@ BEGIN
                    shpool_max_bytes, floor_bytes, floor_param, shpool_forced_at
               INTO v_num, v_num2, v_num3, v_r2, n_aux, v_cur, v_sug, v_exp, v_param, v_d
               FROM capm_sga_balance WHERE dbid = v_dbid AND instance_number = 1;
-            chk_int  ('oscillation: n_ops = 24 intervals x 2 pools + 1', v_num, 49);
-            chk_close('oscillation: ops_per_day = 49 / 30', v_num2, 49 / 30, 0.000001);
-            chk_int  ('oscillation: n_reversals = 15 turns a pool + the operation without a net change', v_num3, 31);
+            chk_int  ('oscillation: n_ops = 24 moves counted once + 1', v_num, 25);
+            chk_close('oscillation: ops_per_day = 25 / 30', v_num2, 25 / 30, 0.000001);
+            chk_int  ('oscillation: n_reversals = the shared pool''s 15 turns + its operation without a net change',
+                      v_num3, 16);
             chk_int  ('oscillation: cache_grows (the give-backs)', v_r2, 8);
             chk_int  ('oscillation: shpool_forced_grows', n_aux, 16);
             chk_int  ('oscillation: sga_forced_grows', v_cur, 16);
@@ -3872,8 +4503,8 @@ BEGIN
             chk_str  ('oscillation: floor_param', v_param, 'shared_pool_size');
             chk_true ('oscillation: shpool_forced_at = day 111 06:00, the last forced grow',
                       v_d = d_base + 111 + 6/24);
-            chk_e('oscillation', 'SGA_RESIZE_REVERSALS', 31, 'PRESSURE');
-            chk_e('oscillation', 'SGA_RESIZE_OPS_DAY', 49 / 30, 'NEUTRAL');
+            chk_e('oscillation', 'SGA_RESIZE_REVERSALS', 16, 'PRESSURE');
+            chk_e('oscillation', 'SGA_RESIZE_OPS_DAY', 25 / 30, 'NEUTRAL');
             chk_v('oscillation', 'SGA_BALANCE', 'THRASHING', 'RESIZE_CHURN', 1152);
             chk_str('oscillation: SGA_BALANCE suggested_param names the pool to floor', v_param, 'shared_pool_size');
             chk_h('oscillation', 'SGA_BALANCE', 'Y', 'SGA balance is thrashing. Set shared_pool_size to at least 1152 MiB.');
@@ -3893,11 +4524,18 @@ BEGIN
             chk_true('oscillation: SGA_BALANCE exceeds_host_ram NULL', v_xram IS NULL);
             chk_e('oscillation', 'SHPOOL_FORCED_GROWS', 16, 'PRESSURE');
             chk_true('oscillation: SHPOOL_FORCED_GROWS observed_at = the last forced grow', e_at = d_base + 111 + 6/24);
-            chk_e('oscillation', 'CACHE_GROWS', 8, 'PRESSURE');
+            -- A cache that ASMM grew is context, not pressure.
+            chk_e('oscillation', 'CACHE_GROWS', 8, 'NEUTRAL');
+            chk_str('oscillation: CACHE_GROWS kind', e_kind, 'CONTEXT');
             chk_e('oscillation', 'SGA_FORCED_GROWS', 16, 'PRESSURE');
-            chk_e('oscillation', 'SGA_POOLS_PRESSED', 2, 'PRESSURE');
+            chk_e('oscillation (the shared pool alone is pressed)', 'SGA_POOLS_PRESSED', 1, 'NEUTRAL');
             chk_v('oscillation (advisor gain and forced grows)', 'SHARED_POOL', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 1536);
-            chk_v('oscillation (the cache was grown: not oversized)', 'BUFFER_CACHE', 'OK', 'SYMPTOM_ONLY', NULL);
+            -- The 24 intervals that resized the cache leave its advisor: 36
+            -- intervals on 18 days, under mem_shrink_min_days 21.
+            area('BUFFER_CACHE');
+            chk_int('oscillation: BUFFER_CACHE cover_hours = 36 intervals x 12 h', a_cover, 432);
+            chk_int('oscillation: BUFFER_CACHE n_days', a_days, 18);
+            chk_v('oscillation (cache advisor slack on 18 days)', 'BUFFER_CACHE', 'OK', 'SHRINK_UNPROVEN', NULL);
             chk_v('oscillation (symptoms, advisor gain 0.3% under the knob)', 'SGA_TOTAL', 'OK', 'SYMPTOM_ONLY', NULL);
             knob('mem_gain_dbtime_pct', 0.25);
             chk_v('oscillation, mem_gain_dbtime_pct 0.25', 'SGA_TOTAL', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM',
@@ -3906,19 +4544,34 @@ BEGIN
             knob('mem_host_ram_pct', 40);
             chk_v('oscillation, mem_host_ram_pct 40', 'SGA_TOTAL', 'UNDERSIZED', 'ADVISOR_AND_SYMPTOM', 6144);
             chk_str('SGA_TOTAL UNDERSIZED: exceeds_host_ram (7 GiB over 6.4 GiB)', v_xram, 'Y');
+            SELECT exceeds_sga_max INTO v_c1 FROM capm_verdict WHERE dbid = v_dbid AND area = 'SGA_TOTAL';
+            chk_str('SGA_TOTAL UNDERSIZED: exceeds_sga_max (6 GiB over sga_max_size 4 GiB)', v_c1, 'Y');
             chk_h('oscillation, mem_host_ram_pct 40', 'SGA_TOTAL', 'Y',
                   'SGA total is undersized. Raise sga_target from 4 GiB to 6 GiB.'
-                  || ' With the rest of the instance that passes 40% of the host''s memory.');
-            knob('mem_resize_reversals', 32);
-            chk_v('oscillation, mem_resize_reversals 32 (1.63 operations a day under 10)', 'SGA_BALANCE', 'OK', 'STABLE', NULL);
-            knob('mem_resize_ops_day', 1.5);
-            chk_e('oscillation, mem_resize_ops_day 1.5', 'SGA_RESIZE_OPS_DAY', 49 / 30, 'PRESSURE');
-            chk_v('oscillation, mem_resize_ops_day 1.5', 'SGA_BALANCE', 'THRASHING', 'RESIZE_CHURN', 1152);
+                  || ' With the rest of the instance that passes 40% of the host''s memory.'
+                  || ' That is above sga_max_size: raise it as well, which takes a restart.');
+            UPDATE cap_fixture_parameter SET value_num = 8 * n_gib
+             WHERE parameter_name = 'sga_max_size' AND snap_id = n_latest;
+            SELECT exceeds_sga_max INTO v_c1 FROM capm_verdict WHERE dbid = v_dbid AND area = 'SGA_TOTAL';
+            chk_str('SGA_TOTAL UNDERSIZED, sga_max_size 8 GiB: exceeds_sga_max', v_c1, 'N');
+            UPDATE cap_fixture_parameter SET value_num = 4 * n_gib
+             WHERE parameter_name = 'sga_max_size' AND snap_id = n_latest;
+            knob('mem_resize_reversals', 17);
+            chk_v('oscillation, mem_resize_reversals 17 (0.83 operations a day under 10)', 'SGA_BALANCE', 'OK', 'STABLE', NULL);
+            knob('mem_resize_ops_day', 0.8);
+            chk_e('oscillation, mem_resize_ops_day 0.8', 'SGA_RESIZE_OPS_DAY', 25 / 30, 'PRESSURE');
+            chk_v('oscillation, mem_resize_ops_day 0.8', 'SGA_BALANCE', 'THRASHING', 'RESIZE_CHURN', 1152);
+            -- The cache's moves made by the DBA: no longer counted as grows.
+            UPDATE cap_fixture_mem_comp SET last_oper_mode = 'MANUAL'
+             WHERE component = 'DEFAULT buffer cache' AND snap_id >= 2200;
+            chk_e('oscillation, the cache resized by hand', 'CACHE_GROWS', 0, 'NEUTRAL');
         EXCEPTION
             WHEN OTHERS THEN ROLLBACK TO SAVEPOINT m25_mem; RAISE;
         END;
         ROLLBACK TO SAVEPOINT m25_mem;
-        chk_v('after the rollback', 'BUFFER_CACHE', 'OVERSIZED', 'SHRINK_COSTS_LITTLE', 1536);
+        chk_v('after the rollback', 'BUFFER_CACHE', 'OVERSIZED', 'POOL_SLACK_ASMM', NULL);
+        area('BUFFER_CACHE');
+        chk_int('after the rollback: BUFFER_CACHE slack_bytes', a_slack, 1536 * n_mib);
         chk_v('after the rollback', 'SGA_BALANCE',  'OK', 'STABLE', NULL);
         SELECT COUNT(*) INTO v_n FROM cap_config WHERE cfg_name LIKE 'mem!_%' ESCAPE '!' AND cfg_value <> cfg_default;
         chk_int('every mem_ knob back at its default', v_n, 0);
@@ -4032,6 +4685,31 @@ BEGIN
         chk_int('knob shift_min_pct', v_num, 15);
         SELECT cfg_value INTO v_num FROM cap_config WHERE cfg_name = 'cpu_gap_hours';
         chk_int('knob cpu_gap_hours', v_num, 12);
+        -- U2: CAP_CFG_CHECK rules for the knobs that decide which intervals
+        -- count: cpu_gap_hours >= 1.5, whole peak hours 0 <= from < to <= 24.
+        SAVEPOINT u2_cfg;
+        BEGIN
+            SELECT COUNT(*) INTO v_n FROM cap_cfg_check
+              WHERE knob IN ('cpu_gap_hours', 'peak_hour_from', 'peak_hour_to') AND status = 'OK';
+            chk_int('U2 CAP_CFG_CHECK cpu_gap_hours / peak hours OK by default', v_n, 3);
+            knob('cpu_gap_hours', 1);
+            knob('peak_hour_from', 18);
+            SELECT COUNT(*) INTO v_n FROM cap_cfg_check
+              WHERE knob IN ('cpu_gap_hours', 'peak_hour_from', 'peak_hour_to') AND status = 'BAD';
+            chk_int('U2 CAP_CFG_CHECK cpu_gap_hours 1, peak 18..18: all three BAD', v_n, 3);
+            knob('cpu_gap_hours', 1.5);
+            knob('peak_hour_from', 0);
+            knob('peak_hour_to', 24);
+            SELECT COUNT(*) INTO v_n FROM cap_cfg_check
+              WHERE knob IN ('cpu_gap_hours', 'peak_hour_from', 'peak_hour_to') AND status = 'OK';
+            chk_int('U2 CAP_CFG_CHECK cpu_gap_hours 1.5, peak 0..24: OK', v_n, 3);
+            knob('peak_hour_to', 18.5);
+            SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'peak_hour_to';
+            chk_str('U2 CAP_CFG_CHECK peak_hour_to 18.5 BAD (whole hours)', v_str, 'BAD');
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u2_cfg; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u2_cfg;
 
         -- One row per (container, metric): root has BUSY_PCT / BUSY_P95 /
         -- DB_CPU_PCT, FIXPDB1 and FIXPDB2 (time-model only) DB_CPU_PCT alone.
@@ -4512,7 +5190,7 @@ BEGIN
           FROM capr_anomalies
           WHERE anomaly_kind = 'TBSPC_GROWTH' AND series = 'FIX_SPIKE' AND obs_day = d_spike
             AND baseline_mode = 'TRAILING';
-        chk_close('CAPR_ANOMALIES SPIKE pct_vs_expected', v_num,  100 * 2147483648 / meta_n('SPIKE_RATE'), 0.000001);
+        chk_true('CAPR_ANOMALIES SPIKE pct_vs_expected NULL (median below the floor)', v_num IS NULL);
         chk_close('CAPR_ANOMALIES SPIKE pct_vs_avg',      v_num2, 100 * 2147483648 / meta_n('SPIKE_RATE'), 0.000001);
         SELECT a.pct_vs_expected, 100 * s.shift_pct / s.base_med INTO v_num, v_num2
           FROM capr_anomalies a JOIN capa_cpu_shift s
@@ -4853,8 +5531,8 @@ BEGIN
         chk_int('TBSPC_ANOM alerts (the spike + the FIX_GAP burst episode; the purge predates the window)', v_n, 2);
         SELECT COUNT(*) INTO v_n FROM cap_fixture_alerts_snap
           WHERE kind = 'SERIES_ANOM' AND series_key = 'DB_SIZE_GB' AND day_dt = d_spike
-            AND severity = 'WARN' AND baseline_mode = 'TRAILING';
-        chk_int('SERIES_ANOM WARN for DB_SIZE_GB on the spike day', v_n, 1);
+            AND severity = 'WARN' AND baseline_mode = 'SAME_DOW';
+        chk_int('SERIES_ANOM WARN for DB_SIZE_GB on the spike day (SAME_DOW: alert_modes_series 2)', v_n, 1);
         SELECT COUNT(*) INTO v_n FROM cap_fixture_alerts_snap WHERE kind = 'SERIES_ANOM';
         chk_int('SERIES_ANOM alerts in total', v_n, 1);
         SELECT value, threshold INTO v_num, v_num2 FROM cap_fixture_alerts_snap
@@ -5018,8 +5696,8 @@ BEGIN
         SELECT COUNT(*) INTO v_n FROM cap_cfg
           WHERE cpu_min_mad_pct_hour = 5 AND hour_gap_ratio = 1.5 AND series_floor_count = 10
             AND series_floor_gib = 0.5 AND alert_modes_tbspc = 1 AND alert_modes_cpu = 2
-            AND alert_modes_series = 1;
-        chk_int('CAP_CFG new M15 knobs at their shipped values', v_n, 1);
+            AND alert_modes_series = 2 AND anom_warn_min_days = 2 AND anom_warn_z_factor = 2;
+        chk_int('CAP_CFG new M15 knobs at their shipped values (alert_modes_series 2, anom_warn_* 2)', v_n, 1);
     EXCEPTION
         WHEN OTHERS THEN
             fail('M15 anomaly-modes block raised ' || SQLERRM);
@@ -5028,13 +5706,14 @@ BEGIN
     -- Alert volume: CAPR_ANOM_VOLUME (the noise facts per series and mode)
     -- and CAPR_ALERT_VOLUME (CAPR_ALERTS counted per state_key). With the
     -- shipped knobs the 14-day window (days 107..120) holds five anomaly
-    -- alerts, every series scored on all 14 days:
+    -- alerts. The CPU series are scored on all 14 days; a tablespace's and
+    -- DB_SIZE_GB's growth on 13, because the newest day (120) is not scored:
     --   FIX_SPIKE   TRAILING  the +2 GiB day 110               1 day
     --   FIX_GAP     TRAILING  the +256 MiB burst 115..117      3 days, 1 episode
     --   BUSY_PCT    SAME_DOW  the injected Tuesday, 70 vs 40   1 day
     --   DB_CPU_PCT  SAME_DOW  FIXPDB1's +18 points, 114..120   7 days, 1 episode
-    --   DB_SIZE_GB  TRAILING  the spike day's growth           1 day
-    -- So 1 of 14 days is 7.1% (below noise_flag_pct 10), 3 of 14 and 7 of 14
+    --   DB_SIZE_GB  SAME_DOW  the spike day's growth           1 day
+    -- So 1 of 13 or 14 days is below noise_flag_pct 10, 3 of 13 and 7 of 14
     -- are noisy, and no series reaches noise_episodes 3.
     DECLARE
         d_last   DATE   := meta_d('LAST_DAY');
@@ -5045,6 +5724,7 @@ BEGIN
         c_day    CONSTANT PLS_INTEGER := 112;         -- the day the unit spikes land on
         n_k      NUMBER;
         n_dbsz   NUMBER;
+        n_dw     NUMBER;
         v_rows   PLS_INTEGER := 0;
         v_seen   PLS_INTEGER := 0;
         v_a      NUMBER;
@@ -5077,12 +5757,14 @@ BEGIN
                      p_mknob = e_mknob AND p_bit = e_bit AND p_noisy = e_noisy);
         END;
     BEGIN
-        SELECT mad_k INTO n_k FROM cap_cfg;
-        -- DB_SIZE_GB is scored on its growth rate: the spike day's against
-        -- the median of the scored days in its 28-day window, re-derived here
-        -- from the daily series.
+        SELECT mad_k, dow_weeks INTO n_k, n_dw FROM cap_cfg;
+        -- DB_SIZE_GB is scored on its growth rate, under the shipped
+        -- alert_modes_series 2 (SAME_DOW): the spike day's against the
+        -- median of the same weekday 1..dow_weeks (8) weeks back,
+        -- re-derived here from the daily series.
         SELECT MAX(CASE WHEN day_dt = d_spike THEN rate END)
-               - MEDIAN(CASE WHEN day_dt < d_spike AND day_dt >= d_spike - 28 AND gap_flag = 'N' THEN rate END)
+               - MEDIAN(CASE WHEN day_dt < d_spike AND day_dt >= d_spike - 7 * n_dw
+                              AND MOD(d_spike - day_dt, 7) = 0 AND gap_flag = 'N' THEN rate END)
           INTO n_dbsz
           FROM (SELECT day_dt, gap_flag,
                        (value - LAG(value) OVER (PARTITION BY dbid, con_dbid ORDER BY day_dt)) / day_gap AS rate
@@ -5099,12 +5781,12 @@ BEGIN
                 v_seen := v_seen + 1;
                 chk_vol('FIX_SPIKE TRAILING', r.scored_days, r.flagged_days, r.episodes, r.max_dev, r.floor_knob,
                         r.floor_value, r.suggested_floor, r.mode_knob, r.mode_bit, r.noisy,
-                        14, 1, 1, 2147483648, 1, 'abs_floor_bytes', 104857600, 2147483648, 'alert_modes_tbspc', 1, 'N');
+                        13, 1, 1, 2147483648, 1, 'abs_floor_bytes', 104857600, 2147483648, 'alert_modes_tbspc', 1, 'N');
             ELSIF r.alert_kind = 'TBSPC_ANOM' AND r.series = 'FIX_GAP' AND r.con_dbid = v_dbid THEN
                 v_seen := v_seen + 1;
                 chk_vol('FIX_GAP TRAILING', r.scored_days, r.flagged_days, r.episodes, r.max_dev, r.floor_knob,
                         r.floor_value, r.suggested_floor, r.mode_knob, r.mode_bit, r.noisy,
-                        14, meta_n('BURST_DAYS'), 1, c_burst, 1, 'abs_floor_bytes', 104857600, c_burst,
+                        13, meta_n('BURST_DAYS'), 1, c_burst, 1, 'abs_floor_bytes', 104857600, c_burst,
                         'alert_modes_tbspc', 1, 'Y');
             ELSIF r.alert_kind = 'CPU_ANOM' AND r.series = 'BUSY_PCT' AND r.con_dbid = v_dbid THEN
                 v_seen := v_seen + 1;
@@ -5118,9 +5800,9 @@ BEGIN
                         14, 7, 1, 18, n_k, 'cpu_min_mad_pct', 3, 6, 'alert_modes_cpu', 2, 'Y');
             ELSIF r.alert_kind = 'SERIES_ANOM' AND r.series = 'DB_SIZE_GB' AND r.con_dbid = v_dbid THEN
                 v_seen := v_seen + 1;
-                chk_vol('DB_SIZE_GB TRAILING', r.scored_days, r.flagged_days, r.episodes, r.max_dev, r.floor_knob,
+                chk_vol('DB_SIZE_GB SAME_DOW', r.scored_days, r.flagged_days, r.episodes, r.max_dev, r.floor_knob,
                         r.floor_value, r.suggested_floor, r.mode_knob, r.mode_bit, r.noisy,
-                        14, 1, 1, n_dbsz, 1, 'series_floor_gib', 0.5, CEIL(n_dbsz * 100) / 100, 'alert_modes_series', 1, 'N');
+                        13, 1, 1, n_dbsz, 1, 'series_floor_gib', 0.5, CEIL(n_dbsz * 100) / 100, 'alert_modes_series', 2, 'N');
                 chk_true('DB_SIZE_GB max_dev: the 2 GiB step and no more than one day of growth swing (got '
                          || r.max_dev || ')', r.max_dev >= 2 AND r.max_dev < 2.1);
             END IF;
@@ -5239,10 +5921,11 @@ BEGIN
 
             -- ---- U22 begin: noise_min_days ---------------------------------
             -- The share rule (noise_flag_pct) needs noise_min_days scored
-            -- days. Shipped 7, and every fixture series is scored on all 14
-            -- days of the window, so the two noisy series above stand. At
-            -- 15 no series has the days and none reaches noise_episodes 3;
-            -- at 14 both are back. The episode rule needs no days.
+            -- days. Shipped 7. The CPU series are scored on all 14 days of
+            -- the window, a tablespace on 13 (the newest day is not scored),
+            -- so the two noisy series above stand. At 15 no series has the
+            -- days and none reaches noise_episodes 3; at 14 only FIXPDB1's
+            -- DB_CPU_PCT is back, at 13 both. The episode rule needs no days.
             DBMS_OUTPUT.PUT_LINE('=== alert volume: noise_min_days ===');
             SELECT COUNT(*) INTO v_n FROM cap_cfg WHERE noise_min_days = 7;
             chk_int('CAP_CFG noise_min_days 7', v_n, 1);
@@ -5253,10 +5936,15 @@ BEGIN
             chk_true('noise_min_days 15 (window 14): no noisy series, the 5 rows stay (got ' || v_a || ' / ' || v_b || ')',
                      v_a = 0 AND v_b = 5);
             knob('noise_min_days', 14);
+            SELECT COUNT(CASE WHEN noisy = 'Y' THEN 1 END), MAX(CASE WHEN noisy = 'Y' THEN series END)
+              INTO v_a, v_str FROM capr_anom_volume;
+            chk_true('noise_min_days 14: FIXPDB1 DB_CPU_PCT (7 of 14) alone is noisy, FIX_GAP has 13 scored days (got '
+                     || v_a || ' ' || v_str || ')', v_a = 1 AND v_str = 'DB_CPU_PCT');
+            knob('noise_min_days', 13);
             SELECT COUNT(CASE WHEN noisy = 'Y' THEN 1 END),
                    COUNT(CASE WHEN noisy = 'Y' AND series IN ('FIX_GAP', 'DB_CPU_PCT') THEN 1 END)
               INTO v_a, v_b FROM capr_anom_volume;
-            chk_true('noise_min_days 14: FIX_GAP (3 of 14) and FIXPDB1 DB_CPU_PCT (7 of 14) are noisy (got '
+            chk_true('noise_min_days 13: FIX_GAP (3 of 13) and FIXPDB1 DB_CPU_PCT (7 of 14) are noisy (got '
                      || v_a || ' / ' || v_b || ')', v_a = 2 AND v_b = 2);
             knob('noise_min_days', 15);
             knob('noise_episodes', 1);
@@ -5300,15 +5988,22 @@ BEGIN
             --             and 3 x (100 / 3) reads 99.99..., below the 100.
             --   PGA_ALLOC_GB +1 GiB at 18:00: 1 + 14.5 days of 1/1200 GiB
             --   BUSY_PCT HOUR_OF_WEEK: the injected Tuesday 06:00, 70 vs 20
+            -- alert_modes_series 1 (TRAILING, the shipped 2 is SAME_DOW) so
+            -- the series rows read against their 28 days.
             DBMS_OUTPUT.PUT_LINE('=== alert volume: one floor knob per unit and grain ===');
             knob('alert_modes_cpu', 6);
+            knob('alert_modes_series', 1);
             UPDATE cap_fixture_sysstat SET value = value + 10000 * 43200
              WHERE dbid = v_dbid AND con_dbid = v_dbid AND stat_name = 'physical read total IO requests'
                AND snap_id >= 2001 + 2 * c_day;
             UPDATE cap_fixture_sysstat SET value = value + 100 * 1048576 * 43200
              WHERE dbid = v_dbid AND con_dbid = v_dbid AND stat_name = 'physical read total bytes'
                AND snap_id >= 2001 + 2 * c_day;
-            UPDATE cap_fixture_resource_limit SET max_utilization = max_utilization + 100
+            -- The sampled level (current_utilization, the series value since
+            -- U2) and the mark move together: the fixture keeps them equal.
+            UPDATE cap_fixture_resource_limit
+               SET current_utilization = current_utilization + 100,
+                   max_utilization     = max_utilization + 100
              WHERE dbid = v_dbid AND resource_name = 'processes' AND snap_id = 2001 + 2 * c_day;
             UPDATE cap_fixture_pgastat SET value = value + 1073741824
              WHERE dbid = v_dbid AND stat_name = 'total PGA allocated' AND snap_id = 2001 + 2 * c_day;
@@ -5968,6 +6663,8 @@ BEGIN
                    startup_time        = startup_time - 20;
             SELECT COUNT(*) INTO v_n FROM capr_alerts WHERE kind = 'DATA_STALE';
             chk_int('clock - 20 days: retired dbid raises no DATA_STALE', v_n, 0);
+            SELECT COUNT(*) INTO v_n FROM capr_alerts;
+            chk_int('clock - 20 days: a retired dbid lists no alert of any kind', v_n, 0);
             v_a := FLOOR(ROUND((SYSDATE - (d_last - 20 + 18/24)) * 24, 1) / 24);
             SELECT retired, is_stale, summary INTO v_c1, v_str, v_msg FROM capr_coverage;
             chk_true('clock - 20 days: CAPR_COVERAGE retired Y, is_stale Y', v_c1 = 'Y' AND v_str = 'Y');
@@ -5976,12 +6673,39 @@ BEGIN
             knob('data_stale_max_days', 30);
             SELECT COUNT(*) INTO v_n FROM capr_alerts WHERE kind = 'DATA_STALE';
             chk_int('clock - 20 days, data_stale_max_days 30: DATA_STALE back, one per dbid', v_n, 1);
+            SELECT COUNT(*) INTO v_n FROM capr_alerts WHERE kind <> 'DATA_STALE';
+            chk_true('clock - 20 days, data_stale_max_days 30: the other alerts are listed again (got ' || v_n || ')',
+                     v_n > 0);
             SELECT retired INTO v_c1 FROM capr_coverage;
             chk_str('clock - 20 days, data_stale_max_days 30: CAPR_COVERAGE retired', v_c1, 'N');
         EXCEPTION
             WHEN OTHERS THEN ROLLBACK TO SAVEPOINT as_retired; RAISE;
         END;
         ROLLBACK TO SAVEPOINT as_retired;
+
+        -- A registered DBID without a single snapshot: DATA_STALE "never
+        -- collected". The fixture's target has no added_at, so no wait.
+        DBMS_OUTPUT.PUT_LINE('=== alerts: DATA_STALE for a DBID never collected ===');
+        SAVEPOINT as_never;
+        BEGIN
+            INSERT INTO cap_fixture_container (dbid, con_dbid, db_name, con_name) VALUES (99, 99, 'NOSNAP', NULL);
+            SELECT COUNT(*), MAX(severity), MAX(con_dbid), MAX(series_key), MAX(day_dt), MAX(value), MAX(threshold),
+                   MAX(direction), MAX(state_key), MAX(message)
+              INTO v_n, v_sev, v_a, v_key, v_dt, v_b, v_c, v_dir, v_key2, v_msg
+              FROM capr_alerts WHERE kind = 'DATA_STALE' AND dbid = 99;
+            chk_true('never collected: one DATA_STALE WARN for dbid 99, AWR_SNAPSHOT, today, no value, stale_hours, GE (got '
+                     || v_n || ' ' || v_sev || ' ' || v_a || ' ' || v_key || ' ' || TO_CHAR(v_dt, 'YYYY-MM-DD') || ' '
+                     || v_b || ' ' || v_c || ' ' || v_dir || ')',
+                     v_n = 1 AND v_sev = 'WARN' AND v_a = 99 AND v_key = 'AWR_SNAPSHOT' AND v_dt = TRUNC(SYSDATE)
+                     AND v_b IS NULL AND v_c = 36 AND v_dir = 'GE');
+            chk_str ('never collected: state_key', v_key2, 'DATA_STALE|99|99|AWR_SNAPSHOT|-');
+            chk_str ('never collected: message', v_msg, 'No AWR snapshot for NOSNAP (dbid 99): never collected');
+            SELECT COUNT(*) INTO v_n FROM capr_alerts WHERE kind = 'DATA_STALE' AND dbid = v_dbid;
+            chk_int('never collected: the collected dbid stays quiet', v_n, 0);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT as_never; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT as_never;
 
         DBMS_OUTPUT.PUT_LINE('=== alerts: anomaly episodes (consecutive flagged days, one row) ===');
         snap_alerts;
@@ -6018,6 +6742,153 @@ BEGIN
              OR (kind NOT IN ('TBSPC_ANOM', 'CPU_ANOM', 'DBCPU_ANOM', 'SERIES_ANOM')
                  AND (n_days IS NOT NULL OR first_day IS NOT NULL OR max_z IS NOT NULL));
         chk_int('first_day / n_days / max_z on anomaly kinds only, n_days = day_dt - first_day + 1', v_n, 0);
+
+        -- A HIGH day next to a LOW day is two episodes: FIX_SPIKE loses its 2
+        -- GiB again on day 111 (rate 5 MiB - 2 GiB, z -61.4). Day 110 keeps
+        -- its WARN; day 111 is a LOW row of its own, INFO, that says shrank.
+        DBMS_OUTPUT.PUT_LINE('=== alerts: an episode never mixes HIGH and LOW days ===');
+        SAVEPOINT as_dir;
+        BEGIN
+            UPDATE cap_fixture_tbspc_usage
+               SET tablespace_usedsize = tablespace_usedsize - 262144, tablespace_size = tablespace_size - 262144
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 11 AND snap_id >= 2001 + 2 * 111;
+            v_n := 0;
+            FOR r IN (SELECT severity, direction, n_days, first_day, day_dt, message
+                      FROM   capr_alerts WHERE kind = 'TBSPC_ANOM' AND series_key = 'FIX_SPIKE'
+                      ORDER  BY day_dt) LOOP
+                v_n := v_n + 1;
+                IF v_n = 1 THEN
+                    chk_true('HIGH then LOW: day 110 WARN GE, n_days 1 (got ' || r.severity || ' ' || r.direction
+                             || ' ' || r.n_days || ' ' || TO_CHAR(r.day_dt, 'YYYY-MM-DD') || ')',
+                             r.severity = 'WARN' AND r.direction = 'GE' AND r.n_days = 1
+                             AND r.first_day = d_spike AND r.day_dt = d_spike);
+                    chk_true('HIGH then LOW: day 110 message says grew (got: ' || r.message || ')',
+                             r.message LIKE 'Tablespace FIX_SPIKE grew 2.00 GiB on ' || TO_CHAR(d_spike, 'YYYY-MM-DD') || '%');
+                ELSE
+                    chk_true('HIGH then LOW: day 111 INFO LE, n_days 1 (got ' || r.severity || ' ' || r.direction
+                             || ' ' || r.n_days || ' ' || TO_CHAR(r.day_dt, 'YYYY-MM-DD') || ')',
+                             r.severity = 'INFO' AND r.direction = 'LE' AND r.n_days = 1
+                             AND r.first_day = d_spike + 1 AND r.day_dt = d_spike + 1);
+                    chk_true('HIGH then LOW: day 111 message says shrank 2.00 GiB (got: ' || r.message || ')',
+                             r.message LIKE 'Tablespace FIX_SPIKE shrank 2.00 GiB on '
+                                            || TO_CHAR(d_spike + 1, 'YYYY-MM-DD') || ' vs usual 5.0 MiB/day %');
+                END IF;
+            END LOOP;
+            chk_int('HIGH then LOW: two FIX_SPIKE TBSPC_ANOM rows', v_n, 2);
+            SELECT MAX(episodes), MAX(flagged_days) INTO v_a, v_b FROM capr_anom_volume
+             WHERE alert_kind = 'TBSPC_ANOM' AND series = 'FIX_SPIKE';
+            chk_true('HIGH then LOW: CAPR_ANOM_VOLUME 2 episodes of 2 flagged days (got ' || v_a || ' / ' || v_b || ')',
+                     v_a = 2 AND v_b = 2);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT as_dir; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT as_dir;
+
+        -- A HIGH on a shrinking tablespace is no growth: from day 86 on,
+        -- FIX_SPIKE shrinks 65536 blocks (512 MiB) a day, and on day 115 it
+        -- shrinks 52429 blocks less (102.4 MiB): 409.6 MiB above the median
+        -- -512 MiB/day, z = 409.6 / (100 / 3) = +12.3. INFO, "shrank only",
+        -- and no percent against a negative median.
+        DBMS_OUTPUT.PUT_LINE('=== alerts: a HIGH day that still shrinks is INFO ===');
+        SAVEPOINT as_shrink;
+        BEGIN
+            UPDATE cap_fixture_tbspc_usage
+               SET tablespace_usedsize = 3000000 - 65536 * ((snap_id - 2001) / 2 - 86)
+                                         + CASE WHEN snap_id >= 2001 + 2 * 115 THEN 52429 ELSE 0 END,
+                   tablespace_size     = 3000000 - 65536 * ((snap_id - 2001) / 2 - 86)
+                                         + CASE WHEN snap_id >= 2001 + 2 * 115 THEN 52429 ELSE 0 END
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 11 AND snap_id >= 2001 + 2 * 86;
+            SELECT COUNT(*), MAX(severity), MAX(direction), MAX(day_dt), MAX(message)
+              INTO v_n, v_sev, v_dir, v_dt, v_msg
+              FROM capr_alerts WHERE kind = 'TBSPC_ANOM' AND series_key = 'FIX_SPIKE';
+            chk_true('shrinking HIGH: one FIX_SPIKE alert, day 115, INFO GE (got ' || v_n || ' ' || v_sev || ' '
+                     || v_dir || ' ' || TO_CHAR(v_dt, 'YYYY-MM-DD') || ')',
+                     v_n = 1 AND v_sev = 'INFO' AND v_dir = 'GE' AND v_dt = (d_last - 5));
+            chk_true('shrinking HIGH: message "shrank only 0.10 GiB ... vs usual -512.0 MiB/day ..., robust z +12.3" (got: '
+                     || v_msg || ')',
+                     v_msg LIKE 'Tablespace FIX_SPIKE shrank only 0.10 GiB on '
+                                || TO_CHAR((d_last - 5), 'YYYY-MM-DD')
+                                || ' vs usual -512.0 MiB/day over the last 28 days, robust z +12.3%'
+                     AND v_msg NOT LIKE '%vs median%');
+            SELECT anomaly_flag, expected, pct_vs_expected INTO v_str, v_num, v_num2
+              FROM capa_anom
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND kind = 'TBSPC' AND series = 'FIX_SPIKE'
+               AND baseline_mode = 'TRAILING' AND ts = (d_last - 5);
+            chk_true('shrinking HIGH: CAPA_ANOM HIGH, expected -512 MiB/day, pct_vs_expected NULL (got ' || v_str
+                     || ' ' || v_num || ' ' || v_num2 || ')',
+                     v_str = 'HIGH' AND v_num = -65536 * 8192 AND v_num2 IS NULL);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT as_shrink; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT as_shrink;
+
+        -- A level series' single HIGH day is INFO unless it is far out:
+        -- IO_MBPS gets +15 MB/s on day 112's day interval, so its daily p95
+        -- reads 20 + 0.95 x 45 = 62.75 against the constant 48.5 of the same
+        -- weekday (SAME_DOW, the shipped alert_modes_series 2). dev 14.25,
+        -- z = 14.25 / (10 / 3) = +4.3: above mad_k 3, below
+        -- anom_warn_z_factor 2 x 3. One day: INFO. Day 113 the same: one
+        -- episode of anom_warn_min_days 2 days: WARN.
+        DBMS_OUTPUT.PUT_LINE('=== alerts: SERIES_LEVEL HIGH is WARN at anom_warn_min_days or anom_warn_z_factor ===');
+        SAVEPOINT as_lvl;
+        BEGIN
+            UPDATE cap_fixture_sysstat SET value = value + 15 * 1048576 * 43200
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND stat_name = 'physical read total bytes'
+               AND snap_id >= 2001 + 2 * 112;
+            SELECT COUNT(*), MAX(severity), MAX(baseline_mode), MAX(n_days), MAX(value), MAX(message)
+              INTO v_n, v_sev, v_str, v_a, v_num, v_msg
+              FROM capr_alerts WHERE kind = 'SERIES_ANOM' AND series_key = 'IO_MBPS';
+            chk_true('IO_MBPS one day +14.25 MB/s: one SAME_DOW alert, INFO, 1 day, value 62.75 (got ' || v_n || ' '
+                     || v_sev || ' ' || v_str || ' ' || v_a || ' ' || v_num || ')',
+                     v_n = 1 AND v_sev = 'INFO' AND v_str = 'SAME_DOW' AND v_a = 1 AND ABS(v_num - 62.75) < 1e-9);
+            chk_true('IO_MBPS one day: message (got: ' || v_msg || ')',
+                     v_msg = 'IO_MBPS at 62.8 MB/s on ' || TO_CHAR((d_last - 8), 'YYYY-MM-DD')
+                             || ' vs usual 48.5 MB/s for that weekday, robust z +4.3 (+29% vs median)');
+            SELECT robust_z, pct_vs_expected INTO v_num, v_num2 FROM capa_anom
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND kind = 'SERIES' AND series = 'IO_MBPS'
+               AND baseline_mode = 'SAME_DOW' AND ts = (d_last - 8);
+            chk_close('IO_MBPS day 112 robust z = 14.25 / (10 / 3)', v_num, 4.275, 0.000001);
+            chk_close('IO_MBPS day 112 pct_vs_expected = 100 x 14.25 / 48.5', v_num2, 100 * 14.25 / 48.5, 0.000001);
+            knob('anom_warn_z_factor', 1.42);
+            SELECT MAX(severity) INTO v_sev FROM capr_alerts WHERE kind = 'SERIES_ANOM' AND series_key = 'IO_MBPS';
+            chk_str('anom_warn_z_factor 1.42 (x 3 = 4.26 <= z 4.275): WARN', v_sev, 'WARN');
+            knob('anom_warn_z_factor', 1.43);
+            SELECT MAX(severity) INTO v_sev FROM capr_alerts WHERE kind = 'SERIES_ANOM' AND series_key = 'IO_MBPS';
+            chk_str('anom_warn_z_factor 1.43 (x 3 = 4.29 > z 4.275): INFO', v_sev, 'INFO');
+            knob('anom_warn_z_factor', 2);
+            knob('anom_warn_min_days', 1);
+            SELECT MAX(severity) INTO v_sev FROM capr_alerts WHERE kind = 'SERIES_ANOM' AND series_key = 'IO_MBPS';
+            chk_str('anom_warn_min_days 1: the one day is WARN', v_sev, 'WARN');
+            knob('anom_warn_min_days', 2);
+            UPDATE cap_fixture_sysstat SET value = value + 15 * 1048576 * 43200
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND stat_name = 'physical read total bytes'
+               AND snap_id >= 2001 + 2 * 113;
+            SELECT COUNT(*), MAX(severity), MAX(n_days), MAX(first_day), MAX(day_dt), MAX(value)
+              INTO v_n, v_sev, v_a, v_dt, v_dt2, v_num
+              FROM capr_alerts WHERE kind = 'SERIES_ANOM' AND series_key = 'IO_MBPS';
+            chk_true('IO_MBPS days 112..113: one episode of 2 days, WARN, value 62.75 (got ' || v_n || ' ' || v_sev
+                     || ' ' || v_a || ' ' || v_num || ')',
+                     v_n = 1 AND v_sev = 'WARN' AND v_a = 2 AND v_dt = (d_last - 8)
+                     AND v_dt2 = (d_last - 7) AND ABS(v_num - 62.75) < 1e-9);
+            SELECT COUNT(*) INTO v_n FROM capr_anomalies
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND series = 'IO_MBPS' AND baseline_mode = 'SAME_DOW'
+               AND sev = 'INFO' AND obs_day IN ((d_last - 8), (d_last - 7));
+            chk_int('IO_MBPS days 112..113: each CAPR_ANOMALIES day stays INFO (the episode makes the WARN)', v_n, 2);
+            FOR k IN (SELECT 'anom_warn_min_days' AS kn, 0 AS v FROM dual UNION ALL
+                      SELECT 'anom_warn_min_days', 1.5 FROM dual UNION ALL
+                      SELECT 'anom_warn_z_factor', 0.5 FROM dual) LOOP
+                knob(k.kn, k.v);
+                SELECT status INTO v_str FROM cap_cfg_check WHERE knob = k.kn;
+                chk_str('CAP_CFG_CHECK ' || k.kn || ' ' || k.v, v_str, 'BAD');
+                knob(k.kn, 2);
+            END LOOP;
+            SELECT COUNT(*) INTO v_n FROM cap_cfg_check
+             WHERE knob IN ('anom_warn_min_days', 'anom_warn_z_factor') AND status = 'OK';
+            chk_int('CAP_CFG_CHECK anom_warn_min_days / anom_warn_z_factor OK as shipped', v_n, 2);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT as_lvl; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT as_lvl;
 
         DBMS_OUTPUT.PUT_LINE('=== alerts: CPU_HOT / DBCPU_HOT (hot_now, any quality) ===');
         SELECT COUNT(*), MAX(severity), MAX(con_dbid), MAX(series_key), MAX(value), MAX(threshold),
@@ -6119,6 +6990,10 @@ BEGIN
           JOIN capf_cpu_trend t ON t.dbid = p.dbid AND t.con_dbid = p.con_dbid AND t.metric = p.series
           WHERE p.kind = 'CPU' AND p.method = 'REGR' AND p.horizon_days = 0 AND p.value <> t.anchor_value;
         chk_int('CAPR_FORECAST_POINTS CPU horizon 0 = anchor_value', v_n, 0);
+        SELECT COUNT(*) INTO v_n FROM capr_forecast_points p
+          JOIN capf_series_forecast t ON t.dbid = p.dbid AND t.con_dbid = p.con_dbid AND t.series = p.series
+          WHERE p.kind = 'SERIES' AND p.method = 'REGR' AND p.horizon_days = 0 AND p.value <> t.anchor_value;
+        chk_int('CAPR_FORECAST_POINTS SERIES horizon 0 = anchor_value', v_n, 0);
         SELECT value, pct, limit_value INTO v_a, v_b, v_c FROM capr_forecast_points
           WHERE kind = 'CPU' AND method = 'REGR' AND horizon_days = 0
             AND dbid = v_dbid AND con_dbid = v_dbid AND series = 'BUSY_P95';
@@ -6183,12 +7058,24 @@ BEGIN
     UPDATE cap_config SET cfg_value = 2 WHERE cfg_name = 'cpu_deseason';
     SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'cpu_deseason';
     chk_str('CAP_CFG_CHECK cpu_deseason = 2', v_str, 'BAD');
+    SELECT COUNT(*) INTO v_n FROM cap_config
+      WHERE (cfg_name = 'worst_case_model' AND cfg_value = 1 AND cfg_default = 1)
+         OR (cfg_name = 'accel_ratio_min'  AND cfg_value = 1.5 AND cfg_default = 1.5);
+    chk_int('knobs worst_case_model 1 / accel_ratio_min 1.5', v_n, 2);
+    UPDATE cap_config SET cfg_value = 2 WHERE cfg_name = 'worst_case_model';
+    SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'worst_case_model';
+    chk_str('CAP_CFG_CHECK worst_case_model = 2', v_str, 'BAD');
+    UPDATE cap_config SET cfg_value = 0.9 WHERE cfg_name = 'accel_ratio_min';
+    SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'accel_ratio_min';
+    chk_str('CAP_CFG_CHECK accel_ratio_min = 0.9', v_str, 'BAD');
     UPDATE cap_config SET cfg_value = cfg_default
-     WHERE cfg_name IN ('cyclic_min_cliffs', 'slope_method', 'cpu_quality_gate', 'cpu_deseason');
+     WHERE cfg_name IN ('cyclic_min_cliffs', 'slope_method', 'cpu_quality_gate', 'cpu_deseason',
+                        'worst_case_model', 'accel_ratio_min');
     COMMIT;
     SELECT COUNT(*) INTO v_n FROM cap_cfg_check
-      WHERE knob IN ('cyclic_min_cliffs', 'slope_method', 'cpu_quality_gate', 'cpu_deseason') AND status = 'OK';
-    chk_int('new knobs OK after reset', v_n, 4);
+      WHERE knob IN ('cyclic_min_cliffs', 'slope_method', 'cpu_quality_gate', 'cpu_deseason',
+                     'worst_case_model', 'accel_ratio_min') AND status = 'OK';
+    chk_int('new knobs OK after reset', v_n, 6);
     -- Zero must not raise ORA-01476 in the views, and the rules grade it.
     UPDATE cap_config SET cfg_value = 0 WHERE cfg_name = 'mad_k';
     SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'mad_k';
@@ -6231,10 +7118,10 @@ BEGIN
 
     -- suite_version: stamped by every install, BAD when older than this release.
     SELECT suite_version INTO v_num FROM cap_cfg;
-    chk_int('suite_version = 27.0', v_num, 27.0);
+    chk_int('suite_version = 27.1', v_num, 27.1);
     UPDATE cap_config SET cfg_value = 24.13 WHERE cfg_name = 'suite_version';
     SELECT status INTO v_str FROM cap_cfg_check WHERE knob = 'suite_version';
-    chk_str('CAP_CFG_CHECK suite_version=24.13 < 27.0', v_str, 'BAD');
+    chk_str('CAP_CFG_CHECK suite_version=24.13 < 27.1', v_str, 'BAD');
     UPDATE cap_config SET cfg_value = cfg_default WHERE cfg_name = 'suite_version';
     COMMIT;
 
@@ -6318,6 +7205,8 @@ BEGIN
     --   R4  missing twice: RESOLVED (resolve_grace_runs 2)
     --   R5  dtf_warn back: REOPENED
     --   R6  dtf_crit 80: FIX_OVERRIDE (74 days) ESCALATED to CRIT
+    --   then three runs for RECURRED (FIX_SPIKE grows 300 MiB on day 118:
+    --       a new episode of an OPEN key; again: none; restored: none)
     --   R7  dtf_crit back: DEESCALATED      then a FAILED run, purge, R8
     -- ================================================================
     DECLARE
@@ -6765,6 +7654,66 @@ BEGIN
                 IF SQLCODE = -20072 THEN pass('ack of an unknown key raises ORA-20072'); ELSE RAISE; END IF;
         END;
 
+        DBMS_OUTPUT.PUT_LINE('=== results layer: RECURRED (a new episode of an OPEN anomaly key) ===');
+        -- FIX_SPIKE's TRAILING key is OPEN since R1 with its day-110 episode.
+        -- 38400 more blocks (300 MiB) from day 118 on make day 118 grow 305
+        -- MiB against the 5 MiB median: z = 300 / (100 / 3) = +9.0, under
+        -- DB_SIZE_GB's 0.5 GiB floor. A new episode, newer than every day a
+        -- run saw for the key: RECURRED, which clears the ack.
+        SELECT newest_obs_day INTO v_dt FROM cap_alert_state WHERE state_key = v_skey;
+        chk_true('newest_obs_day of FIX_SPIKE TRAILING = SPIKE_DAY (got ' || TO_CHAR(v_dt, 'YYYY-MM-DD') || ')',
+                 v_dt = d_spike);
+        SELECT newest_obs_day INTO v_dt FROM cap_alert_state WHERE state_key = v_okey;
+        chk_true('newest_obs_day NULL for a forecast kind (TBSPC_FULL)', v_dt IS NULL);
+        cap_results.ack(v_skey, TRUNC(SYSDATE) + 1, 'known spike');
+        v_dt2 := meta_d('BASE_DAY') + 118;
+        BEGIN
+            UPDATE cap_fixture_tbspc_usage
+               SET tablespace_usedsize = tablespace_usedsize + 38400,
+                   tablespace_size     = tablespace_size + 38400
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 11 AND snap_id >= 2001 + 2 * 118;
+            COMMIT;
+            cap_results.refresh;
+            v_a := last_run;
+            SELECT COUNT(*), MAX(event), MAX(state_key), MAX(severity), MAX(prev_severity), MAX(alert_key),
+                   MAX(message)
+              INTO v_n, v_s1, v_s2, v_str, v_str2, v_akey, v_msg FROM cap_alert_event WHERE run_id = v_a;
+            chk_true('day 118 +300 MiB: one event, RECURRED WARN (prev WARN), FIX_SPIKE TRAILING (got ' || v_n || ' '
+                     || v_s1 || ' ' || v_s2 || ' ' || v_str2 || '->' || v_str || ')',
+                     v_n = 1 AND v_s1 = 'RECURRED' AND v_s2 = v_skey AND v_str = 'WARN' AND v_str2 = 'WARN');
+            chk_str ('RECURRED: alert_key = the new episode''s', v_akey,
+                     v_dbid || '|' || v_dbid || '|TBSPC_ANOM|FIX_SPIKE|' || TO_CHAR(v_dt2, 'YYYY-MM-DD') || '|TRAILING');
+            chk_true('RECURRED: message = the new episode''s (got: ' || v_msg || ')',
+                     v_msg LIKE 'Tablespace FIX_SPIKE grew 0.30 GiB on ' || TO_CHAR(v_dt2, 'YYYY-MM-DD')
+                                || ' vs usual 5.0 MiB/day over the last 28 days, robust z +9.0%');
+            SELECT ack_until, newest_obs_day, state INTO v_dt, v_first, v_s1 FROM cap_alert_state WHERE state_key = v_skey;
+            chk_true('RECURRED: ack cleared, newest_obs_day = day 118, OPEN (got ' || TO_CHAR(v_first, 'YYYY-MM-DD') || ')',
+                     v_dt IS NULL AND v_first = v_dt2 AND v_s1 = 'OPEN');
+            SELECT COUNT(*), MAX(last_event), MAX(day_dt) INTO v_n, v_s1, v_dt FROM capr_alerts_latest
+             WHERE state_key = v_skey;
+            chk_true('RECURRED: back in CAPR_ALERTS_LATEST, last_event RECURRED, day_dt = day 118 (got ' || v_n || ' '
+                     || v_s1 || ' ' || TO_CHAR(v_dt, 'YYYY-MM-DD') || ')',
+                     v_n = 1 AND v_s1 = 'RECURRED' AND v_dt = v_dt2);
+            cap_results.refresh;
+            chk_int('the same episodes again: no event', n_ev(last_run, 'ANY'), 0);
+            UPDATE cap_fixture_tbspc_usage
+               SET tablespace_usedsize = tablespace_usedsize - 38400,
+                   tablespace_size     = tablespace_size - 38400
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 11 AND snap_id >= 2001 + 2 * 118;
+            COMMIT;
+            cap_results.refresh;
+            chk_int('day 118 restored (only the older episode left): no event', n_ev(last_run, 'ANY'), 0);
+        EXCEPTION
+            WHEN OTHERS THEN
+                UPDATE cap_fixture_tbspc_usage
+                   SET tablespace_usedsize = tablespace_usedsize - 38400,
+                       tablespace_size     = tablespace_size - 38400
+                 WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 11 AND snap_id >= 2001 + 2 * 118
+                   AND tablespace_usedsize = 640 * ((snap_id - 2001) / 2) + 6400 + 262144 + 38400;
+                COMMIT;
+                RAISE;
+        END;
+
         DBMS_OUTPUT.PUT_LINE('=== results layer: escalate / de-escalate ===');
         SELECT cfg_value INTO v_old FROM cap_config WHERE cfg_name = 'dtf_crit';
         knob('dtf_crit', 80);
@@ -6837,6 +7786,45 @@ BEGIN
         SELECT COUNT(*) INTO v_n FROM cap_alert_state;
         chk_int ('purge(0): every state stays (none resolved)', v_n, n_state);
 
+        -- U5: purge without an argument (the nightly PURGE step) reads
+        -- results_retention_days. Its least value is accuracy_window_days 180
+        -- + accuracy_horizon_days 30 + 2 = 212; 0 keeps everything; at the
+        -- shipped 400 nothing here is old enough. Two runs are left (above).
+        SELECT MAX(status) INTO v_str FROM cap_cfg_check WHERE knob = 'results_retention_days';
+        chk_true('results_retention_days 400: CAP_CFG_CHECK OK (got ' || v_str || ')', v_str = 'OK');
+        UPDATE cap_config SET cfg_value = 211 WHERE cfg_name = 'results_retention_days';
+        SELECT MAX(status), MAX(reason) INTO v_str, v_msg FROM cap_cfg_check WHERE knob = 'results_retention_days';
+        chk_true('results_retention_days 211: BAD, the reason names 212 (got ' || v_str || ': ' || v_msg || ')',
+                 v_str = 'BAD' AND v_msg LIKE '%>= 212:%');
+        BEGIN
+            cap_results.purge;
+            fail('purge with results_retention_days BAD raises ORA-20071');
+        EXCEPTION
+            WHEN OTHERS THEN
+                IF SQLCODE = -20071 THEN pass('purge with results_retention_days BAD raises ORA-20071'); ELSE RAISE; END IF;
+        END;
+        BEGIN
+            cap_results.purge(-1);
+            fail('purge(-1) raises ORA-20071');
+        EXCEPTION
+            WHEN OTHERS THEN
+                IF SQLCODE = -20071 THEN pass('purge(-1) raises ORA-20071'); ELSE RAISE; END IF;
+        END;
+        UPDATE cap_config SET cfg_value = 212 WHERE cfg_name = 'results_retention_days';
+        SELECT MAX(status) INTO v_str FROM cap_cfg_check WHERE knob = 'results_retention_days';
+        chk_true('results_retention_days 212: OK (got ' || v_str || ')', v_str = 'OK');
+        UPDATE cap_config SET cfg_value = 0 WHERE cfg_name = 'results_retention_days';
+        cap_results.purge;
+        SELECT COUNT(*) INTO v_n FROM cap_run;
+        chk_int ('results_retention_days 0: purge keeps both runs', v_n, 2);
+        UPDATE cap_config SET cfg_value = cfg_default WHERE cfg_name = 'results_retention_days';
+        COMMIT;
+        cap_results.purge;
+        SELECT COUNT(*) INTO v_n FROM cap_run;
+        chk_int ('results_retention_days 400: purge keeps both runs', v_n, 2);
+        SELECT COUNT(*) INTO v_n FROM cap_fit_hist;
+        chk_int ('results_retention_days 400: R7''s fit rows stay', v_n, n_fit);
+
         -- End on an OK run so the reports show the last-run line.
         cap_results.refresh;
         run_8 := last_run;
@@ -6845,6 +7833,8 @@ BEGIN
     EXCEPTION
         WHEN OTHERS THEN
             restore_usage;
+            UPDATE cap_config SET cfg_value = cfg_default WHERE cfg_name = 'results_retention_days';
+            COMMIT;
             fail('results-layer block raised ' || SQLERRM || ' ' || DBMS_UTILITY.FORMAT_ERROR_BACKTRACE);
     END;
 
@@ -7491,6 +8481,84 @@ BEGIN
         END;
         ROLLBACK TO SAVEPOINT u10_family;
         chk_int('families: two again after the rollback', n_fam, 2);
+
+        -- ---- the trend test at few degrees of freedom (exact t) ----
+        -- FIXM_202307 flat at 1040 MiB: finals 1040 / 1036 / 1201 / 1396,
+        -- b = 123.3 MiB a member. 1.96 + 2.4 / 2 = 3.16 standard errors
+        -- would call it a trend, the exact t of 2 degrees of freedom (4.303)
+        -- does not: next member = median and maximum of the finals.
+        SAVEPOINT u3b_family;
+        DECLARE
+            TYPE num_t IS TABLE OF NUMBER INDEX BY PLS_INTEGER;
+            f   num_t;
+            kk  CONSTANT PLS_INTEGER := 4;
+            sx NUMBER := 0; sy NUMBER := 0; sxx NUMBER := 0; sxy NUMBER := 0; syy NUMBER := 0;
+            bxx NUMBER; bxy NUMBER; byy NUMBER; b NUMBER; se NUMBER;
+            v_fy2 VARCHAR2(30) := 'FIXY_' || TO_CHAR(TO_NUMBER(SUBSTR(v_fy, 6)) + 1);
+        BEGIN
+            UPDATE cap_fixture_tbspc_usage
+               SET tablespace_size = 1040 * 128, tablespace_usedsize = 1040 * 128
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 40;
+            f(1) := 1040 * mib; f(2) := 1036 * mib; f(3) := 1201 * mib; f(4) := 1396 * mib;
+            FOR i IN 1 .. kk LOOP
+                sx := sx + i; sy := sy + f(i); sxx := sxx + i * i; sxy := sxy + i * f(i); syy := syy + f(i) * f(i);
+            END LOOP;
+            bxx := sxx - sx * sx / kk; bxy := sxy - sx * sy / kk; byy := syy - sy * sy / kk;
+            b   := bxy / bxx;
+            se  := SQRT((byy - bxy * bxy / bxx) / (kk - 2)) / SQRT(bxx);
+            chk_true('exact t: 1.96 + 2.4 / 2 would call 123.3 MiB a member a trend, 4.303 does not',
+                     ABS(b) > (1.96 + 2.4 / 2) * se AND ABS(b) <= 4.303 * se);
+            fam('FIXM_#');
+            chk_close('exact t: trend_bpm = 123.3 MiB', r.trend_bpm, 123.3 * mib, 1e-9);
+            chk_close('exact t: trend_bpm = b', r.trend_bpm, b, 1e-9);
+            chk_str  ('exact t: trend_sig', r.trend_sig, 'N');
+            chk_close('exact t: next_member_bytes = median(1040, 1036, 1201, 1396) = 1120.5 MiB',
+                      r.next_member_bytes, 1120.5 * mib, 1e-9);
+            chk_close('exact t: next_member_hi_bytes = 1396 MiB', r.next_member_hi_bytes, 1396 * mib, 1e-9);
+            chk_close('exact t: expected_final_hi_bytes = 531 + 20 x 53 MiB (own rate beats 1396 / 30)',
+                      r.expected_final_hi_bytes, 1591 * mib, 1e-9);
+            chk_str  ('exact t: fits', r.fits, 'Y');
+            ROLLBACK TO SAVEPOINT u3b_family;
+
+            -- ---- FILLING: the member of the current period ----
+            -- A member for next year created ahead: 1 MiB, the same rows as
+            -- FIXY_2023. On the last 5 days a job adds 8 MiB to it: under
+            -- abs_floor_bytes (100 MiB), no growth day, so it stays EMPTY.
+            -- Then 200 MiB: a growth day, but the load year's member holds
+            -- the last day in its period and keeps FILLING. Before, either
+            -- step made the new member FILLING and the real one DONE.
+            INSERT INTO cap_fixture_tablespace VALUES (v_dbid, v_dbid, 51, v_fy2, 'PERMANENT', 8192);
+            INSERT INTO cap_fixture_tbspc_usage
+            SELECT dbid, con_dbid, snap_id, 51,
+                   128 + CASE WHEN snap_id >= 2001 + 2 * (d_last - d_base - 4) THEN 8 * 128 ELSE 0 END,
+                   tablespace_maxsize,
+                   128 + CASE WHEN snap_id >= 2001 + 2 * (d_last - d_base - 4) THEN 8 * 128 ELSE 0 END
+              FROM cap_fixture_tbspc_usage
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 46;
+            chk_str('created ahead, +8 MiB: FIXY_# states', states('FIXY_#'),
+                    'FIXY_2023:DONE FIXY_2024:DONE ' || v_fy || ':FILLING ' || v_fy2 || ':EMPTY');
+            SELECT grow_days INTO v_n FROM capf_tbspc_family_member WHERE tablespace_name = v_fy2;
+            chk_int('created ahead, +8 MiB: no growth day (window rise under abs_floor_bytes)', v_n, 0);
+            fam('FIXY_#');
+            chk_str('created ahead, +8 MiB: filling_member', r.filling_member, v_fy);
+            chk_str('created ahead, +8 MiB: members by state',
+                    r.n_members || '/' || r.n_done || '/' || r.n_filling || '/' || r.n_empty, '4/2/1/1');
+            UPDATE cap_fixture_tbspc_usage
+               SET tablespace_size = 128 + 200 * 128, tablespace_usedsize = 128 + 200 * 128
+             WHERE dbid = v_dbid AND con_dbid = v_dbid AND tablespace_id = 51 AND tablespace_usedsize > 128;
+            SELECT grow_days INTO v_n FROM capf_tbspc_family_member WHERE tablespace_name = v_fy2;
+            chk_int('created ahead, +200 MiB: one growth day', v_n, 1);
+            chk_str('created ahead, +200 MiB: the current period''s member keeps FILLING', states('FIXY_#'),
+                    'FIXY_2023:DONE FIXY_2024:DONE ' || v_fy || ':FILLING ' || v_fy2 || ':EMPTY');
+            fam('FIXY_#');
+            chk_close('created ahead, +200 MiB: expected_final_bytes unchanged', r.expected_final_bytes,
+                      meta_n('FAM_Y_EXP'), 1e-9);
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT u3b_family; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT u3b_family;
+        chk_str('FIXY_# states again after the rollback', states('FIXY_#'),
+                'FIXY_2023:DONE FIXY_2024:DONE ' || v_fy || ':FILLING');
     EXCEPTION
         WHEN OTHERS THEN
             fail('tablespace family block raised ' || SQLERRM);

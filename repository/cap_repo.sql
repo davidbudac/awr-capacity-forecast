@@ -13,20 +13,27 @@
 -- Persisted, created idempotently, never dropped by ddl/00_drop (only by
 -- uninstall.sql, which also drops the links add_target made):
 --   CAP_TARGET       one row per target: name, DB link, enabled.
---   CAP_TARGET_DBID  every DBID found through a target's link and its
---                    high-water mark (the last snap_id copied). A DBID
---                    belongs to one target; a second target that shows the
---                    same DBID (a clone restored without NID) is refused.
+--   CAP_TARGET_DBID  every DBID of a target's own AWR found through its link
+--                    and its high-water mark (the last snap_id copied). A
+--                    DBID belongs to one target; a second target that shows
+--                    the same DBID (a clone restored without NID) is refused.
+--                    A DBID with imported snapshots only (awrload) is not
+--                    registered (IGNORED, logged once).
 --   CAP_COLLECT_LOG  one row per collect of a DBID (OK, NOTHING, SKIPPED),
---                    and every GAP, BEHIND, COLLISION, ERROR, REMOVED or
---                    PURGED.
+--                    and every GAP, BEHIND, COLLISION, IGNORED, ERROR,
+--                    REMOVED, MOVED, REWOUND or PURGED.
 --
 -- Collection is per DBID, in chunks of p_chunk_snaps snap_ids. A chunk copies
 -- every source in CAP_REPO_SOURCE (facts appended for the snap_id window,
 -- dimensions MERGEd) and moves the high-water mark in one transaction, so a
 -- failure leaves the previous chunk boundary and the next collect repeats
 -- only the failed chunk. The DBID row is locked FOR UPDATE NOWAIT for the
--- chunk, so two concurrent collects never copy the same window twice.
+-- chunk, so two concurrent collects never copy the same window twice. The
+-- target's CAP_TARGET row is locked FOR UPDATE NOWAIT while its DBIDs are
+-- discovered and while its live copy is replaced, so a second collect skips
+-- those steps (SKIPPED) instead of registering a DBID twice or doubling the
+-- live rows. No lock outlives a COMMIT: a scheduler job and a manual call
+-- may interleave chunk by chunk, never inside one.
 --
 -- The package is definer's rights: the DB links it creates belong to this
 -- schema, which needs CREATE DATABASE LINK granted directly.
@@ -128,13 +135,44 @@ CREATE OR REPLACE PACKAGE cap_repo AUTHID DEFINER AS
     -- Pause (N) or resume (Y) collection; the copies stay.
     PROCEDURE set_enabled(p_name IN VARCHAR2, p_enabled IN VARCHAR2);
 
-    -- Forget a target: delete its copies and registry rows, drop the link if
-    -- add_target created it. CAP_COLLECT_LOG keeps its history.
-    PROCEDURE remove_target(p_name IN VARCHAR2);
+    -- Forget a target: DELETE its copies and registry rows, drop the link if
+    -- add_target created it. CAP_COLLECT_LOG keeps its history. The copies
+    -- cannot be pulled again once the target's own AWR has aged them out: a
+    -- target that moved (new host, port or service, same DBID) keeps them
+    -- with set_address, not with remove_target + add_target.
+    -- With p_dbid: release that one DBID of the target (its copies and its
+    -- registry row go, the target and its link stay), e.g. another
+    -- database's DBID registered before discover could tell it apart. The
+    -- target's next collect registers it again if the target still shows it
+    -- as its own (not imported) AWR, so register the rightful owner first.
+    PROCEDURE remove_target(p_name IN VARCHAR2, p_dbid IN NUMBER DEFAULT NULL);
 
     -- The reader's password changed on the target (rotation, expiry):
     -- recreate the link add_target made; the copies stay.
     PROCEDURE set_link_password(p_name IN VARCHAR2, p_password IN VARCHAR2);
+
+    -- The target answers at a new address (host, port or service: a move,
+    -- a switchover, a renamed service) under the same DBIDs. A trial link
+    -- CAP_<name>_X at p_connect is made and probed first; when it fails the
+    -- old link and address stay and the error is raised. When it answers the
+    -- link add_target made is re-created at p_connect and CAP_TARGET keeps
+    -- the new address. The copies and the high-water marks stay. The link
+    -- holds the password, so it is given again (the reader's, unchanged or
+    -- new). p_global_name: where GLOBAL_NAMES is TRUE, the target's global
+    -- name when it changed (default: the one in the current link's name).
+    PROCEDURE set_address(p_name        IN VARCHAR2,
+                          p_connect     IN VARCHAR2,
+                          p_password    IN VARCHAR2,
+                          p_global_name IN VARCHAR2 DEFAULT NULL);
+
+    -- A DBID whose snap_ids went back below the high-water mark (FLASHBACK
+    -- DATABASE, a restore, AWR recreated) is BEHIND and copies nothing until
+    -- the target passes the old mark. rewind deletes that DBID's fact copies
+    -- above p_snap_id and lowers its high-water mark to p_snap_id, in one
+    -- transaction, so the next collect copies the new snapshots. The BEHIND
+    -- message names the call, with the last snapshot the copy and the target
+    -- agree on. Dimension copies stay.
+    PROCEDURE rewind(p_name IN VARCHAR2, p_dbid IN NUMBER, p_snap_id IN NUMBER);
 
     -- Delete the fact copies of snapshots that ended more than p_days
     -- (default the repo_retention_days knob; 0 = keep everything) days ago,
@@ -169,9 +207,13 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
     e_global_names EXCEPTION;
     PRAGMA EXCEPTION_INIT(e_global_names, -2085);
 
+    -- Never raises: a full DBMS_OUTPUT buffer (ORU-10027) inside collect_dbid's
+    -- handler would otherwise turn one DBID's failure into the whole run's.
     PROCEDURE say(p_txt IN VARCHAR2) IS
     BEGIN
         DBMS_OUTPUT.PUT_LINE('  ' || p_txt);
+    EXCEPTION
+        WHEN OTHERS THEN NULL;
     END say;
 
     PROCEDURE log_event(p_target IN VARCHAR2, p_dbid IN NUMBER, p_status IN VARCHAR2,
@@ -223,11 +265,21 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
         WHEN OTHERS THEN NULL;
     END label_remote;
 
+    -- Closing a link opens a transaction of its own (verified 19.27:
+    -- LOCAL_TRANSACTION_ID is set after CLOSE_DATABASE_LINK). Left open, it
+    -- stops a SYSDBA session that goes on to another container (ORA-65023),
+    -- so it is ended here, but only when the caller had none before.
     PROCEDURE close_link(p_link IN VARCHAR2) IS
+        l_had_txn BOOLEAN := DBMS_TRANSACTION.LOCAL_TRANSACTION_ID IS NOT NULL;
     BEGIN
-        DBMS_SESSION.CLOSE_DATABASE_LINK(p_link);
-    EXCEPTION
-        WHEN OTHERS THEN NULL;   -- not open, or a transaction still uses it
+        BEGIN
+            DBMS_SESSION.CLOSE_DATABASE_LINK(p_link);
+        EXCEPTION
+            WHEN OTHERS THEN NULL;   -- not open, or a transaction still uses it
+        END;
+        IF NOT l_had_txn AND DBMS_TRANSACTION.LOCAL_TRANSACTION_ID IS NOT NULL THEN
+            ROLLBACK;
+        END IF;
     END close_link;
 
     PROCEDURE create_link(p_link IN VARCHAR2, p_user IN VARCHAR2, p_password IN VARCHAR2,
@@ -313,30 +365,60 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
     END probe;
 
     -- Add the target's new DBIDs; a DBID another target owns is refused.
+    -- Only the target's own AWR counts: a DBID whose every snapshot carries
+    -- SNAP_FLAG bit 2 (imported with awrload) is logged IGNORED once and not
+    -- registered. A DBID registered already stays (remove_target(name, dbid)
+    -- releases it). The caller holds the target's CAP_TARGET row, so one
+    -- target is never discovered twice at once; another target can register
+    -- the same DBID meanwhile, hence the DUP_VAL_ON_INDEX branch.
     PROCEDURE discover(p_id IN NUMBER, p_name IN VARCHAR2, p_link IN VARCHAR2) IS
         TYPE t_ids IS TABLE OF NUMBER;
         v_ids   t_ids;
+        v_imp   t_ids;
         v_owner NUMBER;
+        v_n     NUMBER;
         v_other cap_target.target_name%TYPE;
     BEGIN
-        EXECUTE IMMEDIATE 'SELECT DISTINCT dbid FROM dba_hist_snapshot@' || p_link
-            BULK COLLECT INTO v_ids;
+        EXECUTE IMMEDIATE 'SELECT dbid, MIN(BITAND(NVL(snap_flag, 0), 2)) FROM dba_hist_snapshot@'
+                          || p_link || ' GROUP BY dbid ORDER BY dbid'
+            BULK COLLECT INTO v_ids, v_imp;
         FOR i IN 1 .. v_ids.COUNT LOOP
-            BEGIN
-                SELECT target_id INTO v_owner FROM cap_target_dbid WHERE dbid = v_ids(i);
-                IF v_owner <> p_id THEN
-                    SELECT target_name INTO v_other FROM cap_target WHERE target_id = v_owner;
-                    log_event(p_name, v_ids(i), 'COLLISION',
-                              p_msg => 'DBID ' || v_ids(i) || ' already belongs to target '
-                                       || v_other || ' (a clone without NID?): not copied');
-                    say('[WARN] DBID ' || v_ids(i) || ' already belongs to ' || v_other
-                        || ': not copied for ' || p_name);
+            SELECT MAX(target_id) INTO v_owner FROM cap_target_dbid WHERE dbid = v_ids(i);
+            IF v_owner IS NULL AND v_imp(i) = 2 THEN
+                SELECT COUNT(*) INTO v_n FROM cap_collect_log
+                WHERE  target_name = p_name AND status = 'IGNORED' AND dbid = v_ids(i);
+                IF v_n = 0 THEN
+                    log_event(p_name, v_ids(i), 'IGNORED',
+                              p_msg => 'DBID ' || v_ids(i) || ' has imported snapshots only (awrload):'
+                                       || ' not this target''s own AWR, not copied');
+                    say('DBID ' || v_ids(i) || ' of ' || p_name || ' holds imported AWR only: ignored');
                 END IF;
-            EXCEPTION
-                WHEN NO_DATA_FOUND THEN
-                    INSERT INTO cap_target_dbid (dbid, target_id) VALUES (v_ids(i), p_id);
-                    say('DBID ' || v_ids(i) || ' registered for ' || p_name);
-            END;
+                CONTINUE;
+            END IF;
+            IF v_owner IS NULL THEN
+                BEGIN
+                    MERGE INTO cap_target_dbid d
+                    USING (SELECT v_ids(i) AS dbid FROM dual) s
+                    ON    (d.dbid = s.dbid)
+                    WHEN NOT MATCHED THEN INSERT (dbid, target_id) VALUES (s.dbid, p_id);
+                    IF SQL%ROWCOUNT = 1 THEN
+                        say('DBID ' || v_ids(i) || ' registered for ' || p_name);
+                        CONTINUE;
+                    END IF;
+                    SELECT MAX(target_id) INTO v_owner FROM cap_target_dbid WHERE dbid = v_ids(i);
+                EXCEPTION
+                    WHEN DUP_VAL_ON_INDEX THEN
+                        SELECT MAX(target_id) INTO v_owner FROM cap_target_dbid WHERE dbid = v_ids(i);
+                END;
+            END IF;
+            IF v_owner <> p_id THEN
+                SELECT MAX(target_name) INTO v_other FROM cap_target WHERE target_id = v_owner;
+                log_event(p_name, v_ids(i), 'COLLISION',
+                          p_msg => 'DBID ' || v_ids(i) || ' already belongs to target '
+                                   || v_other || ' (a clone without NID?): not copied');
+                say('[WARN] DBID ' || v_ids(i) || ' already belongs to ' || v_other
+                    || ': not copied for ' || p_name);
+            END IF;
         END LOOP;
     END discover;
 
@@ -352,6 +434,7 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
         v_inst_newest NUMBER;
         v_inst_before NUMBER;
         v_held        VARCHAR2(200);
+        v_common      NUMBER;
         v_hwm         NUMBER;
         v_end         NUMBER;
         v_first       NUMBER;
@@ -414,11 +497,30 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
             END IF;
 
             IF v_hwm > v_max AND v_first IS NULL THEN
+                -- The last snapshot the copy and the target agree on: the
+                -- point to rewind to after a flashback or a restore.
+                BEGIN
+                    EXECUTE IMMEDIATE 'SELECT MAX(r.snap_id) FROM dba_hist_snapshot@' || t.db_link
+                        || ' r WHERE r.dbid = :1 AND EXISTS (SELECT NULL FROM cap_h_snapshot c'
+                        || ' WHERE c.dbid = r.dbid AND c.snap_id = r.snap_id'
+                        || ' AND c.instance_number = r.instance_number'
+                        || ' AND c.end_interval_time = r.end_interval_time)'
+                        INTO v_common USING p_dbid;
+                EXCEPTION
+                    WHEN OTHERS THEN v_common := NULL;
+                END;
+                v_common := NVL(v_common, v_min - 1);
                 log_event(t.target_name, p_dbid, 'BEHIND', v_max, v_hwm,
                           p_msg => 'newest snap_id ' || v_max || ' on the target is below the'
-                                   || ' high-water mark ' || v_hwm || ': was AWR recreated there?');
+                                   || ' high-water mark ' || v_hwm || ' (AWR recreated, or the database'
+                                   || ' flashed back or restored?): nothing is copied until it passes'
+                                   || ' the mark. The copy and the target agree up to snap_id '
+                                   || v_common || ': EXEC cap_repo.rewind(''' || t.target_name
+                                   || ''', ' || p_dbid || ', ' || v_common || ')');
                 say('[WARN] ' || t.target_name || ' DBID ' || p_dbid || ': the target''s newest'
-                    || ' snap_id ' || v_max || ' is below the high-water mark ' || v_hwm);
+                    || ' snap_id ' || v_max || ' is below the high-water mark ' || v_hwm
+                    || '. EXEC cap_repo.rewind(''' || t.target_name || ''', ' || p_dbid || ', '
+                    || v_common || ') copies the new snapshots');
             END IF;
             IF v_hwm >= v_max THEN
                 COMMIT;
@@ -494,6 +596,7 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
     FUNCTION collect_live(t IN cap_target%ROWTYPE, p_skipped IN OUT VARCHAR2) RETURN BOOLEAN IS
         v_dbid NUMBER;
         v_rows NUMBER;
+        v_lock NUMBER;
     BEGIN
         DBMS_APPLICATION_INFO.SET_ACTION(SUBSTR(t.target_name || ' live', 1, 32));
         EXECUTE IMMEDIATE 'SELECT MAX(dbid) KEEP (DENSE_RANK LAST ORDER BY end_interval_time)'
@@ -508,6 +611,17 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
         FOR s IN (SELECT remote_view, copy_table, pull_sql
                   FROM cap_repo_source WHERE kind = 'L' ORDER BY seq) LOOP
             BEGIN
+                -- One replacement at a time per target: two collects that
+                -- both DELETE, then INSERT, would double the rows.
+                BEGIN
+                    SELECT target_id INTO v_lock FROM cap_target
+                    WHERE  target_id = t.target_id FOR UPDATE NOWAIT;
+                EXCEPTION
+                    WHEN e_locked THEN
+                        ROLLBACK;
+                        say(t.target_name || ' live sources: another collect is replacing them, skipped');
+                        RETURN TRUE;
+                END;
                 EXECUTE IMMEDIATE 'DELETE FROM ' || s.copy_table || ' WHERE dbid IN'
                                   || ' (SELECT dbid FROM cap_target_dbid WHERE target_id = :1)'
                     USING t.target_id;
@@ -643,8 +757,20 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
         FOR r IN (SELECT target_id FROM cap_target
                   WHERE  enabled = 'Y' AND (v_name IS NULL OR target_name = v_name)
                   ORDER  BY target_name) LOOP
-            SELECT * INTO t FROM cap_target WHERE target_id = r.target_id;
             v_seen := v_seen + 1;
+            BEGIN
+                -- Held until the COMMIT below: one discover per target at a time.
+                SELECT * INTO t FROM cap_target WHERE target_id = r.target_id FOR UPDATE NOWAIT;
+            EXCEPTION
+                WHEN e_locked THEN
+                    ROLLBACK;
+                    SELECT * INTO t FROM cap_target WHERE target_id = r.target_id;
+                    log_event(t.target_name, NULL, 'SKIPPED', p_msg => 'another collect holds this target');
+                    say(t.target_name || ': another collect is discovering this target, skipped');
+                    CONTINUE;
+                WHEN NO_DATA_FOUND THEN
+                    CONTINUE;   -- removed meanwhile
+            END;
             BEGIN
                 DBMS_APPLICATION_INFO.SET_ACTION(SUBSTR(t.target_name, 1, 32));
                 discover(t.target_id, t.target_name, t.db_link);
@@ -716,17 +842,27 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
             RAISE;
     END set_enabled;
 
-    PROCEDURE remove_target(p_name IN VARCHAR2) IS
+    PROCEDURE remove_target(p_name IN VARCHAR2, p_dbid IN NUMBER DEFAULT NULL) IS
         t      cap_target%ROWTYPE := get_target(p_name);
         v_rows NUMBER := 0;
+        v_n    NUMBER;
         l_mod   VARCHAR2(64);
         l_act   VARCHAR2(64);
     BEGIN
         DBMS_APPLICATION_INFO.READ_MODULE(l_mod, l_act);
         DBMS_APPLICATION_INFO.SET_MODULE('AWRCAP/cap_repo.remove_target', NULL);
+        IF p_dbid IS NOT NULL THEN
+            SELECT COUNT(*) INTO v_n FROM cap_target_dbid
+            WHERE  dbid = p_dbid AND target_id = t.target_id;
+            IF v_n = 0 THEN
+                RAISE_APPLICATION_ERROR(-20071, 'DBID ' || p_dbid || ' is not registered for target '
+                                                || t.target_name || ' (see CAP_TARGET_DBID)');
+            END IF;
+        END IF;
         -- Waits for a running collect chunk of these DBIDs to commit, so no
         -- chunk lands after the copies are deleted.
         FOR d IN (SELECT dbid FROM cap_target_dbid WHERE target_id = t.target_id
+                    AND (p_dbid IS NULL OR dbid = p_dbid)
                   FOR UPDATE) LOOP
             FOR s IN (SELECT copy_table FROM cap_repo_source ORDER BY seq) LOOP
                 EXECUTE IMMEDIATE 'DELETE FROM ' || s.copy_table || ' WHERE dbid = :1'
@@ -734,6 +870,16 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
                 v_rows := v_rows + SQL%ROWCOUNT;
             END LOOP;
         END LOOP;
+        IF p_dbid IS NOT NULL THEN
+            DELETE FROM cap_target_dbid WHERE dbid = p_dbid;
+            COMMIT;
+            log_event(t.target_name, p_dbid, 'REMOVED', p_rows => v_rows,
+                      p_msg => 'DBID released; the target stays');
+            say('DBID ' || p_dbid || ' released from target ' || t.target_name || ', '
+                || v_rows || ' copied rows deleted');
+            DBMS_APPLICATION_INFO.SET_MODULE(l_mod, l_act);
+            RETURN;
+        END IF;
         DELETE FROM cap_target WHERE target_id = t.target_id;
         COMMIT;
         log_event(t.target_name, NULL, 'REMOVED', p_rows => v_rows);
@@ -779,6 +925,126 @@ CREATE OR REPLACE PACKAGE BODY cap_repo AS
             DBMS_APPLICATION_INFO.SET_MODULE(l_mod, l_act);
             RAISE;
     END set_link_password;
+
+    PROCEDURE set_address(p_name        IN VARCHAR2,
+                          p_connect     IN VARCHAR2,
+                          p_password    IN VARCHAR2,
+                          p_global_name IN VARCHAR2 DEFAULT NULL) IS
+        t      cap_target%ROWTYPE := get_target(p_name);
+        v_gn   VARCHAR2(128);
+        v_tmp  VARCHAR2(128);
+        v_link VARCHAR2(128);
+        l_mod  VARCHAR2(64);
+        l_act  VARCHAR2(64);
+    BEGIN
+        DBMS_APPLICATION_INFO.READ_MODULE(l_mod, l_act);
+        DBMS_APPLICATION_INFO.SET_MODULE('AWRCAP/cap_repo.set_address', NULL);
+        IF t.link_owned = 'N' THEN
+            RAISE_APPLICATION_ERROR(-20071, 'link ' || t.db_link || ' was made outside'
+                                            || ' cap_repo: change it there');
+        END IF;
+        IF p_connect IS NULL OR INSTR(p_connect, '''') > 0
+           OR p_password IS NULL OR INSTR(p_password, '"') > 0 THEN
+            RAISE_APPLICATION_ERROR(-20071, 'give p_connect without a quote and p_password'
+                                            || ' without "');
+        END IF;
+        v_gn := NVL(p_global_name, CASE WHEN INSTR(t.db_link, '@') > 0
+                                        THEN SUBSTR(t.db_link, 1, INSTR(t.db_link, '@') - 1) END);
+        IF v_gn IS NOT NULL AND NOT REGEXP_LIKE(v_gn,
+               '^[A-Za-z][A-Za-z0-9_$#]*(\.[A-Za-z][A-Za-z0-9_$#]*)*$') THEN
+            RAISE_APPLICATION_ERROR(-20071, 'p_global_name must be the target''s global'
+                || ' name as target/prepare.sql prints it (DB_NAME.DOMAIN), not ' || v_gn);
+        END IF;
+
+        -- The trial link: the old one is not touched until this one answers.
+        -- A trial link an interrupted call left behind goes first.
+        DBMS_APPLICATION_INFO.SET_ACTION('probe');
+        drop_link('CAP_' || t.target_name || '_X');
+        IF v_gn IS NOT NULL THEN
+            drop_link(UPPER(v_gn) || '@CAP_' || t.target_name || '_X');
+        END IF;
+        v_tmp := owned_link(t.target_name || '_X', p_connect, t.link_user, p_password, v_gn);
+        BEGIN
+            probe(v_tmp);
+        EXCEPTION
+            WHEN OTHERS THEN
+                ROLLBACK;
+                drop_link(v_tmp);
+                RAISE;
+        END;
+        drop_link(v_tmp);
+
+        DBMS_APPLICATION_INFO.SET_ACTION('swap');
+        drop_link(t.db_link);
+        BEGIN
+            v_link := owned_link(t.target_name, p_connect, t.link_user, p_password, v_gn);
+        EXCEPTION
+            WHEN OTHERS THEN
+                say('[FAIL] the trial link answered, the new link ' || t.db_link || ' did not: '
+                    || 'the target has no link now. Run set_address again.');
+                RAISE;
+        END;
+        close_link(v_link);
+        UPDATE cap_target SET connect_string = p_connect, db_link = v_link
+        WHERE  target_id = t.target_id;
+        COMMIT;
+        log_event(t.target_name, NULL, 'MOVED', p_msg => 'address ' || t.connect_string || ' -> '
+                                                         || p_connect || ', link ' || v_link);
+        say('target ' || t.target_name || ' now at ' || p_connect || ' over link ' || v_link
+            || '; copies and high-water marks kept');
+        DBMS_APPLICATION_INFO.SET_MODULE(l_mod, l_act);
+    EXCEPTION
+        WHEN OTHERS THEN
+            DBMS_APPLICATION_INFO.SET_MODULE(l_mod, l_act);
+            RAISE;
+    END set_address;
+
+    PROCEDURE rewind(p_name IN VARCHAR2, p_dbid IN NUMBER, p_snap_id IN NUMBER) IS
+        t      cap_target%ROWTYPE := get_target(p_name);
+        v_hwm  NUMBER;
+        v_rows NUMBER := 0;
+        l_mod  VARCHAR2(64);
+        l_act  VARCHAR2(64);
+    BEGIN
+        DBMS_APPLICATION_INFO.READ_MODULE(l_mod, l_act);
+        DBMS_APPLICATION_INFO.SET_MODULE('AWRCAP/cap_repo.rewind', NULL);
+        IF p_snap_id IS NULL OR p_snap_id < 0 OR p_snap_id <> TRUNC(p_snap_id) THEN
+            RAISE_APPLICATION_ERROR(-20071, 'p_snap_id must be a snap_id (a whole number >= 0)');
+        END IF;
+        -- Waits for a running collect chunk of this DBID to commit.
+        BEGIN
+            SELECT last_snap_id INTO v_hwm FROM cap_target_dbid
+            WHERE  dbid = p_dbid AND target_id = t.target_id
+            FOR UPDATE;
+        EXCEPTION
+            WHEN NO_DATA_FOUND THEN
+                RAISE_APPLICATION_ERROR(-20071, 'DBID ' || p_dbid || ' is not registered for target '
+                                                || t.target_name || ' (see CAP_TARGET_DBID)');
+        END;
+        IF p_snap_id >= v_hwm THEN
+            ROLLBACK;
+            RAISE_APPLICATION_ERROR(-20071, 'nothing to rewind: p_snap_id ' || p_snap_id
+                || ' is not below the high-water mark ' || v_hwm);
+        END IF;
+        FOR s IN (SELECT copy_table FROM cap_repo_source WHERE kind = 'F' ORDER BY seq) LOOP
+            EXECUTE IMMEDIATE 'DELETE FROM ' || s.copy_table || ' WHERE dbid = :1 AND snap_id > :2'
+                USING p_dbid, p_snap_id;
+            v_rows := v_rows + SQL%ROWCOUNT;
+        END LOOP;
+        UPDATE cap_target_dbid SET last_snap_id = p_snap_id WHERE dbid = p_dbid;
+        COMMIT;
+        log_event(t.target_name, p_dbid, 'REWOUND', p_snap_id, v_hwm, v_rows,
+                  p_msg => 'high-water mark ' || v_hwm || ' -> ' || p_snap_id
+                           || ', fact copies above it deleted');
+        say(t.target_name || ' DBID ' || p_dbid || ': rewound from snap_id ' || v_hwm || ' to '
+            || p_snap_id || ', ' || v_rows || ' copied rows deleted; the next collect copies on from there');
+        DBMS_APPLICATION_INFO.SET_MODULE(l_mod, l_act);
+    EXCEPTION
+        WHEN OTHERS THEN
+            ROLLBACK;
+            DBMS_APPLICATION_INFO.SET_MODULE(l_mod, l_act);
+            RAISE;
+    END rewind;
 
     -- No lock against collect: collect only inserts above each DBID's
     -- high-water mark and never reads the copies.

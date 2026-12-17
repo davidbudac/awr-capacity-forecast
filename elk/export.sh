@@ -3,7 +3,7 @@
 # suite's analytics as NDJSON for Filebeat (which ships it to Logstash, which
 # indexes it as awrcap-capacity). No Elasticsearch access from here.
 #
-#   elk/export.sh --sid cdb1 --container PDB1 --schema CAPDEMO
+#   elk/export.sh --sid cdb1 --container PDB1 --schema AWRCAP
 #
 # Options: --sid SID  --container PDB  --schema OWNER
 #          --source LABEL   (default sid[/container][:schema]; keys the documents)

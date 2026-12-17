@@ -38,24 +38,25 @@ while [ $# -gt 0 ]; do
   esac; shift
 done
 REMOTE=awr_cap_$(echo "$SCHEMA" | tr 'A-Z' 'a-z')
+. "$(dirname "$0")/lever_env.sh"
 
 if [ $REMOTE_MODE = 0 ]; then
   HERE=$(cd "$(dirname "$0")/.." && pwd)
   LOG=/tmp/snapshot_parity_${SCHEMA}.log
   if [ $SYNC = 1 ]; then
-    rsync -az --delete -e 'ssh -p 2200' \
+    rsync -az --delete -e "$TEST_RSH" \
       --exclude .git --exclude .claude --exclude reports --exclude '__pycache__' \
       --exclude grafana/.ords.env --exclude grafana/ords/config --exclude grafana/.env \
-      "$HERE"/ oracle@dbmint:~/"$REMOTE"/ || exit 3
+      "$HERE"/ "$TEST_DEST":~/"$REMOTE"/ || exit 3
   fi
-  ssh -p 2200 oracle@dbmint "bash ~/$REMOTE/test/snapshot_parity.sh $SCHEMA --remote" > "$LOG" 2>&1
+  $TEST_SSH "AWRCAP_TEST_PDB=$TEST_PDB AWRCAP_TEST_SID=$TEST_SID bash ~/$REMOTE/test/snapshot_parity.sh $SCHEMA --remote" > "$LOG" 2>&1
   rc=$?
   grep -E '^(TIME|PGA|DIFF|SAME|FORBIDDEN|READS|RESULT|ERROR)' "$LOG"
   echo "log: $LOG  (exit $rc)"
   exit $rc
 fi
 
-export ORACLE_SID=cdb1; export ORAENV_ASK=NO; . oraenv >/dev/null 2>&1
+eval "$TEST_ORAENV"
 cd ~/"$REMOTE" || exit 3
 OUT=/tmp/snapshot_parity_$SCHEMA
 rm -rf "$OUT"; mkdir -p "$OUT"
@@ -68,7 +69,7 @@ sq() {
   local t0 t1
   t0=$(date +%s%N)
   { sqlplus -S -L / as sysdba <<SQL
-ALTER SESSION SET CONTAINER = PDB1;
+ALTER SESSION SET CONTAINER = $TEST_PDB;
 ALTER SESSION SET CURRENT_SCHEMA = $SCHEMA;
 $(cat)
 SET TERMOUT ON HEADING OFF FEEDBACK OFF PAGESIZE 0
@@ -188,7 +189,7 @@ for drv in html brief; do
 done
 
 sqlplus -S -L / as sysdba > "$OUT/reads.out" 2>&1 <<SQL
-ALTER SESSION SET CONTAINER = PDB1;
+ALTER SESSION SET CONTAINER = $TEST_PDB;
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 300 TRIMSPOOL ON
 SELECT DISTINCT 'READS ' || CASE WHEN p.object_name LIKE 'CAP\_FIXTURE\_%' ESCAPE '\'
                                   AND NOT REGEXP_LIKE(LOWER(s.sql_fulltext), 'capv_target|capv_container|capr_freshness|capr_container([^_]|$)')

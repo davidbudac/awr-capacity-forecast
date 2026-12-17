@@ -15,8 +15,16 @@
 -- CAPF_TBSPC_FORECAST evolve on their own schedule (robust slopes, change-point
 -- resets, ...), and this view must stay a plain, hand-auditable OLS fit.
 --
---   days_to_limit = FLOOR((limit_value * series_sat_pct/100 - cur_val) / slope)
---   proj_h        = cur_val + slope * h       (anchored at today, as in ddl/30)
+--   days_to_limit = FLOOR((limit_value * series_sat_pct/100 - anchor_value) / slope)
+--   proj_h        = anchor_value + slope * h  (anchored at today, as in ddl/30)
+--
+-- Anchor. A flow (REDO_GB_DAY, IOPS) or a daily peak (TEMP_PEAK, PGA_ALLOC_GB)
+-- has a weekly shape, so the last complete day alone would swing every
+-- projection with its weekday. anchor_value = MEDIAN(val) over the complete
+-- days in the last shift_days days, carried to the last day along the slope:
+-- + slope * (last day - MEDIAN of those days). For a straight line that is
+-- the last day's value. cur_val and pct_of_limit stay the last day's actual
+-- value: SERIES_NEARLIMIT judges what is there now.
 --
 -- series_sat_pct (CAP_CONFIG, default 90) is the "call it full here" fraction:
 -- hitting `processes` exactly is an outage, so the alert wants the days until
@@ -42,6 +50,16 @@
 --                         slope, verified on 19c)
 --   LOW_CONFIDENCE        R^2 < r2_gate (DRIFT: the slope CI includes 0)
 --   OK                    otherwise
+-- Weekly rhythm (knob series_deseason, default 1): sessions, processes, redo
+-- and I/O follow the week, and the weekday / weekend swing keeps R^2 low
+-- under a trend that is real, which held SERIES_LIMIT back on exactly those
+-- series. So the R^2 that meets r2_gate is the larger of r2 and
+-- r2_deseasoned, the R^2 of the same days after each day's class mean
+-- (weekday or weekend) is taken out and the window mean put back. Only the
+-- grade reads it: slope, intercept, r2 and the bands stay those of the plain
+-- fit (wide on such a series, which is the cautious side). A sawtooth or a
+-- noisy series has no weekly rhythm to remove and keeps its grade. NULL when
+-- the deseasoned values have no slope (REGR_R2 reads 1 on a constant).
 --
 -- slope_method = 2 (DRIFT) applies here exactly as in ddl/30: slope =
 -- MEDIAN of the day-over-day rates of the window, CI t * sd / SQRT(n_rates),
@@ -102,8 +120,17 @@ WITH src AS (
         FROM   d JOIN b ON b.dbid = d.dbid AND b.con_dbid = d.con_dbid
                        AND b.series = d.series
      ),
+     -- val_ds: the value less its class mean (weekday or weekend) plus the
+     -- window mean, over the training window (the analytic functions run
+     -- after the WHERE). 1900-01-01 was a Monday, so MOD(.., 7) >= 5 is
+     -- Saturday or Sunday whatever the NLS settings (as in ddl/30).
      w AS (
-        SELECT dd.* FROM dd CROSS JOIN cap_cfg cfg
+        SELECT dd.*,
+               dd.val
+             - AVG(dd.val) OVER (PARTITION BY dd.dbid, dd.con_dbid, dd.series,
+                                 CASE WHEN MOD(TRUNC(dd.day_dt) - DATE '1900-01-01', 7) >= 5 THEN 1 ELSE 0 END)
+             + AVG(dd.val) OVER (PARTITION BY dd.dbid, dd.con_dbid, dd.series) AS val_ds
+        FROM   dd CROSS JOIN cap_cfg cfg
         WHERE  dd.day_dt > dd.last_day - cfg.train_days
      ),
      -- DRIFT input: day-over-day rate inside the window (gap-normalised).
@@ -120,6 +147,8 @@ WITH src AS (
                REGR_SLOPE(w.val, w.day_n)      AS slope,
                REGR_INTERCEPT(w.val, w.day_n)  AS icept,
                REGR_R2(w.val, w.day_n)         AS r2,
+               CASE WHEN REGR_SLOPE(w.val_ds, w.day_n) <> 0
+                    THEN REGR_R2(w.val_ds, w.day_n) END AS r2_ds,
                REGR_COUNT(w.val, w.day_n)      AS n,
                -- Sums for the M9.1 prediction intervals (hand-auditable).
                REGR_SXX(w.val, w.day_n)        AS sxx,
@@ -195,6 +224,15 @@ WITH src AS (
                MAX(worst_inst)     KEEP (DENSE_RANK LAST ORDER BY day_dt) AS cur_worst_inst
         FROM   d GROUP BY dbid, con_dbid, series
      ),
+     -- The recent level and its middle day (header, "Anchor").
+     anc AS (
+        SELECT dd.dbid, dd.con_dbid, dd.series,
+               MEDIAN(dd.val)   AS med_val,
+               MEDIAN(dd.day_n) AS med_day_n
+        FROM   dd CROSS JOIN cap_cfg cfg
+        WHERE  dd.day_dt > dd.last_day - GREATEST(cfg.shift_days, 1)
+        GROUP  BY dd.dbid, dd.con_dbid, dd.series
+     ),
      -- db_recovery_file_dest_size is database-wide: MAX across instances at
      -- the newest snapshot.
      fra AS (
@@ -231,16 +269,16 @@ SELECT f.dbid,
        END                                          AS pct_of_limit,
        f.use_slope                                  AS slope_per_day,
        -- DRIFT fits no intercept: the line the projections lie on.
-       CASE f.slope_method WHEN 'DRIFT' THEN c.cur_val - f.use_slope * f.last_day_n
+       CASE f.slope_method WHEN 'DRIFT' THEN f.anchor_value - f.use_slope * f.last_day_n
                            ELSE f.icept END         AS icept,
        f.r2,
-       -- Anchored at today; the half-widths are drawn around the anchor.
-       c.cur_val + f.use_slope * 30                 AS proj_30,
-       c.cur_val + f.use_slope * 90                 AS proj_90,
-       c.cur_val + f.use_slope * 30 - f.use_h30     AS proj_30_lo,
-       c.cur_val + f.use_slope * 30 + f.use_h30     AS proj_30_hi,
-       c.cur_val + f.use_slope * 90 - f.use_h90     AS proj_90_lo,
-       c.cur_val + f.use_slope * 90 + f.use_h90     AS proj_90_hi,
+       -- Anchored at today (anchor_value); the half-widths are drawn around it.
+       f.anchor_value + f.use_slope * 30            AS proj_30,
+       f.anchor_value + f.use_slope * 90            AS proj_90,
+       f.anchor_value + f.use_slope * 30 - f.use_h30 AS proj_30_lo,
+       f.anchor_value + f.use_slope * 30 + f.use_h30 AS proj_30_hi,
+       f.anchor_value + f.use_slope * 90 - f.use_h90 AS proj_90_lo,
+       f.anchor_value + f.use_slope * 90 + f.use_h90 AS proj_90_hi,
        f.use_ci                                     AS slope_ci_per_day,
        -- The saturation target itself, so a reader can check the arithmetic
        -- without re-reading the knob.
@@ -250,17 +288,17 @@ SELECT f.dbid,
        -- NULLIF(LEAST(.., last DATE - last_day)): NULL when last_day + days would
        -- pass 9999-12-31 (a near-zero slope), so last_day + days is always a day.
        NULLIF(LEAST(CASE WHEN c.cur_limit > 0 AND f.use_slope > 0
-            THEN GREATEST(0, FLOOR((c.cur_limit * cfg.series_sat_pct / 100 - c.cur_val) / f.use_slope))
+            THEN GREATEST(0, FLOOR((c.cur_limit * cfg.series_sat_pct / 100 - f.anchor_value) / f.use_slope))
        END, DATE '9999-12-31' - f.last_day), DATE '9999-12-31' - f.last_day)
                                                AS days_to_limit,
        NULLIF(LEAST(CASE WHEN c.cur_limit > 0 AND f.use_slope > 0 AND f.use_ci IS NOT NULL
-            THEN GREATEST(0, FLOOR((c.cur_limit * cfg.series_sat_pct / 100 - c.cur_val)
+            THEN GREATEST(0, FLOOR((c.cur_limit * cfg.series_sat_pct / 100 - f.anchor_value)
                                    / (f.use_slope + f.use_ci)))
        END, DATE '9999-12-31' - f.last_day), DATE '9999-12-31' - f.last_day)
                                                AS days_to_limit_lo,
        NULLIF(LEAST(CASE WHEN c.cur_limit > 0 AND f.use_slope > 0 AND f.use_ci IS NOT NULL
                  AND f.use_slope - f.use_ci > 0
-            THEN GREATEST(0, FLOOR((c.cur_limit * cfg.series_sat_pct / 100 - c.cur_val)
+            THEN GREATEST(0, FLOOR((c.cur_limit * cfg.series_sat_pct / 100 - f.anchor_value)
                                    / (f.use_slope - f.use_ci)))
        END, DATE '9999-12-31' - f.last_day), DATE '9999-12-31' - f.last_day)
                                                AS days_to_limit_hi,
@@ -270,7 +308,8 @@ SELECT f.dbid,
             WHEN f.slope_method = 'DRIFT'
                  THEN CASE WHEN ABS(f.use_slope) > f.use_ci THEN 'OK'
                            ELSE 'LOW_CONFIDENCE' END
-            WHEN f.r2 < cfg.r2_gate            THEN 'LOW_CONFIDENCE'
+            WHEN GREATEST(f.r2, CASE WHEN cfg.series_deseason = 1 THEN NVL(f.r2_ds, f.r2) ELSE f.r2 END)
+                 < cfg.r2_gate                 THEN 'LOW_CONFIDENCE'
             ELSE 'OK'
        END                                          AS quality,
        n.newest_day,
@@ -286,8 +325,12 @@ SELECT f.dbid,
             THEN r.fra_bytes / 1073741824 / x.redo_gb_day
        END                                          AS fra_days_at_cur,
        ROUND(c.cur_worst_pct, 1)                    AS worst_inst_pct,
-       c.cur_worst_inst                             AS worst_inst
-FROM   est f
+       c.cur_worst_inst                             AS worst_inst,
+       f.anchor_value,
+       f.r2_ds                                      AS r2_deseasoned
+FROM  (SELECT e.*, an.med_val + NVL(e.use_slope, 0) * (e.last_day_n - an.med_day_n) AS anchor_value
+       FROM   est e
+       JOIN   anc an ON an.dbid = e.dbid AND an.con_dbid = e.con_dbid AND an.series = e.series) f
 JOIN   cur c ON c.dbid = f.dbid AND c.con_dbid = f.con_dbid AND c.series = f.series
 JOIN   nd  n ON n.dbid = f.dbid
 LEFT   JOIN fra     r ON r.dbid = f.dbid

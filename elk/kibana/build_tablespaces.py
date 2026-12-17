@@ -48,10 +48,10 @@ def kpi(name, title, x, col, pal):
 
 
 kpi("kpi-crit", "Tablespaces CRIT", 24, col_unique_count(
-    "cap.series", "Tablespaces CRIT",
+    "cap.key", "Tablespaces CRIT",
     kql=f"{FIT} and cap.sev:CRIT and {KQL_LATEST}", fmt=fmt_number(0)), alarm_when_nonzero())
 kpi("kpi-warn", "Tablespaces WARN", 30, col_unique_count(
-    "cap.series", "Tablespaces WARN",
+    "cap.key", "Tablespaces WARN",
     kql=f"{FIT} and cap.sev:WARN and {KQL_LATEST}", fmt=fmt_number(0)), alarm_when_nonzero(AMBER))
 kpi("kpi-anom", "Growth anomalies in range", 36, col_count(
     "Growth anomalies", kql=GROWTH, fmt=fmt_number(0)), alarm_when_nonzero())

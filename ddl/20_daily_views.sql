@@ -36,14 +36,20 @@ SET DEFINE OFF
 -- CAPD_TBSPC_DAILY
 --   used_bytes  = last-of-day used blocks * block size
 --   size_bytes  = last-of-day allocated blocks * block size
---   limit_bytes = maxsize*bs when autoextend on (maxsize>0), else size*bs,
---                 UNLESS a CAP_TBSPC_OVERRIDE row supplies a real ceiling
+--   limit_bytes = GREATEST(maxsize, size)*bs when autoextend on (maxsize>0),
+--                 else size*bs, UNLESS a CAP_TBSPC_OVERRIDE row supplies a
+--                 real ceiling. GREATEST: a datafile resized past its
+--                 autoextend maximum leaves AWR's maxsize under the size.
 --   limit_source = OVERRIDE | AUTOEXTEND | ALLOCATED -- which of those three
 --                 produced limit_bytes, carried all the way to the report
 -- TBSPC_SPACE_USAGE carries no instance_number/timestamp, so we derive the
 -- day by joining snap_id -> CAPV_SNAPSHOT (MIN end_interval_time across
 -- instances for that snap). UNDO + TEMPORARY tablespaces are excluded
 -- (their "usage" is transient and not a growth signal).
+-- One row per (dbid, con_dbid, tablespace_name, day), the key every reader
+-- uses: the day's last sample is picked after the name join, so a
+-- tablespace dropped and re-created under its name (a new TS#) on one day
+-- still gives one row, the live TS#'s.
 --
 -- M9.5 overrides: CAP_TBSPC_OVERRIDE (dbid, con_dbid, tablespace_name) rows
 -- either replace limit_bytes (autoextend maxsize is not real headroom when
@@ -70,16 +76,27 @@ WITH snap_time AS (
         FROM   capv_datafile
         GROUP  BY dbid, con_dbid, tablespace_id
      ),
+     -- Datafile block size is only a FALLBACK; DBA_HIST_DATAFILE can lack
+     -- rows (SYSTEM is absent on stock 19c), so a LEFT JOIN + COALESCE onto
+     -- the tablespace dim's block_size keeps every permanent tablespace.
      usg AS (
         SELECT u.dbid, u.con_dbid, u.tablespace_id,
-               TRUNC(st.end_interval_time)  AS day_dt,
-               st.end_interval_time         AS eit,
-               u.tablespace_usedsize        AS used_blocks,
-               u.tablespace_size            AS size_blocks,
-               u.tablespace_maxsize         AS max_blocks
+               t.tablespace_name, t.contents,
+               TRUNC(st.end_interval_time)          AS day_dt,
+               st.end_interval_time                 AS eit,
+               u.tablespace_usedsize                AS used_blocks,
+               u.tablespace_size                    AS size_blocks,
+               u.tablespace_maxsize                 AS max_blocks,
+               COALESCE(t.block_size, b.block_size) AS block_size
         FROM   capv_tbspc_usage u
         JOIN   snap_time st
           ON   st.dbid = u.dbid AND st.snap_id = u.snap_id
+        JOIN   capv_tablespace t
+          ON   t.dbid = u.dbid AND t.con_dbid = u.con_dbid AND t.tablespace_id = u.tablespace_id
+        LEFT   JOIN bsize b
+          ON   b.dbid = u.dbid AND b.con_dbid = u.con_dbid AND b.tablespace_id = u.tablespace_id
+        WHERE  t.contents NOT IN ('UNDO','TEMPORARY')
+          AND  COALESCE(t.block_size, b.block_size) IS NOT NULL
      ),
      -- M9.5: resolve at most ONE override row per (dbid, con_dbid, name).
      -- Built over the tablespace DIM (small) rather than the daily rows, so
@@ -102,51 +119,45 @@ WITH snap_time AS (
         )
         WHERE rn = 1
      ),
+     -- The day's last sample per NAME (the TS# with it on a tie).
      last_of_day AS (
-        SELECT dbid, con_dbid, tablespace_id, day_dt,
-               MAX(used_blocks) KEEP (DENSE_RANK LAST ORDER BY eit) AS used_blocks,
-               MAX(size_blocks) KEEP (DENSE_RANK LAST ORDER BY eit) AS size_blocks,
-               MAX(max_blocks)  KEEP (DENSE_RANK LAST ORDER BY eit) AS max_blocks,
-               COUNT(*)                                             AS n_samples
+        SELECT dbid, con_dbid, tablespace_name, day_dt,
+               MAX(contents)    KEEP (DENSE_RANK LAST ORDER BY eit, tablespace_id) AS contents,
+               MAX(used_blocks) KEEP (DENSE_RANK LAST ORDER BY eit, tablespace_id) AS used_blocks,
+               MAX(size_blocks) KEEP (DENSE_RANK LAST ORDER BY eit, tablespace_id) AS size_blocks,
+               MAX(max_blocks)  KEEP (DENSE_RANK LAST ORDER BY eit, tablespace_id) AS max_blocks,
+               MAX(block_size)  KEEP (DENSE_RANK LAST ORDER BY eit, tablespace_id) AS block_size,
+               COUNT(*)                                                            AS n_samples
         FROM   usg
-        GROUP  BY dbid, con_dbid, tablespace_id, day_dt
+        GROUP  BY dbid, con_dbid, tablespace_name, day_dt
      )
 SELECT l.dbid,
        l.con_dbid,
-       t.tablespace_name,
-       t.contents,
+       l.tablespace_name,
+       l.contents,
        l.day_dt,
-       l.used_blocks * COALESCE(t.block_size, b.block_size)  AS used_bytes,
-       l.size_blocks * COALESCE(t.block_size, b.block_size)  AS size_bytes,
+       l.used_blocks * l.block_size                          AS used_bytes,
+       l.size_blocks * l.block_size                          AS size_bytes,
        NVL(o.limit_bytes,
            CASE WHEN l.max_blocks > 0
-                THEN l.max_blocks  * COALESCE(t.block_size, b.block_size)
-                ELSE l.size_blocks * COALESCE(t.block_size, b.block_size)
+                THEN GREATEST(l.max_blocks, l.size_blocks) * l.block_size
+                ELSE l.size_blocks * l.block_size
            END)                                              AS limit_bytes,
        CASE WHEN o.limit_bytes IS NOT NULL THEN 'OVERRIDE'
             WHEN l.max_blocks > 0          THEN 'AUTOEXTEND'
             ELSE                                'ALLOCATED'
        END                                                   AS limit_source,
-       COALESCE(t.block_size, b.block_size)                  AS block_size,
+       l.block_size,
        l.n_samples,
        o.dtf_warn                                            AS ovr_dtf_warn,
        o.dtf_crit                                            AS ovr_dtf_crit,
        o.nearfull_warn_pct                                   AS ovr_nearfull_warn_pct,
        o.nearfull_crit_pct                                   AS ovr_nearfull_crit_pct
 FROM   last_of_day l
-JOIN   capv_tablespace t
-  ON   t.dbid = l.dbid AND t.con_dbid = l.con_dbid AND t.tablespace_id = l.tablespace_id
--- Datafile block size is only a FALLBACK; DBA_HIST_DATAFILE can lack rows
--- (SYSTEM is absent on stock 19c), so a LEFT JOIN + COALESCE onto the
--- tablespace dim's block_size keeps every permanent tablespace in the series.
-LEFT   JOIN bsize b
-  ON   b.dbid = l.dbid AND b.con_dbid = l.con_dbid AND b.tablespace_id = l.tablespace_id
 -- M9.5: at most one row per series by construction (ores keeps rn = 1).
 LEFT   JOIN ores o
-  ON   o.dbid = l.dbid AND o.con_dbid = l.con_dbid AND o.tablespace_name = t.tablespace_name
-WHERE  t.contents NOT IN ('UNDO','TEMPORARY')
-  AND  COALESCE(t.block_size, b.block_size) IS NOT NULL
-  AND  NVL(o.exclude_flag, 'N') = 'N';
+  ON   o.dbid = l.dbid AND o.con_dbid = l.con_dbid AND o.tablespace_name = l.tablespace_name
+WHERE  NVL(o.exclude_flag, 'N') = 'N';
 
 -- --------------------------------------------------------------------
 -- CAPD_TBSPC_DELTA -- change since the previous SAMPLED day. Negative deltas
@@ -286,8 +297,10 @@ WHERE  prev_snap_id IS NOT NULL;
 --   ivl_busy_pct  = per-interval busy%, NULL for an interval longer than
 --                   cpu_gap_hours so it drops out of PERCENTILE_CONT / MAX
 --                   (both ignore NULLs) instead of diluting a day's peak.
---   in_peak       = end hour in (peak_hour_from, peak_hour_to] and not
---                   longer than cpu_gap_hours.
+--   in_peak       = the hour_ts bucket's end hour (00:00 read as 24) in
+--                   (peak_hour_from, peak_hour_to] and not longer than
+--                   cpu_gap_hours. Judged on the bucket, so with 15-minute
+--                   snapshots the default (8,18] is 08:00..18:00 too.
 -- --------------------------------------------------------------------
 CREATE OR REPLACE VIEW capd_cpu_interval AS
 WITH ivl AS (
@@ -347,8 +360,8 @@ SELECT v.dbid,
        CASE WHEN v.ivl_hours <= cfg.cpu_gap_hours
             THEN 100 * v.busy_d / NULLIF(v.busy_d + v.idle_d, 0)
        END                                                                  AS ivl_busy_pct,
-       CASE WHEN EXTRACT(HOUR FROM CAST(v.end_time AS TIMESTAMP)) >  cfg.peak_hour_from
-             AND EXTRACT(HOUR FROM CAST(v.end_time AS TIMESTAMP)) <= cfg.peak_hour_to
+       CASE WHEN NVL(NULLIF(TO_NUMBER(TO_CHAR(v.hour_ts, 'HH24')), 0), 24) >  cfg.peak_hour_from
+             AND NVL(NULLIF(TO_NUMBER(TO_CHAR(v.hour_ts, 'HH24')), 0), 24) <= cfg.peak_hour_to
              AND v.ivl_hours <= cfg.cpu_gap_hours
             THEN 1 ELSE 0 END                                               AS in_peak
 FROM   valid v
@@ -366,10 +379,11 @@ CROSS  JOIN cap_cfg cfg;
 --                   actually saturates -- a 40% daily average can hide a
 --                   95% peak hour.
 --   busy_peak_pct = time-weighted busy% over only the intervals whose
---                   end_interval_time hour falls in (peak_hour_from,
---                   peak_hour_to] (CAP_CONFIG; default (8,18] = the hourly
---                   snapshots ending 09:00..18:00). NULL when no interval of
---                   the day ends inside the window. peak_intervals counts them.
+--                   hour_ts bucket ends in (peak_hour_from, peak_hour_to]
+--                   (CAP_CONFIG; default (8,18] = the hourly snapshots
+--                   ending 09:00..18:00, with 5 minutes of flush grace).
+--                   NULL when no interval of the day ends inside the
+--                   window. peak_intervals counts them.
 --   host_busy_sec = SUM(busy_d)/100: host busy CPU-seconds that day, summed
 --                   across instances -- the denominator for a container's
 --                   share of host CPU (CAPD_DBTIME_DAILY.host_share_pct).
@@ -464,8 +478,10 @@ CROSS  JOIN cap_cfg cfg;
 --                   container. A snapshot with no OSSTAT row uses the
 --                   instance's last earlier value.
 --   cpu_count     = the cpu_count init parameter (CAPV_PARAMETER) at the
---                   interval's end snapshot; NULL when AWR has no row there
---                   (not carried forward).
+--                   interval's end snapshot: the container's own row (a
+--                   PDB-level cpu_count, its CPU limit) when there is one,
+--                   else the root's; NULL when AWR has neither there (not
+--                   carried forward).
 --   cpu_ceiling   = LEAST(num_cpus, cpu_count), the one that is known when
 --                   the other is NULL. See CAPD_DBTIME_DAILY.
 --   cap_sec       = cpu_ceiling * ivl_sec, the CPU seconds the interval
@@ -519,23 +535,33 @@ WITH ivl AS (
                GROUP  BY dbid, instance_number )
         GROUP BY dbid
      ),
-     -- cpu_count at the interval's end snapshot, like num_cpus. Joined here
+     -- cpu_count at the interval's end snapshot, like num_cpus: the
+     -- container's own row (pp, a PDB) before the root's (pc). Joined here
      -- and not carried forward inside ncpu: a second windowed column there
      -- made the optimizer push the interval join into ncpu and re-run it per
      -- interval (the 150-day demo: minutes instead of a second).
+     pcnt AS (
+        SELECT dbid, con_dbid, instance_number, snap_id,
+               MAX(CASE WHEN value_num > 0 THEN value_num END) AS cpu_count
+        FROM   capv_parameter
+        WHERE  parameter_name = 'cpu_count'
+        GROUP  BY dbid, con_dbid, instance_number, snap_id
+     ),
      ivc AS (
         SELECT i.*,
-               n.num_cpus, n.num_cpu_cores, pc.cpu_count,
-               COALESCE(LEAST(n.num_cpus, pc.cpu_count), n.num_cpus, pc.cpu_count) AS cpu_ceiling
+               n.num_cpus, n.num_cpu_cores,
+               NVL(pp.cpu_count, pc.cpu_count) AS cpu_count,
+               COALESCE(LEAST(n.num_cpus, NVL(pp.cpu_count, pc.cpu_count)), n.num_cpus,
+                        NVL(pp.cpu_count, pc.cpu_count))                   AS cpu_ceiling
         FROM   ivl i
         LEFT   JOIN ncpu n
           ON   n.dbid = i.dbid AND n.instance_number = i.instance_number AND n.snap_id = i.snap_id
-        LEFT   JOIN ( SELECT dbid, instance_number, snap_id,
-                             MAX(CASE WHEN value_num > 0 THEN value_num END) AS cpu_count
-                      FROM   capv_parameter
-                      WHERE  parameter_name = 'cpu_count'
-                      GROUP  BY dbid, instance_number, snap_id ) pc
-          ON   pc.dbid = i.dbid AND pc.instance_number = i.instance_number AND pc.snap_id = i.snap_id
+        LEFT   JOIN pcnt pc
+          ON   pc.dbid = i.dbid AND pc.con_dbid = i.dbid
+         AND   pc.instance_number = i.instance_number AND pc.snap_id = i.snap_id
+        LEFT   JOIN pcnt pp
+          ON   pp.dbid = i.dbid AND pp.con_dbid = i.con_dbid AND pp.con_dbid <> pp.dbid
+         AND   pp.instance_number = i.instance_number AND pp.snap_id = i.snap_id
         WHERE  i.db_cpu_d IS NOT NULL AND i.db_time_d IS NOT NULL
           AND  i.is_restart = 'N'
      ),
@@ -579,8 +605,8 @@ SELECT v.dbid,
        CASE WHEN v.cap_sec IS NOT NULL AND v.ivl_hours <= cfg.cpu_gap_hours
             THEN 100 * (v.db_cpu_d / 1e6) / v.cap_sec
        END                                                                  AS ivl_cpu_pct,
-       CASE WHEN EXTRACT(HOUR FROM CAST(v.end_time AS TIMESTAMP)) >  cfg.peak_hour_from
-             AND EXTRACT(HOUR FROM CAST(v.end_time AS TIMESTAMP)) <= cfg.peak_hour_to
+       CASE WHEN NVL(NULLIF(TO_NUMBER(TO_CHAR(v.hour_ts, 'HH24')), 0), 24) >  cfg.peak_hour_from
+             AND NVL(NULLIF(TO_NUMBER(TO_CHAR(v.hour_ts, 'HH24')), 0), 24) <= cfg.peak_hour_to
              AND v.ivl_hours <= cfg.cpu_gap_hours
             THEN 1 ELSE 0 END                                               AS in_peak,
        v.cpu_count,
@@ -633,8 +659,9 @@ CROSS  JOIN cap_cfg cfg;
 --                     snapshot), so an interval with no cpu_count row uses
 --                     num_cpus alone, and a NULL num_cpus uses cpu_count.
 --                     The day columns are the day's MAX per instance, summed
---                     across instances. Root-level cpu_count only: a
---                     PDB-level CPU_COUNT is not read.
+--                     across instances. A PDB with its own cpu_count (the
+--                     19c PDB CPU limit) reads against it, every other
+--                     container against the root's.
 --   db_cpu_p95_pct / db_cpu_max_pct / db_cpu_peak_pct
 --                   = the per-INTERVAL version of db_cpu_pct (DB CPU seconds
 --                     over the interval's cpu_ceiling * ivl_sec), then p95 / max
@@ -669,9 +696,16 @@ WITH ivl AS (
         -- CAPD_DBTIME_INTERVAL per row and re-sort the counters each time.
         SELECT * FROM capd_dbtime_interval
      ),
+     -- Opaque (ROWNUM) and joined to the day rows, not to the intervals:
+     -- the optimizer estimates ivl at one or two rows once the fixture
+     -- tables have statistics, and then pushed the join predicate into this
+     -- block and ran CAPD_CPU_DAILY once per interval (19.27, the 150-day
+     -- demo after the nightly statistics job: 7 minutes instead of 0.3 s,
+     -- 15 minutes inside cap_results.refresh).
      host AS (
         SELECT dbid, day_dt, SUM(host_busy_sec) AS host_busy_sec
         FROM   capd_cpu_daily
+        WHERE  ROWNUM >= 1
         GROUP  BY dbid, day_dt
      ),
      -- CPU counts per day: MAX per instance, then summed across instances
@@ -707,17 +741,13 @@ WITH ivl AS (
                100 * (SUM(CASE WHEN v.in_peak = 1 AND v.cap_sec IS NOT NULL THEN v.db_cpu_d END) / 1e6)
                    / NULLIF(SUM(CASE WHEN v.in_peak = 1 THEN v.cap_sec END), 0) AS db_cpu_peak_pct,
                SUM(v.in_peak)                                      AS peak_intervals,
-               CASE WHEN h.host_busy_sec > 0
-                    THEN 100 * (SUM(v.db_cpu_d) / 1e6) / h.host_busy_sec
-               END                                                 AS host_share_pct,
                v.total_cores,
                COUNT(*)                                            AS n_intervals,
                ROUND(MAX(v.ivl_hours), 2)                          AS max_interval_hours,
                CASE WHEN MAX(v.is_long) = 1 THEN 'Y' ELSE 'N' END   AS gap_flag,
                SUM(v.ivl_sec) / COUNT(DISTINCT v.instance_number)  AS covered_sec
         FROM   ivl v
-        LEFT   JOIN host h ON h.dbid = v.dbid AND h.day_dt = v.day_dt
-        GROUP  BY v.dbid, v.con_dbid, v.day_dt, v.total_cores, h.host_busy_sec
+        GROUP  BY v.dbid, v.con_dbid, v.day_dt, v.total_cores
      )
 SELECT a.dbid,
        a.con_dbid,
@@ -731,7 +761,9 @@ SELECT a.dbid,
        a.db_cpu_max_pct,
        a.db_cpu_peak_pct,
        a.peak_intervals,
-       a.host_share_pct,
+       CASE WHEN h.host_busy_sec > 0
+            THEN 100 * a.db_cpu_sec / h.host_busy_sec
+       END                                                         AS host_share_pct,
        a.total_cores,
        a.n_intervals,
        a.max_interval_hours,
@@ -748,6 +780,8 @@ SELECT a.dbid,
 FROM   agg a
 JOIN   cpus_day c
   ON   c.dbid = a.dbid AND c.con_dbid = a.con_dbid AND c.day_dt = a.day_dt
+LEFT   JOIN host h
+  ON   h.dbid = a.dbid AND h.day_dt = a.day_dt
 CROSS  JOIN cap_cfg cfg;
 
 -- --------------------------------------------------------------------

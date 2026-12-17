@@ -115,7 +115,7 @@ made 2026-11-07:
   time: every source and the high-water mark move together, so a failure
   repeats only the failed chunk, and a collect killed mid-chunk converges on
   rerun. The DBID row is locked `FOR UPDATE NOWAIT`, so two collects never
-  copy one window twice. Measured on dbmint: the backfill of 1166 snapshots
+  copy one window twice. Measured on the 19.27 test VM: the backfill of 1166 snapshots
   copied 154k rows in under 2 s; a grant revoked mid-collect rolled back the
   first chunk whole and the rerun converged to identical fingerprints.
 - **A DBID belongs to one target.** A second target that shows an owned DBID
@@ -134,7 +134,8 @@ made 2026-11-07:
   directly. A private link resolves only for its owner, so `doctor.sql`
   (SYSDBA) tests one through `cap_repo.ping`, and `uninstall.sql` drops them
   through a throwaway definer's-rights procedure in the owner's schema.
-- **Parity was the ship gate (M24.5).** `test/dbmint_parity.sh` installed
+- **Parity was the ship gate (M24.5).** A parity lever (since replaced by
+  `test/dbmint_copy_check.sh`, M25.1) installed
   local mode and repository mode over the same CDB root, collected to one
   snap_id and fingerprinted every `CAPV_` view at the repository's
   high-water mark and every `CAPD/CAPF/CAPA/CAPR` view: row count and an
@@ -269,9 +270,9 @@ The M25 choices, made 2026-11-09:
   (LOW_CONFIDENCE, INSUFFICIENT_HISTORY, CYCLIC) is CRIT from `alert_pct`.
   The forecast lives in two files, so a change to the fit goes into both.
 
-A warehouse mode, a seam over the `../awr-fleet-warehouse` collector,
-predated M24. M24.9 retired it, so repository mode is the one fleet path;
-`../awr-fleet-warehouse` stays its own product.
+A warehouse mode, a seam over the author's separate (unpublished) AWR
+collector, predated M24. M24.9 retired it, so repository mode is the one
+fleet path.
 
 ## Layer 1 — the seam (`CAPV_*`)
 
@@ -341,7 +342,7 @@ bullet).
   of the dbid or of the whole target, purge gaps). Fixture mode names the
   target after the AWR `db_name`. The repository
   version reads the registry. Until M25 it lived in
-  `repository/seam_overrides.sql` and replaced local mode's version in
+  a separate overrides file (now gone) and replaced local mode's version in
   ddl/13; with one seam left it sits in seam.sql. `CAPR_CONTAINER.db_pdb` and
   every report header take their database name from it.
 - `CAPV_RESOURCE_LIMIT` / `CAPV_SYSSTAT` (M11).
@@ -824,7 +825,9 @@ Ordinary least squares via `REGR_*` over `day_n = day_dt − DATE '2020-01-01'`
 - **Quality** (priority order): `INSUFFICIENT_HISTORY` (`train_n <
   min_train_days`) → `CYCLIC` (tablespaces, above) → `FLAT` (chosen `slope =
   0`, or `R² IS NULL` outside DRIFT) → `LOW_CONFIDENCE` (`R² < r2_gate`; for
-  DRIFT, and for CPU under `cpu_quality_gate = 1`, the slope CI includes 0) →
+  DRIFT, and for CPU under `cpu_quality_gate = 1`, the slope CI includes 0;
+  a series under `series_deseason = 1` is judged on the larger of `r2` and
+  `r2_deseasoned`) →
   `OK`. Note the `FLAT` definition: Oracle's `REGR_R2`
   returns **1** for a zero-variance *y* (a truly flat series) and NULL only for
   zero-variance *x*, so flatness is detected by `slope = 0`, not by a NULL R².
@@ -844,7 +847,7 @@ Ordinary least squares via `REGR_*` over `day_n = day_dt − DATE '2020-01-01'`
     on weekdays and 20% at weekends keeps most of its variance in the weekly
     pattern: with a true +10 point trend over 90 days, R² passed the 0.60 gate
     in 0% of simulated windows, so `CPU_SAT` / `DBCPU_SAT` could never fire
-    (on dbmint, 6 of 6 real CPU metrics read `LOW_CONFIDENCE`). With 1 the fit
+    (on the 19.27 test VM, 6 of 6 real CPU metrics read `LOW_CONFIDENCE`). With 1 the fit
     input is `fval = val − AVG(val of the same day type) + AVG(val)` over the
     window, day type = weekday or Saturday/Sunday; a perfectly periodic weekly
     pattern drops out and a ramp survives. Slope, `icept`, `r2`, the bands,
@@ -893,6 +896,14 @@ answers them from the group. Its header holds every formula. The decisions:
 - **A member is DONE when its successor grows.** Waiting for the fit's
   `STOP` (`quiet_days`, 14) would leave last month's member "growing" for
   two weeks of every month.
+- **The member of the current period fills, when it grows.** A member
+  created ahead gets segments (a partition job) before its period: any
+  increase was a growth day by the relative rule, and it took FILLING from
+  the member that really fills, early in the month when the family alert
+  matters most. Two guards: a member needs a window rise above
+  `abs_floor_bytes` to grow at all, and the member whose calendar period
+  holds the family's last day fills whenever it grows. Without such a
+  member (late fills, names without a token) the newest grown one fills.
 - **The final size is the window's maximum**, not the current size: a member
   that is compressed after its period still needed its peak.
 - **The period is counted from the first growth day** and is as long as the
@@ -925,7 +936,7 @@ n_samples, covered_sec, is_complete, day_gap, max_interval_hours, gap_flag)` —
 
 | series | value | limit_value | unit |
 | --- | --- | --- | --- |
-| `PROCESSES` / `SESSIONS` | daily `MAX(max_utilization)` per instance, **summed** across instances | the `processes` / `sessions` parameter, summed across instances | `COUNT` |
+| `PROCESSES` / `SESSIONS` | daily `MAX(current_utilization)` per instance, **summed** across instances (`hwm_value`: the same over `max_utilization`) | the `processes` / `sessions` parameter, summed across instances | `COUNT` |
 | `PGA_ALLOC_GB` | daily `MAX('total PGA allocated')/2³⁰` per instance (`CAPV_PGASTAT`), **summed** across instances | `pga_aggregate_limit/2³⁰` at the same snapshot, summed; NULL when 0 | `GIB` |
 | `REDO_GB_DAY` | `SUM('redo size' deltas)/2³⁰` for the day | NULL — no ceiling | `GIB_PER_DAY` |
 | `IOPS` | p95 of the day's per-interval `(read + write 'total IO requests' deltas) / ivl_sec` | NULL: no ceiling | `IO_PER_SEC` |
@@ -935,9 +946,12 @@ n_samples, covered_sec, is_complete, day_gap, max_interval_hours, gap_flag)` —
 | `TEMP_PEAK:<ts>` / `UNDO_PEAK:<ts>` | the day's **MAX** of used blocks · block size / 2³⁰ for a `TEMPORARY` / `UNDO` tablespace | the day's MAX of (maxsize when autoextend, else size) · block size / 2³⁰ | `GIB` |
 
 - `MAX_UTILIZATION` is a **high-water mark since instance startup**, so within
-  one startup epoch it is monotone and the daily MAX is the end-of-day HWM —
-  exactly the number a DBA compares against `processes`. A restart resets it,
-  which reads as a level shift (degrading R², not lying).
+  one startup it is monotone: one burst would hold the series at its peak
+  until the next restart. The series value is therefore the sampled
+  `CURRENT_UTILIZATION`. The mark rides along as `hwm_value` and as
+  `worst_inst_pct` (per instance, percent of its own limit), which
+  SERIES_NEARLIMIT judges beside the summed percent, so a burst between two
+  samples still raises the alert, until the instance restarts.
 - RAC: limits are per instance, so both the utilization and the ceiling are
   summed. If **any** instance's limit is non-numeric (`UNLIMITED`) the day's
   `limit_value` is NULL rather than an understated sum. The sum hides one
@@ -1009,8 +1023,10 @@ same M9.1 prediction bands (`t ≈ 1.96 + 2.4/df`) and the same quality ladder a
 
 ```
 sat_value     = limit_value · series_sat_pct/100        (knob, default 90)
-days_to_limit = FLOOR((sat_value − cur_val) / slope)    NULL if no limit or slope <= 0
-proj_h        = cur_val + slope · h                     anchored at today, as in Layer 3
+anchor_value  = MEDIAN(val) + slope · (last_day − MEDIAN(day))   over the complete
+                days of the last shift_days days
+days_to_limit = FLOOR((sat_value − anchor_value) / slope)   NULL if no limit or slope <= 0
+proj_h        = anchor_value + slope · h                anchored at today, as in Layer 3
 ```
 
 `days_to_limit_lo/_hi` bound it with the 95% CI on the slope (lo = worst case);
@@ -1908,7 +1924,7 @@ keeps the newest run and the newest OK live run. `reset` forgets everything.
 | `CAPR_RUNS` | every run with `duration_sec`, `is_last`, `last_ok_run_id`, `last_ok_age_hours` and `stale_run` (`Y` when the last OK live run ended `refresh_stale_hours` (36) or more ago, or never ran), plus a one-line `summary` |
 | `CAPR_COVERAGE` | per dbid, live: newest snapshot and its age, `history_days`, series by quality, `n_stale` (not current), `retired` (`data_stale_max_days`) and a one-line `summary` |
 | `CAPR_FIT_HISTORY` | `CAP_FIT_HIST` of the OK runs |
-| `CAPR_WEEKLY_DIGEST` | the latest OK run against the latest OK run at least `digest_days` (7) older: per series `days_to_full`, `pct`, quality and severity then and now, a `change` verdict, and the alert events in between (`n_new`, `n_resolved`, `n_reopened`, `n_sev_changes`, and `events`, the counts per kind) |
+| `CAPR_WEEKLY_DIGEST` | the latest OK run against the latest OK run at least `digest_days` (7) older: per series `days_to_full`, `pct`, quality and severity then and now, a `change` verdict, and the alert events in between (`n_new`, `n_resolved`, `n_reopened`, `n_sev_changes`, `n_recurred`, and `events`, the counts per kind) |
 | `CAPR_FORECAST_ACCURACY` | every snapshot row whose series has newer data today: `projected` = `value_then + slope_then * elapsed_days` (the anchored formula), `actual` = `CAPR_FIT.value` now, `error`, `error_pct`. Filter `elapsed_days` for a horizon |
 | `CAPR_FIT_TRACK` | per series of the newest OK run, from the results tables only: every stored fit checked against the stored value `accuracy_horizon_days` (30) later (nearest within 2 days, inside `accuracy_window_days`). `n_forecasts`, `abs_err_pct`, `bias_pct`, `band_hits` / `n_banded`, `band_factor` (the `calib_quantile_pct` percentile of error / issued half-width, never below 1, NULL below `calib_min_forecasts`), `proj_30_lo_cal` / `proj_30_hi_cal`, `reliability` (UNKNOWN, BIASED, WIDE, GOOD from a rule table), `summary`. Advice: no fit, alert or slope method reads it |
 
@@ -2202,7 +2218,7 @@ reviewed, and `test/dbmint_harness.sh <SCHEMA> [--ml] [--no-fixture] [--pga]
 every `test/lint_*.sh`, the docs lint and the offline tests) before it syncs
 and runs the harness in a throwaway schema.
 
-Before the legacy views were deleted, a parity gate on dbmint compared them
+Before the legacy views were deleted, a parity gate on the test VM compared them
 with the engine row by row (FULL OUTER JOIN): `CAPA_TBSPC_ANOM` against the
 TRAILING tablespace rows (1068 rows) and `CAPA_CPU_ANOM` against the SAME_DOW
 `BUSY_PCT` rows (112 rows). Flag, median, MAD-sigma, threshold, the
@@ -2253,10 +2269,10 @@ AWR history. See `bench/README.md`.
 ## Roadmap
 
 - **Milestone W / M6 — done.** Warehouse mode put the seam over the
-  tablespace, OSSTAT and time-model facts the `awr-fleet-warehouse`
+  tablespace, OSSTAT and time-model facts a separate, unpublished
   collector gathered, byte-identical downstream to local mode. Retired in
   M24.9 (2026-11-08).
-- **M7–M21 — done.** `PLAN.md` carries each milestone with its commit: the
+- **M7–M21 — done.** `dev/PLAN.md` carries each milestone with its commit: the
   report and integration work (M7, M8), forecast quality (M9), CPU (M10), the
   fixed-ceiling series (M11), the three visual paths (M12–M14), the anomaly
   modes (M15) and the 2026-10-17 review program (M16 config and install, M17
@@ -2270,7 +2286,7 @@ AWR history. See `bench/README.md`.
   the `PGA_ALLOC_GB` series, the `CAPM_*` verdicts (Layer 4b) and, with
   M26.4, the `CAPR_MEM_*` report views, report section 8, the HTML Memory
   section, the briefing lines and `report/drill_mem.sql`. Still open in
-  `PLAN.md`: per-PDB usage and the persisted verdict history.
+  `dev/PLAN.md`: per-PDB usage and the persisted verdict history.
 - **v2** — memory follow-ups to M26 (grading AMM instances, verdicts for the
   In-Memory area and minor pools, verdict panels in the dashboards,
   forecasting SGA components); cross-DBID series stitching

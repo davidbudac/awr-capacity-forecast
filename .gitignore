@@ -23,3 +23,5 @@ __pycache__/
 
 # local lab runbook (tailnet addresses, VM facts): kept off the public repository
 LAB.md
+# lab host names and DBIDs test/lint_lab.sh looks for (they must not be tracked)
+test/lab_patterns.local

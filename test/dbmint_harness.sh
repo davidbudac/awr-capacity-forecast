@@ -3,7 +3,7 @@
 # fixture harness in a throwaway schema (SYSDBA + CURRENT_SCHEMA, PDB1).
 #
 #   test/dbmint_harness.sh <SCHEMA> [--ml] [--no-fixture] [--pga] [--parity]
-#                          [--sql FILE]... [--ml-only] [--sql-only]
+#                          [--smoke] [--sql FILE]... [--ml-only] [--sql-only]
 #                          [--wait-slot [N]]
 #   test/dbmint_harness.sh <SCHEMA> --attach
 #   test/dbmint_harness.sh <SCHEMA> --status
@@ -16,6 +16,11 @@
 #                 settings (handy for ad-hoc probes against the fixture)
 #   --pga         end every step with test/pga_probe.sql (that session's peak
 #                 PGA, its largest work areas, the instance PGA counters)
+#   --smoke       after the other steps, run doctor.sql, the three drill
+#                 scripts and report/alert_events.sql against the fixture,
+#                 one SQL*Plus session each: a step fails on a non-zero
+#                 exit, a line starting ORA- or SP2-, or when the line that
+#                 proves the script reached its end is missing
 #   --parity      after a passing run, test/snapshot_parity.sh: LIVE and
 #                 SNAPSHOT reports must match (resets the run history)
 #   --ml-only     the schema as it is: no fixture load, no install, no
@@ -43,7 +48,7 @@
 #
 # A start while the schema's lock is held is refused (exit 3). The state
 # keeps the last run only. A warning is printed when the VM clock is within
-# 100 minutes of its midnight: the fixture is anchored to the load day, and
+# 120 minutes of its midnight: the fixture is anchored to the load day, and
 # run_test.sql fails date assertions when a run crosses midnight.
 #
 # test/check.sh (every check that needs no database: the generated-file
@@ -56,16 +61,21 @@
 # checks, 5 nothing to attach to, 130 this script was interrupted (the run
 # goes on), 143 the runner on the VM was killed. One schema per concurrent
 # run (see CLAUDE.md).
+#
+# The host, PDB and ORACLE_SID come from AWRCAP_TEST_SSH, AWRCAP_TEST_PDB
+# and AWRCAP_TEST_SID (test/lever_env.sh; defaults: the dbmint VM, PDB1,
+# cdb1), so the lever runs against any 19c the oracle user reaches by ssh.
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 SCHEMA=${1:?schema}; shift
-ML=0; FIXTURE=1; BASE=1; PGA=0; PARITY=0; EXTRA=(); MODE=run; SLOT=0
+ML=0; FIXTURE=1; BASE=1; PGA=0; PARITY=0; SMOKE=0; EXTRA=(); MODE=run; SLOT=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --ml) ML=1;;
     --no-fixture) FIXTURE=0;;
     --pga) PGA=1;;
     --parity) PARITY=1;;
+    --smoke) SMOKE=1;;
     --sql) shift; EXTRA+=("${1:?--sql needs a file}");;
     --ml-only) BASE=0; ML=1;;
     --sql-only) BASE=0;;
@@ -80,7 +90,8 @@ done
 REMOTE=awr_cap_$(echo "$SCHEMA" | tr 'A-Z' 'a-z')
 RUN="~/$REMOTE.harness"
 # The keepalive ends a follow whose connection died, so it can reconnect.
-SSH="ssh -p 2200 -o ServerAliveInterval=30 -o ServerAliveCountMax=4 oracle@dbmint"
+. "$HERE/test/lever_env.sh"
+SSH="$TEST_RSH -o ServerAliveInterval=30 -o ServerAliveCountMax=4 $TEST_DEST"
 LOG=/tmp/dbmint_harness_${SCHEMA}.log
 PLOG=/tmp/snapshot_parity_${SCHEMA}.log
 
@@ -140,7 +151,7 @@ rstate() {
   ST_now=$(st now); ST_active=$(st active)
   return $src
 }
-need_vm() { echo "dbmint did not answer (ssh -p 2200 oracle@dbmint)" >&2; exit 3; }
+need_vm() { echo "the test host did not answer ($TEST_SSH)" >&2; exit 3; }
 about() { echo "started $ST_started, pid $ST_pid, steps: $ST_steps, git $ST_sha"; }
 status_line() {
   case "$ST_state" in
@@ -218,7 +229,7 @@ if [ $MODE = attach ]; then
   finish
 fi
 
-PRE="ALTER SESSION SET CONTAINER = PDB1;
+PRE="ALTER SESSION SET CONTAINER = $TEST_PDB;
 ALTER SESSION SET CURRENT_SCHEMA = $SCHEMA;"
 STEPS=(); NAMES=()
 if [ $BASE = 1 ]; then
@@ -230,8 +241,18 @@ fi
 [ $ML = 1 ] && { STEPS+=("EXEC cap_forecast_ml.train_all
 @test/run_test_ml.sql"); NAMES+=(ml); }
 for f in "${EXTRA[@]+"${EXTRA[@]}"}"; do STEPS+=("@$f"); NAMES+=("sql:$f"); done
-[ ${#STEPS[@]} -gt 0 ] || { echo "nothing to run: --sql-only needs --sql FILE or --ml" >&2; exit 2; }
+[ ${#STEPS[@]} -gt 0 ] || [ $SMOKE = 1 ] || { echo "nothing to run: --sql-only needs --sql FILE, --ml or --smoke" >&2; exit 2; }
 [ $PGA = 1 ] && NAMES+=("(pga)")
+[ $SMOKE = 1 ] && NAMES+=(smoke)
+# The smoke scripts: label, the line that proves the script reached its
+# end, the SQL*Plus lines. The fixture's root dbid is 42424242.
+SMOKES=(
+  doctor "The data comes from the CAP_FIXTURE_* tables" "@doctor.sql"
+  drill_tbspc "End of drill-down -- read-only run" "@report/drill_tbspc.sql FIX_LINEAR 42424242"
+  drill_cpu "End of drill-down -- read-only run" "@report/drill_cpu.sql DB_CPU_PCT"
+  drill_mem "End of drill-down -- read-only run" "@report/drill_mem.sql 42424242"
+  alert_events "AWRCAP_EVENTS_END" "@report/alert_events.sql - 100000 INFO NEW,ESCALATED,DEESCALATED,RESOLVED,REOPENED - - Y"
+)
 [ $PARITY = 1 ] && NAMES+=(parity)
 
 refuse() {
@@ -252,6 +273,7 @@ trap 'rm -f "$RUNNER"' EXIT
 {
   printf '#!/usr/bin/env bash\n# Written by test/dbmint_harness.sh: the detached run of one schema.\n'
   printf 'REMOTE=%q\nSCHEMA=%q\nSHA=%q\nNAMES=%q\n' "$REMOTE" "$SCHEMA" "$SHA" "${NAMES[*]}"
+  printf 'export AWRCAP_TEST_SID=%q AWRCAP_TEST_PDB=%q\n' "$TEST_SID" "$TEST_PDB"
   cat <<'BODY'
 RUN=$HOME/$REMOTE.harness
 exec >> "$RUN/harness.log" 2>&1 < /dev/null
@@ -259,7 +281,7 @@ rc=143    # what a killed runner leaves as its exit status
 trap 'printf "exit=%s\nfinished=%s\n" "$rc" "$(date "+%Y-%m-%d %H:%M:%S")" >> "$RUN/state"' EXIT
 printf 'pid=%s\nstarted=%s\nsha=%s\nsteps=%s\n' \
   "$$" "$(date '+%Y-%m-%d %H:%M:%S')" "$SHA" "$NAMES" > "$RUN/state"
-export ORACLE_SID=cdb1; export ORAENV_ASK=NO; . oraenv >/dev/null 2>&1
+export ORACLE_SID=$AWRCAP_TEST_SID; export ORAENV_ASK=NO; . oraenv >/dev/null 2>&1
 cd ~/"$REMOTE" || { echo "### step failed (exit 3)"; rc=3; exit 3; }
 # step <label>: one SQL*Plus session, its script on stdin
 step() {
@@ -270,6 +292,27 @@ step() {
   src=$?
   echo "### elapsed $(( $(date +%s) - t0 )) s"
   [ $src -eq 0 ] || { echo "### step failed (exit $src)"; rc=$src; exit "$src"; }
+}
+# smoke <label> <key>: one SQL*Plus session, its script on stdin. Fails
+# (and the run with it, after the other smoke sessions) on a non-zero exit,
+# a line starting ORA- or SP2-, or no line containing <key>.
+smoke_failed=0
+smoke() {
+  local t0 src out=$RUN/smoke.out why=""
+  echo "### smoke $1"
+  t0=$(date +%s)
+  sqlplus -S -L / as sysdba > "$out" 2>&1
+  src=$?
+  cat "$out"
+  if [ $src -ne 0 ]; then why="SQL*Plus exit $src"
+  elif grep -qE '^(ORA-|SP2-)' "$out"; then why="a line starts ORA- or SP2-"
+  elif ! grep -qF -- "$2" "$out"; then why="no line contains: $2"
+  fi
+  echo "### elapsed $(( $(date +%s) - t0 )) s"
+  if [ -n "$why" ]; then echo "### smoke $1 FAILED: $why"; smoke_failed=1; fi
+}
+smoke_end() {
+  [ $smoke_failed = 0 ] || { echo "### step failed (exit 1): smoke"; rc=1; exit 1; }
 }
 parity() {
   local t0 src
@@ -288,6 +331,13 @@ BODY
     printf "step %q <<'SQL'\n" "$(echo "$step" | head -1)"
     printf 'WHENEVER SQLERROR EXIT FAILURE\n%s\n%s\nEXIT\nSQL\n' "$PRE" "$step"
   done
+  if [ $SMOKE = 1 ]; then
+    for ((i = 0; i < ${#SMOKES[@]}; i += 3)); do
+      printf "smoke %q %q <<'SQL'\n" "${SMOKES[i]}" "${SMOKES[i+1]}"
+      printf 'WHENEVER SQLERROR EXIT FAILURE\n%s\n%s\nEXIT\nSQL\n' "$PRE" "${SMOKES[i+2]}"
+    done
+    echo smoke_end
+  fi
   [ $PARITY = 1 ] && echo parity
   echo 'rc=0'
 } > "$RUNNER"
@@ -302,10 +352,10 @@ while :; do
     [ "$ST_state" = running ] && refuse
   fi
   if [ $synced = 0 ]; then
-    rsync -az --delete -e 'ssh -p 2200' \
+    rsync -az --delete -e "$TEST_RSH" \
       --exclude .git --exclude .claude --exclude reports --exclude '__pycache__' \
       --exclude grafana/.ords.env --exclude grafana/ords/config --exclude grafana/.env \
-      "$HERE"/ oracle@dbmint:~/"$REMOTE"/ || exit 3
+      "$HERE"/ "$TEST_DEST":~/"$REMOTE"/ || exit 3
     $SSH "mkdir -p $RUN && cat > $RUN/run.sh.new" < "$RUNNER" || exit 3
     synced=1
   fi
@@ -322,7 +372,7 @@ done
 case "$ST_now" in
   [0-9][0-9]:[0-9][0-9])
     left=$(( 1440 - 10#${ST_now%:*} * 60 - 10#${ST_now#*:} ))
-    [ $left -le 100 ] && echo "warning: the dbmint clock is $ST_now, $left minutes before its midnight. run_test.sql fails date assertions when a run crosses it.";;
+    [ $left -le 120 ] && echo "warning: the dbmint clock is $ST_now, $left minutes before its midnight. run_test.sql fails date assertions when a run crosses it.";;
 esac
 
 rm -f "$LOG"; : > "$LOG"

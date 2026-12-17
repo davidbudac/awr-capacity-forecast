@@ -57,7 +57,8 @@ FROM   cap_fixture_container
 WHERE  dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), dbid);
 
 -- One target per fixture dbid, named by its db_name, fed FIXTURE; the
--- fixture has no host name and nothing is collected. SUBSTR: db_name is a
+-- fixture has no host name, no registration time (added_at) and nothing
+-- is collected. SUBSTR: db_name is a
 -- VARCHAR2(128) here and CAST would raise on a longer value.
 CREATE OR REPLACE VIEW capv_target AS
 SELECT CAST(SUBSTR(MAX(db_name), 1, 30) AS VARCHAR2(30)) AS target_name,
@@ -71,7 +72,8 @@ SELECT CAST(SUBSTR(MAX(db_name), 1, 30) AS VARCHAR2(30)) AS target_name,
        CAST(NULL AS DATE)                       AS last_ok_at,
        CAST(NULL AS DATE)                       AS last_error_at,
        CAST(NULL AS VARCHAR2(4000))             AS last_error,
-       CAST(NULL AS NUMBER)                     AS n_gaps
+       CAST(NULL AS NUMBER)                     AS n_gaps,
+       CAST(NULL AS DATE)                       AS added_at
 FROM   cap_fixture_container
 WHERE  dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), dbid)
 GROUP  BY dbid;

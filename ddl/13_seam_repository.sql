@@ -375,8 +375,7 @@ SELECT 27 AS seq, 'ASM_DISKGROUP' AS source_name, 'D' AS kind, 'N' AS optional, 
            USING (SELECT DISTINCT dbid, con_dbid, group_number, name
                   FROM dba_hist_asm_diskgroup@{LINK}
                   WHERE dbid = :1) s
-           ON (t.dbid = s.dbid AND DECODE(t.con_dbid, s.con_dbid, 1, 0) = 1 AND t.group_number = s.group_number)
-           WHEN MATCHED THEN UPDATE SET t.name = s.name
+           ON (t.dbid = s.dbid AND DECODE(t.con_dbid, s.con_dbid, 1, 0) = 1 AND t.group_number = s.group_number AND DECODE(t.name, s.name, 1, 0) = 1)
            WHEN NOT MATCHED THEN INSERT (dbid, con_dbid, group_number, name)
                 VALUES (s.dbid, s.con_dbid, s.group_number, s.name)~' AS pull_sql FROM dual
 UNION ALL
@@ -478,9 +477,8 @@ WHERE  s.stat_name IN ('DB CPU','DB time','background cpu time')
   AND  s.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), s.dbid)
   AND  NOT EXISTS (SELECT 1
                    FROM   cap_h_con_sys_time_model c
-                   WHERE  c.dbid = s.dbid AND c.snap_id = s.snap_id
+                   WHERE  c.dbid = s.dbid
                      AND  c.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), c.dbid)
-                     AND  c.instance_number = s.instance_number
                      AND  c.stat_name = s.stat_name);
 
 CREATE OR REPLACE VIEW capv_container AS
@@ -528,7 +526,8 @@ SELECT CAST(t.target_name AS VARCHAR2(30))      AS target_name,
           AND  g.status = 'ERROR' AND g.logged_at >= t.added_at)            AS last_error,
        (SELECT COUNT(*) FROM cap_collect_log g
         WHERE  g.target_name = t.target_name AND g.dbid = d.dbid
-          AND  g.status = 'GAP' AND g.logged_at >= t.added_at)              AS n_gaps
+          AND  g.status = 'GAP' AND g.logged_at >= t.added_at)              AS n_gaps,
+       t.added_at                               AS added_at
 FROM   cap_target t
 LEFT   JOIN cap_target_dbid d
   ON   d.target_id = t.target_id
@@ -578,14 +577,13 @@ WHERE  s.stat_name IN ('redo size',
   AND  s.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), s.dbid)
   AND  NOT EXISTS (SELECT 1
                    FROM   cap_h_con_sysstat c
-                   WHERE  c.dbid = s.dbid AND c.snap_id = s.snap_id
+                   WHERE  c.dbid = s.dbid
                      AND  c.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), c.dbid)
-                     AND  c.instance_number = s.instance_number
                      AND  c.stat_name = s.stat_name);
 
 CREATE OR REPLACE VIEW capv_parameter AS
 SELECT dbid                     AS dbid,
-       dbid                     AS con_dbid,
+       NVL(con_dbid, dbid)      AS con_dbid,
        instance_number          AS instance_number,
        snap_id                  AS snap_id,
        LOWER(parameter_name)    AS parameter_name,
@@ -598,7 +596,7 @@ WHERE  parameter_name IN ('cpu_count','processes','sessions',
                           'sga_target','sga_max_size',
                           'pga_aggregate_target','pga_aggregate_limit',
                           'memory_target')
-  AND  NVL(con_dbid, dbid) = dbid
+  AND  (NVL(con_dbid, dbid) = dbid OR parameter_name = 'cpu_count')
   AND  dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), dbid);
 
 CREATE OR REPLACE VIEW capv_pgastat AS
@@ -789,11 +787,15 @@ SELECT s.dbid                   AS dbid,
        s.free_mb                AS free_mb,
        CAST(NULL AS NUMBER)     AS usable_file_mb
 FROM   cap_h_asm_diskgroup_stat s
-JOIN   cap_h_asm_diskgroup g
+JOIN  (SELECT dbid, con_dbid, group_number,
+              CASE WHEN COUNT(DISTINCT name) = 1 THEN MAX(name)
+                   ELSE 'GROUP_' || group_number END AS name
+       FROM   cap_h_asm_diskgroup
+       WHERE  dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), dbid)
+       GROUP  BY dbid, con_dbid, group_number) g
   ON   g.dbid = s.dbid AND g.group_number = s.group_number
  AND   g.con_dbid = s.con_dbid
-WHERE  s.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), s.dbid)
-  AND  g.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), g.dbid);
+WHERE  s.dbid = NVL(TO_NUMBER(REGEXP_SUBSTR(SYS_CONTEXT('USERENV', 'CLIENT_INFO'), '^AWRCAP dbid=(-?[0-9]+)$', 1, 1, NULL, 1)), s.dbid);
 
 CREATE OR REPLACE VIEW capv_seg_stat AS
 SELECT s.dbid                   AS dbid,

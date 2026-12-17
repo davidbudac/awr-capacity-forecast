@@ -1,7 +1,15 @@
 (function () {
   'use strict';
 
-  var D = JSON.parse(document.getElementById('cap-data').textContent);
+  var D;
+  try {
+    D = JSON.parse(document.getElementById('cap-data').textContent);
+  } catch (e) {
+    // A data block that does not parse leaves a message, not an empty page.
+    document.getElementById('app').innerHTML = '<div class="banner">The report data could not be read: ' +
+      esc(e.message) + '. Spool the report again; if it fails the same way, the data holds a character the report cannot carry.</div>';
+    return;
+  }
   var M = D.meta || {};
   var K = M.knobs || {};
   var TOP_N = M.topN || 10;
@@ -33,6 +41,17 @@
   var LAST = dayN(M.lastDay);
   var FIRST = dayN(M.firstDay);
   var GEN = dayN(M.generated);
+  // Forecasts past HORIZON days print as "> 10 y" and with no date (the text
+  // report and the briefing apply the same rule).
+  var HORIZON = 3650;
+  // A day of the forecast or the history: its year shows when it is not the
+  // report's (the newest AWR day's); '' past the horizon.
+  function fWhen(n) {
+    if (n == null) return '';
+    n = Math.round(n);
+    if (LAST != null && n - LAST > HORIZON) return '';
+    return LAST != null && dateOf(n).getUTCFullYear() === dateOf(LAST).getUTCFullYear() ? fDay(n) : fDayY(n);
+  }
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
@@ -65,7 +84,7 @@
     if (d < 1) return '< 1 d';
     if (d <= 120) return Math.round(d) + ' d';
     if (d < 730) return Math.round(d / 30.4) + ' mo';
-    if (d > 3650) return '> 10 y';
+    if (d > HORIZON) return '> 10 y';
     return num(d / 365.25, 1) + ' y';
   }
 
@@ -250,8 +269,8 @@
     if (f.dtf != null && f.q === 'OK') tone = f.dtf <= K.dtfCrit ? 'crit' : f.dtf <= K.dtfWarn ? 'warn' : '';
     var sub = '';
     if (f.dtf != null) {
-      if (f.dtf > 3650) return { k: 'dtf', l: label, v: fDays(f.dtf), s: 'not in sight', tone: 'muted' };
-      sub = '→ ' + fDay(LAST + f.dtf) + (f.dtfLo != null && f.dtfHi != null && Math.round(f.dtfLo) !== Math.round(f.dtfHi)
+      if (f.dtf > HORIZON) return { k: 'dtf', l: label, v: fDays(f.dtf), s: 'not in sight', tone: 'muted' };
+      sub = '→ ' + fWhen(LAST + f.dtf) + (f.dtfLo != null && f.dtfHi != null && Math.round(f.dtfLo) !== Math.round(f.dtfHi)
         ? ' · ' + Math.round(f.dtfLo) + '–' + Math.round(f.dtfHi) + ' d' : '');
     } else if (f.q === 'FLAT') sub = f.rst === 'STOP' ? 'growth stopped' : 'no growth';
     else if (f.q === 'CYCLIC') sub = 'peaks not growing';
@@ -260,7 +279,7 @@
     return { k: 'dtf', l: label, v: f.dtf != null ? fDays(f.dtf) : '–', s: sub, tone: f.dtf == null ? 'muted' : tone };
   }
 
-  function stamp(d) { return '<span class="stamp">→ ' + fDay(Math.round(d)) + '</span>'; }
+  function stamp(d) { var w = fWhen(d); return w ? '<span class="stamp">→ ' + w + '</span>' : ''; }
 
   function pctTone(p, warn, crit) { return p == null ? '' : p >= crit ? 'crit' : p >= warn ? 'warn' : ''; }
 
@@ -269,21 +288,21 @@
 
   function tbspcFacts(m) {
     var f = m.f, out = [];
-    var since = f.rst && RESTART[f.rst] ? ' ' + RESTART[f.rst] + (f.rstDay ? ', ' + fDay(dayN(f.rstDay)) : '') : '';
+    var since = f.rst && RESTART[f.rst] ? ' ' + RESTART[f.rst] + (f.rstDay ? ', ' + fWhen(dayN(f.rstDay)) : '') : '';
     out.push({ k: 'pct', l: 'Used', v: num(f.pct, 1) + '<small>%</small>', s: m.unit.fmt(f.v) + ' of ' + m.unit.fmt(f.lim),
       tone: pctTone(f.pct, K.nfWarn, K.nfCrit) });
     if (f.q === 'CYCLIC') {
       out.push({ l: 'Cycle peak', v: num(f.cycPk, 1) + '<small>%</small>', s: (f.cycN || 0) + ' purges, every ' + Math.round(f.cycD || 0) + ' d' });
       out.push({ l: 'Peak growth', v: m.unit.rate(f.pkSlope) });
     } else {
-      out.push({ l: 'Growth', v: m.unit.rate(f.slope), s: f.accel != null && f.accel >= 1.5 ? 'accelerating ×' + num(f.accel, 1) : 'fit over ' + (f.n || '–') + ' d' + since });
+      out.push({ l: 'Growth', v: m.unit.rate(f.slope), s: f.accel != null && f.accel >= (K.accelMin || 1.5) ? 'accelerating ×' + num(f.accel, 1) : 'fit over ' + (f.n || '–') + ' d' + since });
     }
     out.push(dtfFact(f, 'Full in'));
     // The disk the tablespaces share stops it before its own limit (CAPR_TBSPC_SHARED).
     var sh = SHARED[key(f.dbid, f.con, f.s)];
     if (sh && sh.by === 'DISK' && sh.dtfSh != null)
       out.push({ l: 'On the shared disk', v: fDays(sh.dtfSh), s: 'stuck at ' + num(sh.limSh, 1) + ' GiB' + (sh.disk ? ', disk ' + esc(sh.disk) : '') });
-    if (f.need90 > 0) out.push({ l: 'Add for 90 d', v: num(f.need90, 1) + '<small>GiB</small>', s: f.addBy ? 'by ' + fDay(dayN(f.addBy)) : '' });
+    if (f.need90 > 0) out.push({ l: 'Add for 90 d', v: num(f.need90, 1) + '<small>GiB</small>', s: fWhen(dayN(f.addBy)) ? 'by ' + fWhen(dayN(f.addBy)) : '' });
     if (f.below) out.push({ l: 'Limit', v: 'below used', tone: 'crit' });
     return out;
   }
@@ -344,7 +363,7 @@
     /* days count from the alert's own day: in a fleet report LAST is the
        newest day of any target */
     if (a.unit === 'DAYS' || a.u === 'DAYS') return stamp((a.day ? dayN(a.day) : LAST) + a.v);
-    if (/_ANOM$/.test(a.kind)) return '<span class="when">' + fDay(dayN(a.n > 1 ? a.first : a.day)) + (a.n > 1 ? '–' + fDay(dayN(a.day)) : '') + '</span>';
+    if (/_ANOM$/.test(a.kind)) return '<span class="when">' + fWhen(dayN(a.n > 1 ? a.first : a.day)) + (a.n > 1 ? '–' + fWhen(dayN(a.day)) : '') + '</span>';
     return '<span class="when">now</span>';
   }
 
@@ -571,7 +590,7 @@
       o.push('<text x="' + (lim ? W - MR - 2 : ML + 4) + '" y="' + (y + (lim ? -4 : 11)).toFixed(1) + '" text-anchor="' + (lim ? 'end' : 'start') + '" class="lbl" style="fill:' + tc + '">' + esc(l.label) + '</text>');
     });
     if (cross) {
-      o.push('<text x="' + (xs(cross.x) - 6).toFixed(1) + '" y="' + (ys(cross.y) + 15).toFixed(1) + '" text-anchor="end" class="stmp" style="fill:' + (spec.hot ? 'var(--limit)' : 'var(--ink-2)') + '">→ ' + fDay(Math.round(cross.x)) + '</text>');
+      o.push('<text x="' + (xs(cross.x) - 6).toFixed(1) + '" y="' + (ys(cross.y) + 15).toFixed(1) + '" text-anchor="end" class="stmp" style="fill:' + (spec.hot ? 'var(--limit)' : 'var(--ink-2)') + '">→ ' + fWhen(cross.x) + '</text>');
     }
     o.push('<line class="hx" x1="0" x2="0" y1="' + MT + '" y2="' + (H - MB) + '" stroke="var(--ink-2)" stroke-width="1" visibility="hidden"/>');
     o.push('<circle class="hd" r="4" fill="var(--data)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>');
@@ -752,7 +771,7 @@
     if (shifts.length || evs.length) {
       o.push('<div class="issues">');
       shifts.forEach(function (a) {
-        o.push('<div class="iss">' + sdot(a.sev && SEV_RANK[a.sev] != null ? a.sev : 'INFO') + '<span>Level shift <b>' + sign(a.shift) + num(Math.abs(a.shift), 1) + '%</b> since ' + fDay(dayN(a.ts)) + '</span></div>');
+        o.push('<div class="iss">' + sdot(a.sev && SEV_RANK[a.sev] != null ? a.sev : 'INFO') + '<span>Level shift <b>' + sign(a.shift) + num(Math.abs(a.shift), 1) + '%</b> since ' + fWhen(dayN(a.ts)) + '</span></div>');
       });
       if (evs.length) {
         var shown = evs.slice(0, 3);
@@ -797,7 +816,7 @@
     if (!m) return '';
     var a = m.alerts[0];
     if (a && m.sev !== 'OK') {
-      var fact = /_ANOM$/.test(a.kind) ? 'unusual ' + fDay(dayN(a.day)) : alertFact(a, m).replace(/<\/?b>/g, '');
+      var fact = /_ANOM$/.test(a.kind) ? 'unusual ' + fWhen(dayN(a.day)) : alertFact(a, m).replace(/<\/?b>/g, '');
       return '<b>' + esc(m.name) + '</b> ' + fact;
     }
     var f = m.f;
@@ -845,7 +864,7 @@
     var f = first.f, tone = dtfFact(f, '').tone;
     return '<a class="lead" href="#' + first.id + '">Fills first: <b>' + esc(first.name) + '</b> <span>' + esc(first.ctr) +
       (QUALITY_TAG[f.q] ? ' · ' + QUALITY_TAG[f.q] : '') + '</span>, ' +
-      (f.dtf > 3650 ? 'full <b>not in sight</b>' : 'full in <b class="' + (tone || '') + '">' + fDays(f.dtf) + '</b> (' + (f.dtf > 120 ? Math.round(f.dtf) + ' d, ' : '') + 'by ' + fDayY(Math.round(LAST + f.dtf)) + ')') +
+      (f.dtf > HORIZON ? 'full <b>not in sight</b>' : 'full in <b class="' + (tone || '') + '">' + fDays(f.dtf) + '</b> (' + (f.dtf > 120 ? Math.round(f.dtf) + ' d, ' : '') + 'by ' + fDayY(Math.round(LAST + f.dtf)) + ')') +
       ' at ' + first.unit.rate(fillRate(f)) + ', ' + num(f.pct, 1) + '% used now</a>';
   }
 
@@ -858,8 +877,8 @@
       if (d.free == null) return head + 'free space not known. Set it in CAP_DISK_OVERRIDE to forecast the disk.</div>';
       var tone = d.sev === 'CRIT' ? 'crit' : d.sev === 'WARN' ? 'warn' : '';
       return head + '<b>' + num(d.free, 1) + ' GiB</b> free (' +
-        (d.src === 'OVERRIDE' ? 'set by the operator' : 'from the live tablespace ceilings') + (d.asOf ? ', ' + fDay(dayN(d.asOf)) : '') + '), ' +
-        (d.dtf != null ? 'full in <b class="' + tone + '">' + fDays(d.dtf) + '</b>' + (d.fullDay ? ' (by ' + fDayY(dayN(d.fullDay)) + (d.dtfW != null ? ', worst case ' + fDays(d.dtfW) : '') + ')' : '')
+        (d.src === 'OVERRIDE' ? 'set by the operator' : 'from the live tablespace ceilings') + (d.asOf ? ', ' + fWhen(dayN(d.asOf)) : '') + '), ' +
+        (d.dtf != null ? 'full in <b class="' + tone + '">' + fDays(d.dtf) + '</b>' + (d.fullDay && d.dtf <= HORIZON ? ' (by ' + fDayY(dayN(d.fullDay)) + (d.dtfW != null ? ', worst case ' + fDays(d.dtfW) : '') + ')' : '')
           : 'does <b>not fill</b> at the fitted rates') +
         '. ' + (d.nGrow || 0) + ' growing tablespaces take ' + num(d.grow, 1) + ' MiB a day' + (d.top ? ': ' + esc(d.top) + ' MiB/day' : '') + '</div>';
     }).join('');
@@ -1131,8 +1150,8 @@
       (f.gpp != null ? '<span>family ' + sign(f.gpp) + gib(Math.abs(f.gpp)) + ' a period</span>' : '') + '</div>'];
     o.push('<table class="ftab"><thead><tr><th>Member</th><th>State</th><th class="n">Used</th><th class="n">Ceiling</th><th class="n">Final</th><th>Filled</th></tr></thead><tbody>');
     c.ms.forEach(function (m) {
-      var filled = m.st === 'FILLING' ? (m.ff ? 'since ' + fDay(dayN(m.ff)) : 'filling') + (m.rate != null ? ', ' + num(m.rate * 1024, 0) + ' MiB/d' : '')
-        : m.fd != null ? m.fd + ' days to ' + fDay(dayN(m.ft)) : '';
+      var filled = m.st === 'FILLING' ? (m.ff ? 'since ' + fWhen(dayN(m.ff)) : 'filling') + (m.rate != null ? ', ' + num(m.rate * 1024, 0) + ' MiB/d' : '')
+        : m.fd != null ? m.fd + ' days to ' + fWhen(dayN(m.ft)) : '';
       o.push('<tr class="' + esc(String(m.st || '').toLowerCase()) + '"><td>' + esc(m.t) + '</td><td>' + esc(String(m.st || '').toLowerCase()) + '</td>' +
         '<td class="n">' + gib(m.used) + '</td><td class="n">' + gib(m.lim) + '</td><td class="n">' + gib(m.fin) + '</td><td>' + filled + '</td></tr>');
     });
@@ -1198,25 +1217,28 @@
   }
 
   var listed = alerts.filter(function (a) { return a.sev === 'CRIT' || a.sev === 'WARN'; });
-  var nFitOk = present.reduce(function (n, s) { return n + s.ms.filter(function (m) { return m.f.q === 'OK'; }).length; }, 0);
+  // Forecasts are counted over every fit in scope, as the text report's
+  // coverage line and the briefing count them; a card can fold several.
+  var nFits = (D.fits || []).length;
+  var nFitOk = (D.fits || []).filter(function (f) { return f.q === 'OK'; }).length;
   var plural = function (n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); };
   html.push('<section id="overview" class="ov">');
   var top = listed[0];
   if (top) {
     var tm = metricBySeries[key(top.dbid, top.con, top.s)];
     var fact = /_ANOM$/.test(top.kind) ? 'unusual on ' + alertWhen(top)
-      : alertFact(top, tm) + (top.unit === 'DAYS' || top.u === 'DAYS' ? ', on ' + fDay(Math.round(LAST + top.v)) : '');
+      : alertFact(top, tm) + (top.unit === 'DAYS' || top.u === 'DAYS' ? (fWhen(LAST + top.v) ? ', on ' + fWhen(LAST + top.v) : '') : '');
     html.push('<h1>' + esc(tm ? tm.name : top.s) + ' ' + fact.replace(/<[^>]*>/g, '') + '.</h1>');
   } else {
     html.push('<h1>Nothing needs attention.</h1>');
   }
-  html.push('<p class="lede">' + nCrit + ' critical and ' + plural(nWarn, 'warning') + ' across ' + nSeries + ' series in ' + plural(present.length, 'metric') + '.' +
+  html.push('<p class="lede">' + nCrit + ' critical and ' + plural(nWarn, 'warning') + ' across ' + plural(nSeries, 'chart') + ' in ' + plural(present.length, 'metric') + '.' +
     (absent.length ? ' No data for ' + absent.map(function (s) { return esc(s.fam.title); }).join(', ') + '.' : '') + '</p>');
   html.push('<div class="tally">' +
     '<div' + (nCrit ? ' class="crit"' : '') + '><b>' + nCrit + '</b><span>critical</span></div>' +
     '<div' + (nWarn ? ' class="warn"' : '') + '><b>' + nWarn + '</b><span>warning</span></div>' +
-    '<div><b>' + nOk + '</b><span>of ' + nSeries + ' series healthy</span></div>' +
-    '<div><b>' + nFitOk + '/' + nSeries + '</b><span>fits graded OK</span></div></div>');
+    '<div><b>' + nOk + '</b><span>of ' + nSeries + ' charts healthy</span></div>' +
+    '<div><b>' + nFitOk + '/' + nFits + '</b><span>forecasts graded OK</span></div></div>');
 
   html.push(spaceHtml());
 

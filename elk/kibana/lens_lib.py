@@ -29,10 +29,14 @@ GREEN = "#24c292"
 GREY = "#98a2b3"
 
 # "Current" panels (KPI tiles, alert tables) read only the latest export.
-# Fit and alert docs are stamped with the export day, so a 2-day window
-# always holds the newest run without needing a "latest" aggregation Lens
-# cannot express for counts.
-KQL_LATEST = '@timestamp >= "now-2d"'
+# Fit, alert and verdict docs are stamped with the export instant
+# (cap.exported_at), so with one export a day the last 25 hours hold the
+# newest run (and the one before it only in the hour after a run). Lens
+# cannot express "the newest export" for counts. Tiles count cap.key, the
+# record's identity across the fleet; tables keep each key once and show its
+# last value.
+LATEST_HOURS = 25
+KQL_LATEST = f'@timestamp >= "now-{LATEST_HOURS}h"'
 # Panels that can only hold history (growth, anomalies) skip the forecast
 # half of the dashboard's future-reaching time axis.
 PAST = {"from": "now-120d", "to": "now"}
@@ -110,20 +114,6 @@ def col_last_value(field, label, kql=None, data_type="number", fmt=None,
                    sort_field="@timestamp"):
     return col_metric("last_value", field, label, kql=kql, fmt=fmt,
                       params={"sortField": sort_field}, data_type=data_type)
-
-
-def col_static(value, label):
-    """Constant for a reference-line layer (e.g. the 80 % saturation line)."""
-    return {
-        "label": label,
-        "customLabel": True,
-        "dataType": "number",
-        "operationType": "static_value",
-        "isBucketed": False,
-        "isStaticValue": True,
-        "params": {"value": str(value)},
-        "references": [],
-    }
 
 
 def col_date_histogram(interval="1d", label="@timestamp", empty_rows=True):
@@ -615,29 +605,32 @@ def add_nav_panel(b, name="nav"):
 
 
 def add_alerts_table(b, name, title, x, y, w, h, kql):
-    """Latest export's alerts, one row per (db, series, alert kind)."""
+    """Latest export's alerts, one row per state_key (alert kind, db, series,
+    baseline mode), with its newest severity and message."""
     q = f"cap.record:alert and {KQL_LATEST} and ({kql})"
     sev = b.uid(f"col:{name}-sev")
     kind = b.uid(f"col:{name}-kind")
     tgt = b.uid(f"col:{name}-target")
     db = b.uid(f"col:{name}-db")
     ser = b.uid(f"col:{name}-series")
+    mode = b.uid(f"col:{name}-mode")
     rank = b.uid(f"col:{name}-rank")
     msg = b.uid(f"col:{name}-msg")
     cols = {
-        rank: col_max("cap.sev_rank", "Rank", fmt=fmt_number(0)),
-        sev: col_terms("cap.sev", "Sev", rank, size=5, direction="asc"),
+        rank: col_last_value("cap.sev_rank", "Rank", fmt=fmt_number(0)),
+        sev: col_last_value("cap.sev", "Sev", data_type="string"),
         kind: col_terms("cap.alert_kind", "Alert", None, size=20),
         tgt: col_target(),
         db: col_terms("cap.db", "Database", None, size=200),
         ser: col_terms("cap.series", "Series", None, size=200, missing=True),
+        mode: col_terms("cap.baseline_mode", "Mode", None, size=5, missing=True),
         msg: col_last_value("cap.message.keyword", "Message", data_type="string"),
     }
-    order = [sev, kind, tgt, db, ser, rank, msg]
+    order = [kind, tgt, db, ser, mode, sev, rank, msg]
     state = table_state(order, rank, direction="asc", page_size=8, overrides={
         rank: {"hidden": True}, sev: {"width": 70}, tgt: {"width": 130},
         db: {"width": 190},
-        ser: {"width": 190},
+        ser: {"width": 190}, mode: {"width": 110},
         kind: {"width": 170}})
     b.add_lens(name, title, x, y, w, h, "lnsDatatable", state, cols, order,
                query=q)

@@ -46,24 +46,25 @@ while [ $# -gt 0 ]; do
   esac; shift
 done
 REMOTE=awr_cap_$(echo "$SCHEMA" | tr 'A-Z' 'a-z')
-SSH="ssh -p 2200 oracle@dbmint"
+. "$HERE/test/lever_env.sh"
+SSH=$TEST_SSH
 LOG=/tmp/dbmint_scale_${SCHEMA}.log
 TSV=/tmp/dbmint_scale_${SCHEMA}.tsv
 
 python3 "$HERE"/repository/build.py --check || { echo "generated seam stale: not syncing"; exit 4; }
 "$HERE"/test/lint_dba_hist.sh >/dev/null || { echo "lint_dba_hist failed: not syncing"; exit 4; }
-rsync -az --delete -e 'ssh -p 2200' \
+rsync -az --delete -e "$TEST_RSH" \
   --exclude .git --exclude .claude --exclude reports --exclude '__pycache__' \
   --exclude grafana/.ords.env --exclude grafana/ords/config --exclude grafana/.env \
-  "$HERE"/ oracle@dbmint:~/"$REMOTE"/ || exit 3
+  "$HERE"/ "$TEST_DEST":~/"$REMOTE"/ || exit 3
 
 run() {   # run <label> <SQL*Plus lines>: one session, exit status of sqlplus
   echo "### $1" >> "$LOG"
   $SSH 'bash -s' <<REMOTE_EOF >> "$LOG" 2>&1
-export ORACLE_SID=cdb1; export ORAENV_ASK=NO; . oraenv >/dev/null 2>&1
+$TEST_ORAENV
 cd ~/$REMOTE && sqlplus -S -L / as sysdba <<'SQL'
 WHENEVER SQLERROR EXIT FAILURE
-ALTER SESSION SET CONTAINER = PDB1;
+ALTER SESSION SET CONTAINER = $TEST_PDB;
 ALTER SESSION SET CURRENT_SCHEMA = $SCHEMA;
 SET SERVEROUTPUT ON SIZE UNLIMITED
 $2

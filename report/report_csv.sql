@@ -27,7 +27,9 @@
 -- Arguments: [dbid] [con_dbid] [LIVE|SNAPSHOT], each optional, '-' skips one,
 -- UNDEFINEd at the end. SNAPSHOT writes every file from the <view>_S table of
 -- the view (cap_results.snap_views), the rows of the newest refresh run,
--- with the same columns as LIVE. Dates print as
+-- with the same columns as LIVE. The one exception is capr_alerts.csv: under
+-- SNAPSHOT its rows are CAPR_ALERTS_LATEST's (open, unacknowledged), the
+-- list the other drivers show, in CAPR_ALERTS's columns. Dates print as
 -- YYYY-MM-DD HH24:MI:SS, numbers unformatted (NUMFORMAT TM9).
 --
 SET APPINFO OFF
@@ -70,16 +72,24 @@ SELECT NVL(TRIM('&1'), '-') AS cap_a1, NVL(TRIM('&2'), '-') AS cap_a2 FROM dual;
 
 -- cap_s: the snapshot suffix (a read written capr_x plus cap_s is CAPR_X_S
 -- under SNAPSHOT).
+-- cap_alerts_sql: the alert list's file. LIVE reads CAPR_ALERTS; SNAPSHOT
+-- reads CAPR_ALERTS_LATEST (the open, unacknowledged alerts the other three
+-- drivers list under SNAPSHOT) in CAPR_ALERTS's columns.
 COLUMN cap_dir   NEW_VALUE cap_dir   NOPRINT
 COLUMN eff_s     NEW_VALUE cap_s     NOPRINT
+COLUMN eff_alsql NEW_VALUE cap_alerts_sql NOPRINT
 SELECT 'reports/cap_csv_' || '&cap_stem' || '_'
          || TO_CHAR(SYSDATE,'YYYYMMDDHH24MISS')                AS cap_dir,
-       CASE WHEN UPPER(TRIM('&3')) = 'SNAPSHOT' THEN '_s' END   AS eff_s
+       CASE WHEN UPPER(TRIM('&3')) = 'SNAPSHOT' THEN '_s' END   AS eff_s,
+       CASE WHEN UPPER(TRIM('&3')) = 'SNAPSHOT'
+            THEN 'report/sections/csv_alerts_snapshot.sql'
+            ELSE 'report/sections/csv_alerts_live.sql' END      AS eff_alsql
 FROM   dual;
 COLUMN 1 CLEAR
 COLUMN 2 CLEAR
 COLUMN 3 CLEAR
 COLUMN eff_s     CLEAR
+COLUMN eff_alsql CLEAR
 COLUMN cap_a1    CLEAR
 COLUMN cap_a2    CLEAR
 COLUMN cap_dir   CLEAR
@@ -90,11 +100,7 @@ SET MARKUP CSV ON DELIMITER , QUOTE ON
 
 EXEC DBMS_APPLICATION_INFO.SET_ACTION('capr_alerts')
 SPOOL &cap_dir/capr_alerts.csv
-SELECT *
-FROM   capr_alerts&cap_s
-WHERE  (&cap_sdbid IS NULL OR dbid = &cap_sdbid)
-  AND  (&cap_scon  IS NULL OR con_dbid = &cap_scon)
-ORDER  BY sev_rank, kind, db_pdb, series_key, day_dt;
+@@&cap_alerts_sql
 SPOOL OFF
 
 EXEC DBMS_APPLICATION_INFO.SET_ACTION('capr_tbspc_days_to_full')
@@ -265,13 +271,13 @@ SET MARKUP CSV OFF
 SET NUMFORMAT ""
 
 -- SQL*Plus 19c starts every CSV spool with an empty line (verified with
--- NEWPAGE NONE / 0 and PAGESIZE 0); drop it so line 1 is the header.
-HOST sed -i '1{/^$/d}' &cap_dir/*.csv
--- A SNAPSHOT file starts with the table's snap_run_id (CSV markup ignores
--- COLUMN NOPRINT, 19c): drop that first field, so both sources write the
--- view's columns. A LIVE header never starts with it, so LIVE files stay.
-HOST sed -i -E '/^"SNAP_RUN_ID",/,$ s/^("SNAP_RUN_ID"|"?[0-9]+"?),//' &cap_dir/*.csv
+-- NEWPAGE NONE / 0 and PAGESIZE 0), and a SNAPSHOT file with the table's
+-- snap_run_id (CSV markup ignores COLUMN NOPRINT, 19c). report/csv_tidy.sh
+-- drops both, so line 1 is the header and both sources write the view's
+-- columns. sh and awk only: no sed -i, which only GNU sed takes. A file it
+-- cannot rewrite prints an AWRCAP-ERROR line (run_report.sh fails on it).
 SET TERMOUT ON
+HOST sh report/csv_tidy.sh &cap_dir
 SET PAGESIZE 200
 SET NEWPAGE 1
 
@@ -281,6 +287,7 @@ EXEC DBMS_APPLICATION_INFO.SET_CLIENT_INFO(NULL)
 UNDEFINE 1
 UNDEFINE 2
 UNDEFINE 3
+UNDEFINE cap_alerts_sql
 
 PROMPT
 PROMPT CSV written to: &cap_dir

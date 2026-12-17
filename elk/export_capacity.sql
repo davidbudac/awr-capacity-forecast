@@ -5,7 +5,7 @@
 -- strict), so every key emitted here must exist there.
 --
 -- Run where the CAP* views resolve unqualified (CURRENT_SCHEMA), e.g.
---   SQL> DEFINE cap_source = 'cdb1/PDB1:CAPDEMO'
+--   SQL> DEFINE cap_source = 'cdb1/PDB1:AWRCAP'
 --   SQL> @elk/export_capacity.sql
 -- cap_source defaults to <db_name>/<con_name>:<current_schema>.
 --
@@ -48,8 +48,16 @@ END;
 -- labels (db, db_name, con_name) next to dbid/con_dbid, and ends in the
 -- join tgt (alias tg), which names the dbid's target.
 -- Timestamps: every day and hour below is the DB wall clock labelled Z (a
--- label, not a UTC conversion; Kibana runs with dateFormat:tz = UTC, set by
--- elk/setup.sh). Only exported_at is a true UTC instant.
+-- label, not a UTC conversion; Kibana should display UTC, see
+-- elk/README.md). Only exported_at is a true UTC instant.
+-- The records that hold the current state (fit, alert, alert_volume,
+-- tbspc_shared, disk, family, family_member, mem_verdict, mem_evidence)
+-- carry one id per key and export day and are stamped exported_at: the
+-- dashboards' "latest" panels read the last 25 hours, which holds one daily
+-- export. cap.key is the record's identity without the day (an alert's
+-- state_key; dbid|con_dbid|kind|series for a fit or an anomaly;
+-- dbid|instance|area for a verdict): the boards count and group on it, so a
+-- tablespace name in five databases counts five times.
 -- target_name is the suite's name of the dbid (one target per dbid): every
 -- FROM ends in the join tgt, and ident names it, so a record type gets the
 -- column by ending its FROM with the same word.
@@ -145,9 +153,10 @@ FROM   capr_forecast_points t
 SELECT JSON_OBJECT(
          'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH('fit|' || t.dbid || '|' || t.con_dbid
                     || '|' || t.kind || '|' || t.series || '|' || :export_day, 'MD5'))),
-         '@timestamp' VALUE :export_day || 'T00:00:00Z',
+         '@timestamp' VALUE :exported_at,
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'fit', 'kind' VALUE t.kind, 'series' VALUE t.series,
+             'key' VALUE t.dbid || '|' || t.con_dbid || '|' || t.kind || '|' || t.series,
              &ident,
              'unit'            VALUE t.unit,
              'method'          VALUE t.method,
@@ -192,15 +201,21 @@ LEFT   JOIN capr_fit_track tr
 &tgt;
 
 -- anomaly: CAPR_ANOMALIES, one per (event, baseline mode). doc_key keys on
--- kind, series, mode and the event hour; a level shift keys on obs_day (the
--- window's last day), so it is overwritten, not duplicated, as the window
--- slides, while its @timestamp is the window's first day. HOUR rows carry
--- their hour in @timestamp; DAY rows land on midnight.
+-- kind, series, mode and the event hour. A level shift (CPU_SHIFT) keys on
+-- its container and metric only: CAPA_CPU_SHIFT holds one current shift per
+-- metric, its window slides every day, and so does doc_key's obs_day, which
+-- would add one document per export day to a shift that lasts. Its
+-- @timestamp is the window's first day. HOUR rows carry their hour in
+-- @timestamp; DAY rows land on midnight.
 SELECT JSON_OBJECT(
-         'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH(t.doc_key, 'MD5'))),
+         'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH(
+                    CASE WHEN t.anomaly_kind = 'CPU_SHIFT'
+                         THEN 'anom|' || t.dbid || '|' || t.con_dbid || '|CPU_SHIFT|' || t.series
+                         ELSE t.doc_key END, 'MD5'))),
          '@timestamp' VALUE TO_CHAR(t.ts, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'anomaly', 'kind' VALUE t.kind, 'series' VALUE t.series,
+             'key' VALUE t.dbid || '|' || t.con_dbid || '|' || t.kind || '|' || t.series,
              &ident,
              'unit'         VALUE t.unit,
              'anomaly'      VALUE 'true' FORMAT JSON,
@@ -237,7 +252,7 @@ FROM   capr_anomalies t
 -- ===================================================================
 SELECT JSON_OBJECT(
          'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH('alert|' || t.alert_key || '|' || :export_day, 'MD5'))),
-         '@timestamp' VALUE :export_day || 'T00:00:00Z',
+         '@timestamp' VALUE :exported_at,
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'alert',
              'kind'   VALUE CASE WHEN t.kind LIKE 'TBSPC%'  THEN 'TBSPC'
@@ -245,6 +260,7 @@ SELECT JSON_OBJECT(
                                  WHEN t.kind = 'DISK_FULL'  THEN 'DISK'
                                  ELSE 'CPU' END,
              'series' VALUE t.series_key,
+             'key'    VALUE t.state_key,
              &ident,
              'unit'       VALUE LOWER(t.unit),
              'alert_kind' VALUE t.kind,
@@ -267,7 +283,7 @@ FROM  (SELECT a.*, NVL(c.db_pdb, TO_CHAR(a.con_dbid)) AS db, c.db_name, c.con_na
 -- The floor and mode columns are set on the anomaly kinds only.
 SELECT JSON_OBJECT(
          'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH('vol|' || t.state_key || '|' || :export_day, 'MD5'))),
-         '@timestamp' VALUE :export_day || 'T00:00:00Z',
+         '@timestamp' VALUE :exported_at,
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'alert_volume',
              'kind'   VALUE CASE WHEN t.kind LIKE 'TBSPC%'  THEN 'TBSPC'
@@ -304,7 +320,7 @@ FROM  (SELECT v.*, NVL(c.db_pdb, TO_CHAR(v.con_dbid)) AS db, c.db_name, c.con_na
 
 -- ===================================================================
 -- The shared disk (ddl/33) and the tablespace families (ddl/32), each
--- stamped with the export day like fit.
+-- stamped with the export like fit.
 -- ===================================================================
 -- tbspc_shared: CAPR_TBSPC_SHARED, one per tablespace: its forecast against
 -- the disk all tablespaces of the database share. A record of its own, not
@@ -312,7 +328,7 @@ FROM  (SELECT v.*, NVL(c.db_pdb, TO_CHAR(v.con_dbid)) AS db, c.db_name, c.con_na
 SELECT JSON_OBJECT(
          'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH('shared|' || t.dbid || '|' || t.con_dbid
                     || '|' || t.tablespace_name || '|' || :export_day, 'MD5'))),
-         '@timestamp' VALUE :export_day || 'T00:00:00Z',
+         '@timestamp' VALUE :exported_at,
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'tbspc_shared', 'kind' VALUE 'TBSPC', 'series' VALUE t.tablespace_name,
              &ident,
@@ -348,7 +364,7 @@ FROM  (SELECT s.*, s.db_pdb AS db, c.db_name, c.con_name
 SELECT JSON_OBJECT(
          'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH('disk|' || t.dbid || '|' || t.disk_name
                     || '|' || :export_day, 'MD5'))),
-         '@timestamp' VALUE :export_day || 'T00:00:00Z',
+         '@timestamp' VALUE :exported_at,
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'disk', 'kind' VALUE 'DISK', 'series' VALUE t.series_key,
              &ident,
@@ -385,7 +401,7 @@ FROM  (SELECT d.*, c.db_name, c.con_name
 SELECT JSON_OBJECT(
          'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH('fam|' || t.dbid || '|' || t.con_dbid
                     || '|' || t.family_name || '|' || :export_day, 'MD5'))),
-         '@timestamp' VALUE :export_day || 'T00:00:00Z',
+         '@timestamp' VALUE :exported_at,
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'family', 'kind' VALUE 'TBSPC', 'series' VALUE t.family_name,
              &ident,
@@ -435,7 +451,7 @@ FROM  (SELECT f.*, f.db_pdb AS db, c.db_name, c.con_name
 SELECT JSON_OBJECT(
          'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH('famm|' || t.dbid || '|' || t.con_dbid
                     || '|' || t.tablespace_name || '|' || :export_day, 'MD5'))),
-         '@timestamp' VALUE :export_day || 'T00:00:00Z',
+         '@timestamp' VALUE :exported_at,
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'family_member', 'kind' VALUE 'TBSPC', 'series' VALUE t.tablespace_name,
              &ident,
@@ -468,7 +484,7 @@ FROM  (SELECT m.*, m.db_pdb AS db, c.db_name, c.con_name
 -- ===================================================================
 -- Memory sizing (M26.4 report views). Instance level: con_dbid = dbid, so
 -- db is the root container's label. cap.kind = MEM. Verdicts and evidence
--- are stamped with the export day, like fit: a re-export the same day
+-- are stamped with the export, like fit: a re-export the same day
 -- replaces them and the verdict history stays in the index. Report content
 -- only: nothing here is an alert.
 -- ===================================================================
@@ -476,9 +492,10 @@ FROM  (SELECT m.*, m.db_pdb AS db, c.db_name, c.con_name
 SELECT JSON_OBJECT(
          'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH('memv|' || t.dbid || '|' || t.instance_number
                     || '|' || t.area || '|' || :export_day, 'MD5'))),
-         '@timestamp' VALUE :export_day || 'T00:00:00Z',
+         '@timestamp' VALUE :exported_at,
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'mem_verdict', 'kind' VALUE 'MEM', 'series' VALUE t.area,
+             'key' VALUE t.dbid || '|' || t.instance_number || '|' || t.area,
              &ident,
              'mem' VALUE JSON_OBJECT(
                  'instance_number'  VALUE t.instance_number,
@@ -517,7 +534,7 @@ FROM  (SELECT v.*, v.db_pdb AS db, c.db_name, c.con_name
 SELECT JSON_OBJECT(
          'id' VALUE LOWER(RAWTOHEX(STANDARD_HASH('meme|' || t.dbid || '|' || t.instance_number
                     || '|' || t.area || '|' || t.kind || '|' || t.signal || '|' || :export_day, 'MD5'))),
-         '@timestamp' VALUE :export_day || 'T00:00:00Z',
+         '@timestamp' VALUE :exported_at,
          'cap' VALUE JSON_OBJECT(
              'record' VALUE 'mem_evidence', 'kind' VALUE 'MEM', 'series' VALUE t.area,
              &ident,

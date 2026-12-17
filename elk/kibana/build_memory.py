@@ -38,19 +38,19 @@ def kpi(name, title, x, col, pal):
 
 
 kpi("kpi-action", "Areas needing action", 24, col_unique_count(
-    "cap.series", "Areas needing action",
+    "cap.key", "Areas needing action",
     kql=f"{VERDICT} and cap.mem.actionable:true", fmt=fmt_number(0)),
     alarm_when_nonzero(AMBER))
 kpi("kpi-under", "Undersized or thrashing", 30, col_unique_count(
-    "cap.series", "Undersized or thrashing",
+    "cap.key", "Undersized or thrashing",
     kql=f"{VERDICT} and cap.mem.grade:(UNDERSIZED or THRASHING)",
     fmt=fmt_number(0)), alarm_when_nonzero(RED))
 kpi("kpi-over", "Oversized or drifting", 36, col_unique_count(
-    "cap.series", "Oversized or drifting",
+    "cap.key", "Oversized or drifting",
     kql=f"{VERDICT} and cap.mem.grade:(OVERSIZED or DRIFTING)",
     fmt=fmt_number(0)), alarm_when_nonzero(AMBER))
 kpi("kpi-unjudged", "Could not be judged", 42, col_unique_count(
-    "cap.series", "Could not be judged",
+    "cap.key", "Could not be judged",
     kql=f"{VERDICT} and cap.mem.grade:INSUFFICIENT_EVIDENCE",
     fmt=fmt_number(0)), alarm_when_nonzero(AMBER))
 

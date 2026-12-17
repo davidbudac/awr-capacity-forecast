@@ -20,12 +20,12 @@
 #      CLAUDE.md "Persisted tables survive a re-install" bullet, case-insensitive;
 #   7. every profiles/*.env is named in docs/reference.html as --profile NAME or
 #      NAME.env, and in the --profile help of install.sh;
-#   8. no tracked file but PLAN.md and bench/ names the retired warehouse mode
+#   8. no tracked file but dev/ and bench/ names the retired warehouse mode
 #      (M24.9): its views, owner, seam file, profile, role or deploy_mode;
 #   9. README.md's diagrams (docs/diagrams/readme/*.svg) match the docs pages
 #      they are copied from (docs/diagrams/readme_svgs.py --check), and every
 #      image README.md names exists.
-#  10. no tracked file but PLAN.md and bench/ names the retired local mode
+#  10. no tracked file but dev/ and bench/ names the retired local mode
 #      (M25): its deploy_mode value, create_owner's owner_mode define or
 #      ddl/10's old file name, except the allow-listed lines that exist to
 #      reject or explain it.
@@ -34,7 +34,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 2
 . test/repo_files.sh
 REF=docs/reference.html
-DOCS=$(repo_only README.md CLAUDE.md PLAN.md docs/*.html docs/design.md grafana/API.md \
+DOCS=$(repo_only README.md CLAUDE.md dev/PLAN.md docs/*.html docs/design.md grafana/API.md \
                  elk/README.md apex/README.md bench/README.md)
 rc=0
 
@@ -141,9 +141,9 @@ report "profiles/*.env named in $REF (--profile NAME or NAME.env)" "$n_profiles"
 report "profiles/*.env named in the install.sh --profile help" "$n_profiles" "$miss_help"
 
 # ---- 8. retired warehouse mode -----------------------------------------------------
-# PLAN.md keeps the milestone history, bench/'s warehouses are SwingBench's, and
+# dev/ keeps the milestone history and the work orders, bench/'s warehouses are SwingBench's, and
 # this script spells out the tokens it looks for.
-live=$(repo_files '*' | grep -v -E '^(PLAN\.md$|bench/|test/docs_lint\.sh$)')
+live=$(repo_files '*' | grep -v -E '^(dev/|bench/|test/docs_lint\.sh$)')
 grep_live() {   # grep_live <ERE>: "path:line:text" for every match, binary files skipped
   printf '%s\n' "$live" | tr '\n' '\0' | xargs -0 grep -n -H -I -i -E -e "$1" --
 }

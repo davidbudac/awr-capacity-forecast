@@ -158,10 +158,12 @@ DECLARE
 
   dtf_warn NUMBER;
   dtf_crit NUMBER;
+  accel_min NUMBER;
   cpu_sat  NUMBER;
   nf_warn  NUMBER;
   nf_crit  NUMBER;
   sat_pct  NUMBER;
+  mem_days NUMBER;
 
   v_snap_run  NUMBER;
   v_scope_lbl VARCHAR2(1000);
@@ -213,6 +215,9 @@ DECLARE
   c_beh_kinds CONSTANT VARCHAR2(100) := ',TBSPC_ANOM,CPU_ANOM,DBCPU_ANOM,SERIES_ANOM,CPU_SHIFT,';
   c_gib CONSTANT NUMBER := 1073741824;
   c_mib CONSTANT NUMBER := 1048576;
+  -- A forecast further out than this prints "> 10 y" and no date (the text
+  -- and HTML reports use the same rule).
+  c_horizon CONSTANT NUMBER := 3650;
 
   PROCEDURE p(line IN VARCHAR2) IS
   BEGIN
@@ -465,7 +470,7 @@ DECLARE
         a.sent   := 'Add ' || fx1(NVL(NULLIF(f.need_gib_90, 0), f.need_gib_30)) || ' GiB to ' || ts
                     || ' in ' || con || ', or purge.';
         a.detail := fx0(f.pct) || '% full, growing ' || rate_txt(f.slope_per_day) || ' a day'
-                    || CASE WHEN f.accel > 1.5 THEN ', accelerating (&times;' || fx1(f.accel) || ' its 90-day rate)' END
+                    || CASE WHEN f.accel >= accel_min THEN ', accelerating (&times;' || fx1(f.accel) || ' its 90-day rate)' END
                     || '.';
       WHEN a.kind = 'TBSPC_NEARFULL' THEN
         a.by_day := NULL;
@@ -610,15 +615,21 @@ DECLARE
     RETURN CASE WHEN t_act(j).by_day IS NULL THEN 'now' ELSE 'by ' || dfmt(t_act(j).by_day, 'S') END;
   END when_txt;
 
-  -- "A by 21 Nov, B by 1 Dec and C now" over actions p_from .. p_from + p_max - 1.
+  -- "A by 21 Nov, B by 1 Dec and C now" over actions p_from .. p_from + p_max - 1,
+  -- "..., C now and two more" when actions follow, so the list adds up to the
+  -- count the sentence gives.
   FUNCTION act_list(p_from IN PLS_INTEGER, p_max IN PLS_INTEGER) RETURN VARCHAR2 IS
     v    VARCHAR2(4000);
     last PLS_INTEGER := LEAST(t_act.COUNT, p_from + p_max - 1);
+    more PLS_INTEGER := t_act.COUNT - LEAST(t_act.COUNT, p_from + p_max - 1);
   BEGIN
     FOR j IN p_from .. last LOOP
-      v := v || CASE WHEN j = p_from THEN NULL WHEN j = last THEN ' and ' ELSE ', ' END
+      v := v || CASE WHEN j = p_from THEN NULL WHEN j = last AND more = 0 THEN ' and ' ELSE ', ' END
              || esc(act_lbl(j)) || ' ' || when_txt(j);
     END LOOP;
+    IF more > 0 THEN
+      v := v || ' and ' || words(more) || ' more';
+    END IF;
     RETURN v;
   END act_list;
 
@@ -727,7 +738,8 @@ DECLARE
     FOR k IN 1 .. LEAST(2, far.COUNT) LOOP
       i := far(k);
       rt := rt || CASE WHEN k > 1 THEN ', ' END || esc(lbl_t(i)) || ' ' || ev_what(i, TRUE) || ' '
-               || mon_yy(t_fit(i).last_day + t_fit(i).days_to_full);
+               || CASE WHEN t_fit(i).days_to_full > c_horizon THEN 'in &gt; 10 y'
+                       ELSE mon_yy(t_fit(i).last_day + t_fit(i).days_to_full) END;
       rt_n := rt_n + LENGTH(lbl_t(i)) + LENGTH(ev_what(i, TRUE)) + 11;
     END LOOP;
     rt_x0 := sx(c_span) - (rt_n + 12) * 6.2;
@@ -1008,7 +1020,7 @@ DECLARE
       v_verd := CASE WHEN t_al(best).n_days = 1 THEN 'An unusual day on ' || dfmt(t_al(best).first_day, 'S')
                      ELSE words(t_al(best).n_days, TRUE) || ' unusual days since ' || dfmt(t_al(best).first_day, 'S') END
                 || ', peak robust z ' || NVL(TO_CHAR(t_al(best).max_z, 'FMS99990.0'), 'off the scale') || '.';
-    ELSIF f.accel > 1.5 THEN
+    ELSIF f.accel >= accel_min THEN
       v_verd := 'Growth is ' || fx1(f.accel) || '&times; its 90-day rate.';
     END IF;
 
@@ -1046,15 +1058,17 @@ DECLARE
          END
       || '<dt>Growth</dt><dd>'
       || CASE f.kind
-           WHEN 'TBSPC' THEN rate_txt(f.slope_per_day) || '/day' || CASE WHEN f.accel > 1.5 THEN ', accelerating' END
+           WHEN 'TBSPC' THEN rate_txt(f.slope_per_day) || '/day' || CASE WHEN f.accel >= accel_min THEN ', accelerating' END
            WHEN 'CPU' THEN TO_CHAR(f.slope_per_day, 'FMS990.00') || ' points/day'
            ELSE CASE WHEN f.slope_per_day >= 0 THEN '+' END || num(f.slope_per_day) || unit_sfx(f.unit) || '/day'
          END || '</dd>'
       || '<dt>' || CASE f.kind WHEN 'TBSPC' THEN 'Full' ELSE 'Reaches the line' END || '</dt><dd>'
       || CASE WHEN f.days_to_full IS NULL THEN 'not on the current trend'
+              WHEN f.days_to_full > c_horizon THEN 'in &gt; 10 y'
+                   || CASE WHEN f.days_to_full_lo <= c_horizon THEN ' (worst case ' || dfmt(f.last_day + f.days_to_full_lo, 'S') || ')' END
               ELSE dfmt(f.last_day + f.days_to_full, 'S')
                    || CASE WHEN f.days_to_full_lo IS NOT NULL THEN ' (worst case ' || day_mon(f.last_day + f.days_to_full_lo, f.last_day + f.days_to_full)
-                           || CASE WHEN f.days_to_full_hi IS NOT NULL THEN ', best ' || day_mon(f.last_day + f.days_to_full_hi, f.last_day + f.days_to_full) END
+                           || CASE WHEN f.days_to_full_hi <= c_horizon THEN ', best ' || day_mon(f.last_day + f.days_to_full_hi, f.last_day + f.days_to_full) END
                            || ')' END
          END || '</dd>'
       || '<dt>Fit</dt><dd>' || esc(f.quality) || CASE WHEN f.r2 IS NOT NULL THEN ', R&sup2; ' || TO_CHAR(f.r2, 'FM990.00') END
@@ -1135,8 +1149,9 @@ BEGIN
   p('</style></head><body><div class="page">');
 
   BEGIN
-    SELECT dtf_warn, dtf_crit, cpu_sat_pct, nearfull_warn_pct, nearfull_crit_pct, series_sat_pct
-    INTO   dtf_warn, dtf_crit, cpu_sat, nf_warn, nf_crit, sat_pct
+    SELECT dtf_warn, dtf_crit, cpu_sat_pct, nearfull_warn_pct, nearfull_crit_pct, series_sat_pct,
+           mem_window_days, accel_ratio_min
+    INTO   dtf_warn, dtf_crit, cpu_sat, nf_warn, nf_crit, sat_pct, mem_days, accel_min
     FROM   cap_cfg;
     SELECT MAX(snap_run_id) INTO v_snap_run FROM capr_container_s;
     IF s_dbid IS NOT NULL OR s_con IS NOT NULL THEN
@@ -1260,7 +1275,9 @@ BEGIN
       END IF;
     END IF;
     IF t_fit.COUNT > 0 THEN
-      l := LTRIM(l || ' ' || words(n_ok, TRUE) || ' of ' || words(t_fit.COUNT) || ' forecasts are reliable.');
+      -- t_fit holds the current fits only; the HTML tally and the text
+      -- coverage line count every fit (a stale one too) and say so.
+      l := LTRIM(l || ' ' || words(n_ok, TRUE) || ' of ' || words(t_fit.COUNT) || ' current forecasts are reliable.');
     END IF;
     p('<h1>' || h || '</h1>');
     p('<p class="lede">' || l || '</p>');
@@ -1284,7 +1301,7 @@ BEGIN
     ELSIF t_act.COUNT = 0 THEN
       p('<p class="quiet">Nothing to do. Every forecast stays clear of its limit for at least ' || fx0(dtf_warn) || ' days.</p>');
     ELSE
-      p('<p class="sub">Each item has a worst-case date, taken from the upper 95% band of its forecast.</p>');
+      p('<p class="sub">Each item has a worst-case date, taken from the high edge of the forecast band (for a tablespace the wider of the regression band and the daily-rate model).</p>');
       p('<ol class="todo">');
       FOR j IN 1 .. LEAST(t_act.COUNT, top_n) LOOP
         p('<li class="' || LOWER(t_act(j).sev) || '"><span class="by">' || when_txt(j) || '</span><p>' || t_act(j).sent
@@ -1358,6 +1375,9 @@ BEGIN
           END IF;
         END LOOP;
         p('</ol>');
+        p('<p class="quiet">Advice, not a change list: the sizes are estimates of Oracle&rsquo;s memory advisors over the last '
+          || fx0(mem_days) || ' days. Change one parameter by one step, then let a week of normal load pass and read this again.'
+          || ' The suite never changes a parameter.</p>');
       ELSIF n_ie < t.COUNT THEN
         p('<p class="quiet">The memory sizing analysis advises no change'
           || CASE WHEN n_ie > 0 THEN ' to the areas it could judge' END || '.</p>');
@@ -1543,6 +1563,7 @@ BEGIN
                            WHEN f.quality = 'FLAT' AND f.restart_reason = 'STOP'
                                 THEN 'stopped <span>' || dfmt(f.restart_day, 'T') || '</span>'
                            WHEN f.quality = 'FLAT' THEN 'not growing'
+                           WHEN f.days_to_full > c_horizon THEN '&gt; 10 y'
                            WHEN f.days_to_full IS NOT NULL THEN fx0(f.days_to_full) || ' d <span>'
                                 || dfmt(f.last_day + f.days_to_full, 'T') || '</span>'
                            ELSE LOWER(REPLACE(f.quality, '_', ' ')) END;

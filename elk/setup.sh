@@ -1,24 +1,31 @@
 #!/usr/bin/env bash
 # One-time stack setup, run from an admin workstation: the awrcap-capacity
 # index template (plus an additive mapping update if the index exists), then
-# the Kibana data view and dashboards, and Kibana's dateFormat:tz = UTC (every
-# exported day and hour is the DB wall clock labelled Z, so UTC displays it
-# unshifted). Idempotent: PUTs, a settings POST and overwrite=true imports with
-# fixed ids. Shipping itself never needs these credentials.
+# the Kibana data view and dashboards. Idempotent: PUTs and overwrite=true
+# imports with fixed ids. Shipping itself never needs these credentials.
 # ES_PASSWORD and KIBANA_PASSWORD are required and have no default.
 #
-#   elk/setup.sh                        # template, tz setting, dashboards
-#   elk/setup.sh --purge-anomaly-docs   # same, after deleting every anomaly
-#                                       # and alert document once (their ids
-#                                       # changed with the baseline modes)
+#   elk/setup.sh                        # template, data view, dashboards
+#   elk/setup.sh --set-utc              # also Kibana's dateFormat:tz = UTC
+#   elk/setup.sh --purge-anomaly-docs   # also delete every anomaly and alert
+#                                       # document first; the next export
+#                                       # re-creates the current ones
+#
+# --set-utc changes an advanced setting of the whole Kibana space, every
+# other dashboard in it included: every exported day and hour is the DB wall
+# clock labelled Z, so only a UTC display shows it unshifted. Use a Kibana
+# space of its own for these boards (KIBANA_SPACE) before you set it on a
+# shared stack.
 set -euo pipefail
 
-purge=""
-case "${1:-}" in
-  "") ;;
-  --purge-anomaly-docs) purge=1 ;;
-  *) echo "usage: $0 [--purge-anomaly-docs]" >&2; exit 2 ;;
-esac
+purge="" set_utc=""
+for arg in "$@"; do
+  case "$arg" in
+    --purge-anomaly-docs) purge=1 ;;
+    --set-utc) set_utc=1 ;;
+    *) echo "usage: $0 [--set-utc] [--purge-anomaly-docs]" >&2; exit 2 ;;
+  esac
+done
 
 ES_URL="${ES_URL:-http://localhost:9200}"
 ES_USER="${ES_USER:-elastic}"
@@ -26,6 +33,10 @@ ES_PASSWORD="${ES_PASSWORD:?set ES_PASSWORD (the password of the elastic user)}"
 KIBANA_URL="${KIBANA_URL:-http://localhost:5601}"
 KIBANA_USER="${KIBANA_USER:-elastic}"
 KIBANA_PASSWORD="${KIBANA_PASSWORD:?set KIBANA_PASSWORD}"
+# A space id other than "default" imports the data view and the boards into
+# that space and scopes --set-utc to it. The space must exist.
+KIBANA_SPACE="${KIBANA_SPACE:-default}"
+if [[ $KIBANA_SPACE == default ]]; then kbn="$KIBANA_URL"; else kbn="$KIBANA_URL/s/$KIBANA_SPACE"; fi
 elk="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 here="$elk/kibana"
 index=awrcap-capacity
@@ -66,7 +77,7 @@ done
 import() {
   local file="$1" out
   out="$(curl -sS -u "$KIBANA_USER:$KIBANA_PASSWORD" -H 'kbn-xsrf: true' \
-    -X POST "$KIBANA_URL/api/saved_objects/_import?overwrite=true" \
+    -X POST "$kbn/api/saved_objects/_import?overwrite=true" \
     -F "file=@$file")"
   if ! grep -q '"success":true' <<<"$out"; then
     echo "import failed: $file" >&2
@@ -76,17 +87,21 @@ import() {
   echo "imported $(basename "$file")"
 }
 
-# Kibana 9.4 serves the settings route to internal callers only (400 "not
-# available with the current configuration" without the origin header).
-out="$(curl -sS -u "$KIBANA_USER:$KIBANA_PASSWORD" -H 'kbn-xsrf: true' \
-  -H 'x-elastic-internal-origin: kibana' \
-  -H 'Content-Type: application/json' -X POST "$KIBANA_URL/api/kibana/settings" \
-  --data-binary '{"changes":{"dateFormat:tz":"UTC"}}')"
-if ! grep -q '"dateFormat:tz":{[^}]*"userValue":"UTC"' <<<"$out"; then
-  echo "setting Kibana dateFormat:tz failed: $out" >&2
-  exit 1
+if [[ -n $set_utc ]]; then
+  # Kibana 9.4 serves the settings route to internal callers only (400 "not
+  # available with the current configuration" without the origin header).
+  out="$(curl -sS -u "$KIBANA_USER:$KIBANA_PASSWORD" -H 'kbn-xsrf: true' \
+    -H 'x-elastic-internal-origin: kibana' \
+    -H 'Content-Type: application/json' -X POST "$kbn/api/kibana/settings" \
+    --data-binary '{"changes":{"dateFormat:tz":"UTC"}}')"
+  if ! grep -q '"dateFormat:tz":{[^}]*"userValue":"UTC"' <<<"$out"; then
+    echo "setting Kibana dateFormat:tz failed: $out" >&2
+    exit 1
+  fi
+  echo "Kibana dateFormat:tz = UTC (space $KIBANA_SPACE)"
+else
+  echo "Kibana dateFormat:tz left as it is: the boards show the DB clock only in UTC (--set-utc)"
 fi
-echo "Kibana dateFormat:tz = UTC"
 
 import "$here/data-views.ndjson"
 for f in "$here"/dashboards/*.ndjson; do
@@ -95,5 +110,5 @@ done
 
 for id in awrcap-dashboard-tablespaces awrcap-dashboard-cpu-series \
           awrcap-dashboard-fleet-anomalies awrcap-dashboard-memory; do
-  echo "$KIBANA_URL/app/dashboards#/view/$id"
+  echo "$kbn/app/dashboards#/view/$id"
 done

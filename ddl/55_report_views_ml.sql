@@ -268,7 +268,7 @@ GROUP  BY f.dbid, f.con_dbid, f.series_kind, f.series_key;
 -- CAPR_FORECAST_POINTS -- the projected points to chart after the observed
 -- series (grafana/API.md, elk/export_capacity.sql): the REGR points at
 -- horizon 0 (the anchor every projection starts from: the current value,
--- or for CPU the smoothed anchor_value) and +30/+90 (+180/+365 for TBSPC)
+-- or for CPU and SERIES the smoothed anchor_value) and +30/+90 (+180/+365 for TBSPC)
 -- with their M9.1 bands, plus the ESM point. horizon 0 and the REGR horizons
 -- therefore sit on one straight line. CPU percent rows carry the saturation
 -- line cpu_sat_pct as limit_value (as CAPR_FIT) and pct = 100 * value /
@@ -330,7 +330,7 @@ FROM  (
                h.h, h.val, h.lo, h.hi,
                t.cur_limit, ROUND(100 * h.val / NULLIF(t.cur_limit, 0), 2), t.quality
         FROM   capf_series_forecast t
-        CROSS  APPLY (SELECT 0 AS h, t.cur_val AS val, CAST(NULL AS NUMBER) AS lo, CAST(NULL AS NUMBER) AS hi FROM dual UNION ALL
+        CROSS  APPLY (SELECT 0 AS h, t.anchor_value AS val, CAST(NULL AS NUMBER) AS lo, CAST(NULL AS NUMBER) AS hi FROM dual UNION ALL
                       SELECT 30, t.proj_30, t.proj_30_lo, t.proj_30_hi FROM dual UNION ALL
                       SELECT 90, t.proj_90, t.proj_90_lo, t.proj_90_hi FROM dual) h
         WHERE  t.quality <> 'INSUFFICIENT_HISTORY'
@@ -400,7 +400,9 @@ LEFT   JOIN capr_container c
 --              in CAPR_COVERAGE (ddl/60) instead. The message names the
 --              target (CAPR_TARGETS). In repository mode it says no snapshot
 --              was copied and why, when known: the collects fail (the newest
---              error) or the dbid was never collected. A disabled target
+--              error) or the dbid was never collected. A registered DBID
+--              with no snapshot at all raises it too ("never collected"),
+--              once its target was added stale_hours ago. A disabled target
 --              raises nothing, as its copies are frozen on purpose.
 --              MODEL_HEALTH Tier 2 FORECAST models per container: WARN when
 --              any failed its last build, INFO when none failed but some are
@@ -409,8 +411,12 @@ LEFT   JOIN capr_container c
 --              CAPR_ANOMALIES rows (alert_modes_<family> enables the mode and
 --              the day lies within anomaly_report_days), one row per EPISODE:
 --              a run of consecutive flagged days of one (series,
---              baseline_mode). day_dt, value, threshold and alert_key are the
---              last day's; HIGH = WARN, LOW = INFO, the worst day wins. While
+--              baseline_mode) and one direction (HIGH or LOW). day_dt,
+--              value, threshold and alert_key are the last day's; the
+--              severity is the worst day's (CAPR_ANOMALIES.sev: HIGH = WARN,
+--              LOW = INFO, with its INFO cases for a shrinking growth kind
+--              and a small one-day SERIES_LEVEL move), and a SERIES_LEVEL
+--              HIGH episode of anom_warn_min_days or more is WARN. While
 --              CAPA_CPU_SHIFT reports UP / DOWN for a CPU series, its flagged
 --              days inside the shift's recent window are INFO and the message
 --              ends ' (level shift active)': the CPU_SHIFT row is the one
@@ -446,6 +452,8 @@ LEFT   JOIN capr_container c
 --                     day, its length in days (day_dt - first_day + 1) and the
 --                     robust z of its most extreme day (NULL = off-scale)
 -- So a poller can key, de-duplicate and alarm without parsing message.
+-- A dbid that is retired (data_stale_max_days) or whose target is disabled
+-- has no row of any kind: cap_results resolves its states after the grace.
 -- db_pdb resolves through CAPR_CONTAINER; unknown containers degrade to the
 -- raw con_dbid string.
 -- --------------------------------------------------------------------
@@ -575,6 +583,44 @@ WITH alerts AS (
           AND  f.age_hours < cfg.data_stale_max_days * 24
           AND  NVL(t.enabled, 'Y') = 'Y'
         UNION ALL
+        -- ---- DATA_STALE "never collected": a registered DBID of an
+        -- enabled target with no snapshot at all has no CAPR_FRESHNESS row.
+        -- It raises once it was added stale_hours ago, and retires like a
+        -- stale dbid. A target without added_at (the fixture) has no wait
+        -- and never retires.
+        SELECT 'WARN',
+               'DATA_STALE',
+               t.dbid, t.dbid,
+               'AWR_SNAPSHOT',
+               TRUNC(NVL(t.added_at, SYSDATE)),
+               ROUND((SYSDATE - t.added_at) * 24, 1),
+               cfg.stale_hours,
+               'HOURS',
+               CASE WHEN t.feed = 'LINK' THEN 'No AWR snapshot copied for ' ELSE 'No AWR snapshot for ' END
+                 || t.target_name || ' (dbid ' || TO_CHAR(t.dbid) || ')'
+                 || CASE WHEN t.added_at IS NOT NULL
+                         THEN ' since it was added ' || TO_CHAR(t.added_at, 'YYYY-MM-DD HH24:MI') || ', '
+                              || TO_CHAR((SYSDATE - t.added_at) * 24, 'FM9999990.0') || ' hours ago (stale_hours '
+                              || TO_CHAR(cfg.stale_hours) || ')' END
+                 || ': never collected'
+                 || CASE WHEN t.collect_state = 'FAILING'
+                         THEN '; collect failing, last error at '
+                              || TO_CHAR(t.last_error_at, 'YYYY-MM-DD HH24:MI') || ': '
+                              || SUBSTR(TRANSLATE(t.last_error, CHR(10) || CHR(13), '  '), 1, 200) END,
+               NULL,
+               'GE',
+               cfg.stale_hours,
+               'Y',
+               NULL, NULL, NULL
+        FROM   capr_targets t
+        CROSS  JOIN cap_cfg cfg
+        WHERE  t.dbid IS NOT NULL
+          AND  t.enabled = 'Y'
+          AND  t.newest_snap IS NULL
+          AND  (t.added_at IS NULL
+                OR ((SYSDATE - t.added_at) * 24 >= cfg.stale_hours
+                    AND (SYSDATE - t.added_at) < cfg.data_stale_max_days))
+        UNION ALL
         -- ---- MODEL_HEALTH: Tier 2 training that failed or went stale. The
         -- newest error comes straight from the registry (CAPF_ESM_HEALTH
         -- passes last_error / failed_at through unchanged).
@@ -609,14 +655,21 @@ WITH alerts AS (
         -- ---- TBSPC_ANOM / CPU_ANOM / DBCPU_ANOM / SERIES_ANOM (M15): the
         -- alerting rows of CAPR_ANOMALIES. Three steps:
         --   d  one row per (series, baseline mode, day). An HOUR_OF_WEEK day
-        --      carries its worst hour (largest |z|, earliest on a tie) and
-        --      says how many hours flagged; it is HIGH-ranked when any is.
-        --      The CPU_SHIFT rows of the same read give each CPU series its
-        --      shift window (ts .. obs_day); a flagged day inside it is INFO.
-        --   g  gaps and islands: obs_day minus its row number is constant
-        --      along a run of consecutive days, so it numbers the episode.
-        --   e  one row per episode, carrying its last day.
-        SELECT CASE WHEN e.ep_rank = 2 THEN 'WARN' ELSE 'INFO' END,
+        --      carries its worst hour (a HIGH one first, then the largest
+        --      |z|, earliest on a tie) and says how many hours flagged; it is
+        --      HIGH-ranked when any is. The CPU_SHIFT rows of the same read
+        --      give each CPU series its shift window (ts .. obs_day); a
+        --      flagged day inside it is INFO.
+        --   g  gaps and islands per direction: obs_day minus its row number
+        --      among the days of its flag is constant along a run of
+        --      consecutive days of one direction, so it numbers the episode.
+        --      A HIGH day next to a LOW day starts a new one.
+        --   e  one row per episode, carrying its last day. A SERIES_LEVEL
+        --      HIGH episode of anom_warn_min_days or more days is WARN.
+        SELECT CASE WHEN e.ep_rank = 2
+                      OR (e.anomaly_kind = 'SERIES_LEVEL' AND e.anomaly_flag = 'HIGH'
+                          AND e.n_days >= e.anom_warn_min_days)
+                    THEN 'WARN' ELSE 'INFO' END,
                e.alert_kind,
                e.dbid, e.con_dbid,
                e.series,
@@ -642,27 +695,28 @@ WITH alerts AS (
                e.max_z
         FROM  (SELECT g.*,
                       MIN(g.obs_day) OVER (PARTITION BY g.alert_kind, g.dbid, g.con_dbid, g.series,
-                                                        g.baseline_mode, g.grp)           AS first_day,
+                                                        g.baseline_mode, g.anomaly_flag, g.grp)           AS first_day,
                       COUNT(*)       OVER (PARTITION BY g.alert_kind, g.dbid, g.con_dbid, g.series,
-                                                        g.baseline_mode, g.grp)           AS n_days,
+                                                        g.baseline_mode, g.anomaly_flag, g.grp)           AS n_days,
                       MIN(g.day_sev) OVER (PARTITION BY g.alert_kind, g.dbid, g.con_dbid, g.series,
-                                                        g.baseline_mode, g.grp)           AS ep_rank,
+                                                        g.baseline_mode, g.anomaly_flag, g.grp)           AS ep_rank,
                       MAX(g.in_shift) OVER (PARTITION BY g.alert_kind, g.dbid, g.con_dbid, g.series,
-                                                         g.baseline_mode, g.grp)          AS ep_shift,
+                                                         g.baseline_mode, g.anomaly_flag, g.grp)          AS ep_shift,
                       CASE WHEN COUNT(g.z) OVER (PARTITION BY g.alert_kind, g.dbid, g.con_dbid, g.series,
-                                                              g.baseline_mode, g.grp)
+                                                              g.baseline_mode, g.anomaly_flag, g.grp)
                               = COUNT(*)   OVER (PARTITION BY g.alert_kind, g.dbid, g.con_dbid, g.series,
-                                                              g.baseline_mode, g.grp)
+                                                              g.baseline_mode, g.anomaly_flag, g.grp)
                            THEN MAX(g.z) KEEP (DENSE_RANK LAST ORDER BY ABS(g.z))
                                          OVER (PARTITION BY g.alert_kind, g.dbid, g.con_dbid, g.series,
-                                                            g.baseline_mode, g.grp)
+                                                            g.baseline_mode, g.anomaly_flag, g.grp)
                       END                                                                 AS max_z,
                       ROW_NUMBER()   OVER (PARTITION BY g.alert_kind, g.dbid, g.con_dbid, g.series,
-                                                        g.baseline_mode, g.grp
+                                                        g.baseline_mode, g.anomaly_flag, g.grp
                                            ORDER BY g.obs_day DESC)                       AS ep_rn
                FROM  (SELECT d.*,
                              d.obs_day - ROW_NUMBER() OVER (PARTITION BY d.alert_kind, d.dbid, d.con_dbid,
-                                                                         d.series, d.baseline_mode
+                                                                         d.series, d.baseline_mode,
+                                                                         d.anomaly_flag
                                                             ORDER BY d.obs_day)           AS grp,
                              CASE WHEN d.obs_day BETWEEN d.shift_from AND d.shift_to
                                   THEN 1 ELSE 0 END                                       AS in_shift,
@@ -673,7 +727,8 @@ WITH alerts AS (
                       FROM  (SELECT a.*,
                                     ROW_NUMBER() OVER (PARTITION BY a.alert_kind, a.dbid, a.con_dbid, a.series,
                                                                     a.baseline_mode, a.obs_day
-                                                       ORDER BY ABS(a.z) DESC NULLS LAST, a.ts) AS rn,
+                                                       ORDER BY DECODE(a.anomaly_flag, 'HIGH', 0, 1),
+                                                                ABS(a.z) DESC NULLS LAST, a.ts) AS rn,
                                     COUNT(*)        OVER (PARTITION BY a.alert_kind, a.dbid, a.con_dbid, a.series,
                                                                    a.baseline_mode, a.obs_day)  AS n_events,
                                     MIN(a.sev_rank) OVER (PARTITION BY a.alert_kind, a.dbid, a.con_dbid, a.series,
@@ -681,8 +736,10 @@ WITH alerts AS (
                                     MAX(CASE WHEN a.anomaly_kind = 'CPU_SHIFT' THEN TRUNC(a.ts) END)
                                                     OVER (PARTITION BY a.dbid, a.con_dbid, a.kind, a.series) AS shift_from,
                                     MAX(CASE WHEN a.anomaly_kind = 'CPU_SHIFT' THEN a.obs_day END)
-                                                    OVER (PARTITION BY a.dbid, a.con_dbid, a.kind, a.series) AS shift_to
+                                                    OVER (PARTITION BY a.dbid, a.con_dbid, a.kind, a.series) AS shift_to,
+                                    cfg.anom_warn_min_days
                              FROM   capr_anomalies a
+                             CROSS  JOIN cap_cfg cfg
                              WHERE  a.alerting = 'Y') d
                       WHERE  d.rn = 1 AND d.anomaly_kind <> 'CPU_SHIFT') g
               ) e
@@ -713,7 +770,19 @@ SELECT a.severity,
        a.max_z
 FROM   alerts a
 LEFT   JOIN capr_container c
-  ON   c.dbid = a.dbid AND c.con_dbid = a.con_dbid;
+  ON   c.dbid = a.dbid AND c.con_dbid = a.con_dbid
+-- A retired dbid (newest snapshot data_stale_max_days or more old) or a
+-- disabled target lists nothing: its numbers are frozen, so its states
+-- resolve after the grace instead of staying open on stale values.
+WHERE  NOT EXISTS (SELECT NULL
+                   FROM   capr_freshness f
+                   CROSS  JOIN cap_cfg cfg
+                   WHERE  f.dbid = a.dbid
+                     AND  f.age_hours >= cfg.data_stale_max_days * 24)
+  AND  NOT EXISTS (SELECT NULL
+                   FROM   capv_target t
+                   WHERE  t.dbid = a.dbid
+                     AND  t.enabled = 'N');
 
 -- --------------------------------------------------------------------
 -- CAPR_ALERT_VOLUME -- how many alerts each alert identity raises with the

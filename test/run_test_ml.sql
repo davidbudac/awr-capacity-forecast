@@ -24,6 +24,27 @@ SET SERVEROUTPUT ON SIZE UNLIMITED
 SET FEEDBACK OFF VERIFY OFF LINES 200 PAGES 0
 WHENEVER SQLERROR EXIT FAILURE
 
+-- Guard, before anything writes: a fixture install only. The script sets
+-- knobs, retrains with a top_n of 2 (which retires every other tablespace
+-- model) and deletes fixture rows inside savepoints. No date guard, unlike
+-- run_test.sql: nothing here is compared with SYSDATE.
+DECLARE
+    v_mode VARCHAR2(16);
+BEGIN
+    BEGIN
+        EXECUTE IMMEDIATE 'SELECT cap_results.deploy_mode FROM dual' INTO v_mode;
+    EXCEPTION
+        WHEN OTHERS THEN v_mode := NULL;
+    END;
+    IF v_mode IS NULL OR v_mode <> 'fixture' THEN
+        RAISE_APPLICATION_ERROR(-20001, 'run_test_ml.sql: schema '
+            || SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') || ' is not a fixture install (deploy mode '
+            || NVL(v_mode, 'unknown') || '). Nothing was changed. Run it in a throwaway schema after '
+            || 'test/fixture_install.sql and install.sql with deploy_mode = fixture.');
+    END IF;
+END;
+/
+
 DECLARE
     g_fail  PLS_INTEGER := 0;
     g_pass  PLS_INTEGER := 0;
@@ -594,6 +615,17 @@ BEGIN
     DBMS_OUTPUT.PUT_LINE('=== Failed retrain keeps the last good model ===');
     SELECT trained_through, model_type INTO v_tt, v_type
     FROM   cap_ml_model WHERE model_name = v_model;
+    -- U5: work models carry the building session's SID (<name>_N<sid>,
+    -- <name>_O<sid>), so a build leaves another session's work model alone.
+    -- A stand-in for one: a model named <name>_N99999, its registry row
+    -- removed so no view reads it. Dropped after the assertion below.
+    cap_forecast_ml.build_model(v_model || '_N99999', 'TBSPC', v_dbid, v_con, 'FIX_LINEAR',
+        v_type, NULL,
+        'SELECT day_dt, used_bytes FROM capd_tbspc_daily WHERE dbid=' || v_dbid
+            || ' AND con_dbid=' || v_con || ' AND tablespace_name=''FIX_LINEAR''',
+        'USED_BYTES', v_last, 'FORECAST');
+    DELETE FROM cap_ml_model WHERE model_name = v_model || '_N99999';
+    COMMIT;
     SELECT COUNT(*) INTO v_n2 FROM capf_esm_forecast WHERE model_name = v_model;
     cap_forecast_ml.build_model(v_model, 'TBSPC', v_dbid, v_con, 'FIX_LINEAR',
         'EXSM_NO_SUCH_MODEL', NULL,
@@ -614,8 +646,14 @@ BEGIN
     WHERE  owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND model_name = v_model;
     chk_num('failed retrain: previous OML model still present', v_n, 1);
     SELECT COUNT(*) INTO v_n FROM all_mining_models
-    WHERE  owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND model_name = v_model || '_N';
-    chk_num('failed retrain: no <name>_N left behind', v_n, 0);
+    WHERE  owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')
+      AND  REGEXP_LIKE(model_name, '^' || v_model || '_[NO][0-9]*$')
+      AND  model_name <> v_model || '_N99999';
+    chk_num('failed retrain: no <name>_N / <name>_O work model left behind', v_n, 0);
+    SELECT COUNT(*) INTO v_n FROM all_mining_models
+    WHERE  owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND model_name = v_model || '_N99999';
+    chk_num('failed retrain: another session''s work model <name>_N99999 left alone', v_n, 1);
+    DBMS_DATA_MINING.DROP_MODEL(SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') || '.' || v_model || '_N99999', TRUE);
     SELECT COUNT(*) INTO v_n FROM capf_esm_forecast WHERE model_name = v_model;
     chk_num('failed retrain: previous model still serves CAPF_ESM_FORECAST rows', v_n, v_n2);
     SELECT COUNT(*) INTO v_n FROM capf_compare

@@ -13,12 +13,17 @@
 --     CREATE_MODEL2's data_query cannot bind. Series keys here are Oracle
 --     identifiers (tablespace names / fixed metric strings), so simple
 --     quote-doubling is sufficient and injection-safe.
---   * build_model builds under <name>_N and swaps the result in only after
---     CREATE_MODEL2 succeeded. A failure records status 'FAILED', last_error
---     and failed_at on the registry row and leaves the previous model (and the
---     row's description of it) in place, so one bad series never aborts a
---     batch and never destroys the last good model. The public train_*
---     procedures raise ORA-20060 at the end if a FORECAST build failed.
+--   * build_model builds under <name>_N<sid> and swaps the result in only
+--     after CREATE_MODEL2 succeeded: the serving model is renamed aside to
+--     <name>_O<sid>, the new one renamed in, then the old one dropped. There
+--     is no moment without a model that the swap cannot undo, and the
+--     session id keeps two trainers of one series (the nightly RETRAIN and a
+--     manual train_*) off each other's work models. A failure records status
+--     'FAILED', last_error and failed_at on the registry row and leaves the
+--     previous model (and the row's description of it) in place, so one bad
+--     series never aborts a batch and never destroys the last good model. The
+--     public train_* procedures raise ORA-20060 at the end if a FORECAST build
+--     failed.
 --   * M10.4 quality gate: only series whose Tier 1 fit is OK / LOW_CONFIDENCE
 --     are trained at all. A FLAT or INSUFFICIENT_HISTORY series has nothing for
 --     ESM to learn, and training it only burns time and pollutes section 6.
@@ -44,8 +49,10 @@ CREATE OR REPLACE PACKAGE BODY cap_forecast_ml AS
     c_addw       CONSTANT VARCHAR2(20) := 'EXSM_ADDWINTERS';
     c_addw_seas  CONSTANT NUMBER       := 7;   -- weekly season
 
-    -- A retrain builds <name>_N beside the serving model, then swaps it in.
+    -- A retrain builds <name>_N<sid> beside the serving model, then swaps it
+    -- in over <name>_O<sid> (the serving model, renamed aside).
     c_tmp_sfx    CONSTANT VARCHAR2(2)  := '_N';
+    c_old_sfx    CONSTANT VARCHAR2(2)  := '_O';
 
     -- FORECAST builds attempted / failed since the last public train_* call.
     g_fc_built   PLS_INTEGER := 0;
@@ -140,14 +147,26 @@ CREATE OR REPLACE PACKAGE BODY cap_forecast_ml AS
     EXCEPTION WHEN OTHERS THEN NULL;
     END drop_quiet;
 
+    -- The work models of p_model any session left: <name>_N[<sid>] (a build)
+    -- and <name>_O<sid> (a swap cut short).
+    PROCEDURE drop_work(p_model IN VARCHAR2) IS
+    BEGIN
+        FOR m IN (SELECT model_name FROM user_mining_models
+                  WHERE  model_name LIKE REPLACE(p_model, '_', '\_') || '\__%' ESCAPE '\'
+                    AND  REGEXP_LIKE(SUBSTR(model_name, LENGTH(p_model) + 1), '^_[NO][0-9]*$')) LOOP
+            drop_quiet(m.model_name);
+        END LOOP;
+    EXCEPTION WHEN OTHERS THEN NULL;   -- no data-dictionary access: skip
+    END drop_work;
+
     -- ----------------------------------------------------------------
-    -- Drop one OML model (and any half-built <name>_N) + its registry row.
+    -- Drop one OML model (and its work models) + its registry row.
     -- Used by the twin purge below and by do_tablespaces' retirement.
     -- ----------------------------------------------------------------
     PROCEDURE drop_one(p_model IN VARCHAR2) IS
     BEGIN
         drop_quiet(p_model);
-        drop_quiet(p_model || c_tmp_sfx);
+        drop_work(p_model);
         DELETE FROM cap_ml_model WHERE model_name = p_model;
         COMMIT;
     END drop_one;
@@ -188,7 +207,11 @@ CREATE OR REPLACE PACKAGE BODY cap_forecast_ml AS
                           p_trained_thru IN DATE,
                           p_purpose      IN VARCHAR2 DEFAULT 'FORECAST') IS
         l_set   DBMS_DATA_MINING.SETTING_LIST;
-        l_tmp   VARCHAR2(130) := p_model || c_tmp_sfx;
+        l_sid   VARCHAR2(20)  := SYS_CONTEXT('USERENV', 'SID');
+        l_tmp   VARCHAR2(130) := p_model || c_tmp_sfx || l_sid;
+        l_old   VARCHAR2(130) := p_model || c_old_sfx || l_sid;
+        l_aside BOOLEAN := FALSE;
+        l_n     PLS_INTEGER;
         l_err   VARCHAR2(4000);
         l_rows  PLS_INTEGER;
         l_step  PLS_INTEGER;
@@ -243,9 +266,19 @@ CREATE OR REPLACE PACKAGE BODY cap_forecast_ml AS
             l_set('EXSM_SEASONALITY')  := TO_CHAR(p_seasonality);
         END IF;
 
-        -- Leftover of an interrupted build. DROP_MODEL with force is silent
-        -- when the model does not exist (verified 19c).
+        -- Leftovers of an interrupted build of this session id. DROP_MODEL
+        -- with force is silent when the model does not exist (verified 19c).
+        -- A model set aside by a swap that was cut short is the last good one
+        -- when nothing serves under the name: it goes back first.
+        SELECT COUNT(*) INTO l_n FROM user_mining_models WHERE model_name = p_model;
+        IF l_n = 0 THEN
+            BEGIN
+                DBMS_DATA_MINING.RENAME_MODEL(l_old, p_model);
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+        END IF;
         DBMS_DATA_MINING.DROP_MODEL(l_tmp, force => TRUE);
+        DBMS_DATA_MINING.DROP_MODEL(l_old, force => TRUE);
 
         DBMS_DATA_MINING.CREATE_MODEL2(
             model_name          => l_tmp,
@@ -256,10 +289,32 @@ CREATE OR REPLACE PACKAGE BODY cap_forecast_ml AS
             case_id_column_name => 'DAY_DT',
             target_column_name  => p_target_col);
 
-        -- Swap. RENAME_MODEL refuses an existing target (ORA-40204), so the
-        -- old model goes first; RENAME_MODEL also renames the DM$VP view.
-        DBMS_DATA_MINING.DROP_MODEL(p_model, force => TRUE);
-        DBMS_DATA_MINING.RENAME_MODEL(l_tmp, p_model);
+        -- Swap. RENAME_MODEL refuses an existing target, so the serving
+        -- model moves aside first, and comes back when the new one cannot
+        -- take its name (another trainer's model got there first). RENAME_MODEL
+        -- also renames the DM$VP view.
+        SELECT COUNT(*) INTO l_n FROM user_mining_models WHERE model_name = p_model;
+        IF l_n > 0 THEN
+            DBMS_DATA_MINING.RENAME_MODEL(p_model, l_old);
+            l_aside := TRUE;
+        END IF;
+        BEGIN
+            DBMS_DATA_MINING.RENAME_MODEL(l_tmp, p_model);
+        EXCEPTION
+            WHEN OTHERS THEN
+                IF l_aside THEN
+                    BEGIN
+                        DBMS_DATA_MINING.RENAME_MODEL(l_old, p_model);
+                        l_aside := FALSE;
+                    EXCEPTION WHEN OTHERS THEN NULL;
+                    END;
+                END IF;
+                RAISE;
+        END;
+        IF l_aside THEN
+            drop_quiet(l_old);
+            l_aside := FALSE;
+        END IF;
 
         -- model_type mirrors exsm_model: it is the M10.4 "which candidate is
         -- this" label the registry, CAPF_* views and the report all key off.
@@ -284,6 +339,20 @@ CREATE OR REPLACE PACKAGE BODY cap_forecast_ml AS
                 g_fc_failed := g_fc_failed + 1;
             END IF;
             drop_quiet(l_tmp);
+            -- Set aside and not taken back. Surplus when another trainer's
+            -- model serves under the name now; otherwise it is the last good
+            -- model and stays under l_old (drop_all sweeps it).
+            IF l_aside THEN
+                BEGIN
+                    SELECT COUNT(*) INTO l_n FROM user_mining_models WHERE model_name = p_model;
+                    IF l_n > 0 THEN
+                        drop_quiet(l_old);
+                    ELSE
+                        l_err := SUBSTR('the last good model is kept as ' || l_old || ': ' || l_err, 1, 4000);
+                    END IF;
+                EXCEPTION WHEN OTHERS THEN NULL;
+                END;
+            END IF;
             UPDATE cap_ml_model
                SET status = 'FAILED', last_error = l_err, failed_at = SYSDATE
              WHERE model_name = p_model;
@@ -652,20 +721,21 @@ CREATE OR REPLACE PACKAGE BODY cap_forecast_ml AS
         DBMS_APPLICATION_INFO.SET_MODULE('AWRCAP/cap_forecast_ml.drop_all', NULL);
         FOR r IN (SELECT model_name FROM cap_ml_model) LOOP
             drop_quiet(r.model_name);
-            drop_quiet(r.model_name || c_tmp_sfx);
+            drop_work(r.model_name);
         END LOOP;
         DELETE FROM cap_ml_model;
         COMMIT;
 
         -- Orphan sweep: an OML model whose registry row was lost (a manual
-        -- DELETE, a pre-M10.4 twin whose name changed, or a <name>_N left by an
-        -- interrupted build) would otherwise linger forever. Only this suite's
-        -- own name shapes are touched -- <prefix>_<16 hex>[_N] for the six
-        -- prefixes the package ever mints.
+        -- DELETE, a pre-M10.4 twin whose name changed, or a work model
+        -- <name>_N[<sid>] / <name>_O<sid> left by an interrupted build) would
+        -- otherwise linger forever. Only this suite's own name shapes are
+        -- touched -- <prefix>_<16 hex>[_N|_O<digits>] for the six prefixes the
+        -- package ever mints.
         BEGIN
             FOR m IN (SELECT model_name FROM user_mining_models
                       WHERE  REGEXP_LIKE(model_name,
-                             '^(CAPT|CAPC|CAPD|CBTT|CBTC|CBTD)_[0-9A-F]{16}(_N)?$')) LOOP
+                             '^(CAPT|CAPC|CAPD|CBTT|CBTC|CBTD)_[0-9A-F]{16}(_[NO][0-9]*)?$')) LOOP
                 drop_quiet(m.model_name);
             END LOOP;
         EXCEPTION WHEN OTHERS THEN NULL;   -- no data-dictionary access: skip

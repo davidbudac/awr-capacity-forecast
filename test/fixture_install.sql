@@ -88,7 +88,8 @@
 --                  level + 0.9 s sits above 80% on weekdays. The weekday /
 --                  weekend deseasoning, slope-significance gate and hot_now
 --                  fixture.
---   SERIES (M11) : SESSIONS max_utilization = 200 + 2*i against a limit of 500
+--   SERIES (M11) : SESSIONS current_utilization = max_utilization = 200 + 2*i
+--                  against a limit of 500
 --                  -> exactly 2/day growth, days_to_limit (90% of 500) = 5, a
 --                  SERIES_LIMIT CRIT. PROCESSES constant 150 of 300 -> FLAT,
 --                  no alert. 'redo size' cumulative counter +1 GiB per 12 h
@@ -1046,10 +1047,17 @@ BEGIN
     -- day before the first growth day, and is the ramp alone.
     -- The *_Q0_* values are the same series with quiet_days = 0: OLS over the
     -- whole window from the sums written out, as for FIX_ZIGZAG.
+    -- FIX_STARTED under quiet_days 0 is also the accelerating case: the
+    -- last recent_days (28) days, i = 93 .. 120, climb at Q0_RECENT, 5 x the
+    -- window's slope. Q0_CI_OLS / Q0_CI_RATE are the two slope CIs
+    -- (worst_case_model 0 / the daily-rate one), rates i = 32 .. 120.
     DECLARE
         n NUMBER; sx NUMBER; sy NUMBER; sxx NUMBER; sxy NUMBER; syy NUMBER;
         bxx NUMBER; bxy NUMBER; byy NUMBER; y NUMBER; slope NUMBER; r2 NUMBER;
         cur NUMBER; lim NUMBER;
+        ci_ols NUMBER; ci_rate NUMBER; rec NUMBER; rn NUMBER; rs1 NUMBER; rs2 NUMBER; rsd NUMBER;
+        FUNCTION st(p_i PLS_INTEGER) RETURN NUMBER IS
+        BEGIN RETURN c_bs * (c_gb1 + c_ramp * GREATEST(p_i - c_start, 0)); END;
     BEGIN
         FOR k IN 1 .. 2 LOOP
             n := 0; sx := 0; sy := 0; sxx := 0; sxy := 0; syy := 0;
@@ -1083,6 +1091,34 @@ BEGIN
                 INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_SLOPE', slope);                 -- 3.12 MiB/day
                 INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_R2', r2);                       -- 0.53
                 INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_DTF', FLOOR((lim - cur) / slope));  -- 1026
+                ci_ols := (1.96 + 2.4 / (n - 2)) * SQRT((byy - bxy * bxy / bxx) / (n - 2)) / SQRT(bxx);
+                rn := 0; rs1 := 0; rs2 := 0;
+                FOR i IN c_nd - 88 .. c_nd LOOP
+                    rn := rn + 1; rs1 := rs1 + (st(i) - st(i - 1));
+                END LOOP;
+                FOR i IN c_nd - 88 .. c_nd LOOP
+                    rs2 := rs2 + POWER(st(i) - st(i - 1) - rs1 / rn, 2);
+                END LOOP;
+                rsd     := SQRT(rs2 / (rn - 1));
+                ci_rate := (1.96 + 2.4 / (rn - 1)) * rsd / SQRT(rn);
+                n := 0; sx := 0; sy := 0; sxx := 0; sxy := 0;
+                FOR i IN c_nd - 27 .. c_nd LOOP
+                    n := n + 1; sx := sx + i; sy := sy + st(i);
+                    sxx := sxx + i * i; sxy := sxy + i * st(i);
+                END LOOP;
+                rec := (sxy - sx * sy / n) / (sxx - sx * sx / n);
+                INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_CI_OLS', ci_ols);              -- 0.62 MiB/day
+                INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_CI_RATE', ci_rate);            -- 1.52 MiB/day
+                INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_RECENT', rec);                 -- 15.65 MiB/day
+                INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_LO_M0',
+                    FLOOR((lim - cur) / (slope + ci_ols)));                                                  -- 856
+                INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_LO_M1',
+                    FLOOR((lim - cur) / (slope + GREATEST(ci_ols, ci_rate))));                               -- 690
+                INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_LO_ACC',
+                    FLOOR((lim - cur) / GREATEST(rec, slope + GREATEST(ci_ols, ci_rate))));                  -- 204
+                -- The recent line's +180 edge against a 4000 MiB ceiling.
+                INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('STARTED_Q0_NEED180_4000',
+                    (cur + rec * 180 - 4000 * 1048576) / 1073741824);                                       -- 0.236
             END IF;
         END LOOP;
     END;
@@ -1156,6 +1192,27 @@ BEGIN
         INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('ZZ_DTF_LO', FLOOR(hr / (slope + sci)));
         INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('ZZ_DTF_HI',
             CASE WHEN slope - sci > 0 THEN FLOOR(hr / (slope - sci)) END);
+        -- worst_case_model 1 (the default): the wider of these and the
+        -- daily-rate model, rates i = 32 .. 120 (as DR_ZIGZAG below), drawn
+        -- around the same OLS slope. The ZZ_ values above are model 0.
+        DECLARE
+            rn NUMBER := 0; rs1 NUMBER := 0; rs2 NUMBER := 0;
+            rsd NUMBER; rse1 NUMBER; rt NUMBER; ci1 NUMBER; h1 NUMBER;
+        BEGIN
+            FOR i IN 32 .. 120 LOOP rn := rn + 1; rs1 := rs1 + (zz(i) - zz(i - 1)); END LOOP;
+            FOR i IN 32 .. 120 LOOP rs2 := rs2 + POWER(zz(i) - zz(i - 1) - rs1 / rn, 2); END LOOP;
+            rsd  := SQRT(rs2 / (rn - 1));
+            rse1 := rsd / SQRT(rn);
+            rt   := 1.96 + 2.4 / (rn - 1);
+            ci1  := GREATEST(sci, rt * rse1);
+            h1   := GREATEST(half, rt * (rsd * SQRT(30) + 30 * rse1));
+            INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('ZZ1_CI',     ci1);
+            INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('ZZ1_P30_LO', zcur + slope * 30 - h1);
+            INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('ZZ1_P30_HI', zcur + slope * 30 + h1);
+            INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('ZZ1_DTF_LO', FLOOR(hr / (slope + ci1)));
+            INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('ZZ1_DTF_HI',
+                CASE WHEN slope - ci1 > 0 THEN FLOOR(hr / (slope - ci1)) END);
+        END;
 
         -- backtest REGR fit (i = 3..92), scored on the holdout (i = 93..120),
         -- anchored at the cutoff day's actual value: pred = zz(92) + slope * (i - 92)
@@ -1458,6 +1515,10 @@ BEGIN
                 ROUND(100 * w_max * c_bs / lim, 1));                                          -- 30.8 / 31.5
             INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('CYC' || g || '_CUR',   ccur);
             INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('CYC' || g || '_PSLOPE', slope); -- 0 / 1 GiB / 30
+            -- The last completed peak, the one the peak line is anchored on.
+            INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('CYC' || g || '_LPK',   lpk * c_bs);
+            INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('CYC' || g || '_LPCT',
+                ROUND(100 * lpk * c_bs / lim, 1));
             INSERT INTO cap_fixture_meta (mkey, nval) VALUES ('CYC' || g || '_DTF',
                 CASE WHEN slope > 0
                      THEN GREATEST(0, FLOOR((lim - lpk * c_bs) / slope - (c_nd - lpkd))) END);
@@ -1595,7 +1656,8 @@ BEGIN
         END LOOP;
         bxx := sxx - sx * sx / k; bxy := sxy - sx * sy / k; byy := syy - sy * sy / k;
         b   := bxy / bxx;                                                    -- 192 MiB a member
-        ci  := (1.96 + 2.4 / (k - 2)) * SQRT((byy - bxy * bxy / bxx) / (k - 2)) / SQRT(bxx);
+        -- 4.303 = the exact two-sided 95% t of k - 2 = 2 degrees of freedom (ddl/32).
+        ci  := 4.303 * SQRT((byy - bxy * bxy / bxx) / (k - 2)) / SQRT(bxx);
         IF ABS(b) <= ci THEN
             RAISE_APPLICATION_ERROR(-20001, 'fixture: the FIXM_ trend must be significant');
         END IF;
@@ -1686,7 +1748,8 @@ END;
 -- therefore reads 1 GiB over 12 h (is_complete = 'N').
 --
 -- Closed forms (assume the shipped knobs train_days = 90, series_sat_pct = 90):
---   SESSIONS   max_utilization = 200 + 2*i, limit 500 -> slope exactly 2/day,
+--   SESSIONS   current_utilization (= max_utilization) = 200 + 2*i, limit
+--              500 -> slope exactly 2/day,
 --              R2 = 1 (quality OK), cur = 440 on the last day (88% of limit,
 --              deliberately just UNDER nearfull_warn_pct so only the
 --              days-to-limit branch fires), and
@@ -1739,12 +1802,15 @@ DECLARE
         INSERT INTO cap_fixture_sysstat
         VALUES (c_dbid, c_con, c_inst, p_snap, p_name, p_val);
     END;
-    -- Both resource rows for one snapshot. max_utilization is the number the
-    -- daily view takes the MAX of, so it is what the forecast fits.
+    -- Both resource rows for one snapshot. current_utilization is the number
+    -- the daily view takes the MAX of, so it is what the forecast fits;
+    -- max_utilization (the high-water mark) equals it here, so the
+    -- near-limit percent reads the same number. run_test.sql moves them
+    -- apart in a savepoint (a burst: the level returns, the mark stays).
     PROCEDURE res_day(p_snap NUMBER, p_i PLS_INTEGER) IS
     BEGIN
-        rlim(p_snap, 'sessions',  180 + 2 * p_i, 200 + 2 * p_i, c_sesslim);
-        rlim(p_snap, 'processes', 120,           150,           c_proclim);
+        rlim(p_snap, 'sessions',  200 + 2 * p_i, 200 + 2 * p_i, c_sesslim);
+        rlim(p_snap, 'processes', 150,           150,           c_proclim);
     END;
     -- One interval of I/O at the given per-second rates, then the four
     -- counters at the snapshot that ends it.

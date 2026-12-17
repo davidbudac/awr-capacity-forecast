@@ -28,11 +28,16 @@ for making changes safely.
   `standalone/` is outside the suite and its seam: one SELECT over
   `DBA_HIST_*` for a database with nothing installed, re-deriving the Tier 1
   tablespace fit with the knob defaults inlined. Mirror a change to the
-  ddl/20 / ddl/30 tablespace fit there. Its two deliberate departures: the
+  ddl/20 / ddl/30 tablespace fit there. Its one deliberate departure: the
   limit is `LEAST(AWR limit, live CDB_TABLESPACE_USAGE_METRICS ceiling)`
-  (`LIM LIVE`), and `dtf_worst` / `add_gb_90` use the wider of the OLS and
-  DRIFT error models around the OLS slope (the median rate is 0 for most
-  real tablespaces, so the slope is never DRIFT's). `dtf_shared`
+  (`LIM LIVE`). `dtf_worst` / `add_gb_90` are the suite's worst case at its
+  defaults: `worst_case_model` 1 (the wider of the OLS and DRIFT error
+  models around the OLS slope; the median rate is 0 for most real
+  tablespaces, so the slope is never DRIFT's) and the acceleration rule
+  (`recent_days`, `accel_slope_floor_bpd`, `accel_ratio_min` in `prm`: an
+  accelerating tablespace's worst case grows at least at its recent slope).
+  An INSUFFICIENT_HISTORY tablespace takes nothing from the shared disk in
+  both. `dtf_shared`
   / `dtf_shared_worst` / `limit_shared_gb` / `disk_dtf` forecast every tablespace against one shared disk (free
   space derived from the `LIVE` caps or `prm.disk_free_gb`: the view's
   ceiling is `LEAST(sum of maxbytes, allocated + device free)` per tablespace
@@ -69,8 +74,9 @@ for making changes safely.
   `dtf_shared_worst` is above `alert_dtf` (or absent: not growing), then
   WATCH. The forecast holds a tablespace back only at quality OK or FLAT:
   any other quality (LOW_CONFIDENCE, INSUFFICIENT_HISTORY, CYCLIC) is CRIT
-  from `alert_pct`.
-  `alerts_only` 1 by default.
+  from `alert_pct`, and so is every row when the newest AWR day is more than
+  `stale_days` before `as_of` (`prm`, NULL = SYSDATE; the lever edits it to
+  the fixture's day). `alerts_only` 1 by default.
 - **Every seam source read carries the session scope (M24.11).** Each
   `FROM dba_hist_x` / `cap_fixture_x` in repository/seam.sql and ddl/12 (and
   ddl/13, generated) keeps `dbid = NVL(<the CAP_SCOPE expression, inline>, dbid)`:
@@ -109,7 +115,10 @@ for making changes safely.
   override and family rows to `reports/cap_config_replay_<schema>_<ts>.sql`, to run in
   the new owner after the next install, M25.6, then drops the links
   `add_target` made, through a throwaway definer's-rights procedure: only
-  the owner can drop them). `CAP_TBSPC_OVERRIDE` holds operator-set tablespace
+  the owner can drop them; a replay file it cannot write, or an empty one,
+  stops it before any drop, WHENEVER OSERROR + `test -s`; it drops no user
+  and ends by printing DROP USER for the owner and `target/unprepare.sql`
+  per target's reader). `CAP_TBSPC_OVERRIDE` holds operator-set tablespace
   ceilings, exclusions and per-tablespace `dtf_warn` / `dtf_crit` /
   `nearfull_warn_pct` / `nearfull_crit_pct` (NULL = the knob), applied once in
   `CAPD_TBSPC_DAILY`; `dbid`/`con_dbid` `0` are wildcards and the most
@@ -243,6 +252,12 @@ paths, alerts, results layer), one inline `<svg class="dd">` per topic. A
 structural change (a layer, a writer, a seam source, a job, a persisted
 table) is mirrored there. A new docs page joins the `nav` block of every
 `docs/*.html` and `PAGES` in `docs/assets/site.js`.
+`CHANGELOG.md` lists the user-visible changes per release (a user-visible
+change adds a line under the unreleased heading); `SECURITY.md` says what
+the suite stores where, `CONTRIBUTING.md` the rules and levers for outside
+contributors. `dev/` holds the milestone log `dev/PLAN.md` and the work
+orders `dev/plans/`. The licensing and tested-on statements live once in
+README.md, `docs/index.html#licensing` and the start page.
 README.md shows diagrams as `docs/diagrams/readme/*.svg`, standalone copies
 of inline SVGs from the docs pages made by `docs/diagrams/readme_svgs.py`
 (its `DIAGRAMS` map names page and diagram): edit the page's SVG, rerun it.
@@ -253,51 +268,71 @@ the "Persisted tables" bullet above, every `profiles/*.env` in
 reference.html#installer and install.sh's `--profile` help, no token of
 the retired warehouse mode, none of the retired local mode (its
 deploy_mode value, create_owner's former mode define, ddl/10's old file
-name) outside PLAN.md, bench/ and the allow-listed lines that reject or
+name) outside dev/, bench/ and the allow-listed lines that reject or
 explain it, and README diagrams current).
 `install.sh` is the guided / silent installer for every role (one SQL*Plus
 driver per run, log in `reports/install_<ts>.log`); `profiles/*.env` are its
 answer files: `standalone` (this database as its own target: the reader
 and a PDB owner, ML, jobs), `target`, `repository`, plus `quickstart`,
-`demo`, `fixture-test`. Keys `READER` and `SELF_CONNECT` name the reader
-(empty: `C##AWRRDR`, `AWRRDR` in a non-CDB) and the loopback address
-(empty: `//localhost:<local listener port>/<the root's default service>`).
+`demo` (own owner `AWRCAP_DEMO`), `fixture-test`. Defaults `INTO=schema`
+`OWNER_CREATE=Y`; repository / fixture into a schema with `CONTAINER` empty
+in CDB$ROOT go into the one open PDB (`CONTAINER=CDB$ROOT` = the root).
+Keys `READER`, `READER_RESET` and `SELF_CONNECT` name the reader (empty:
+`C##AWRRDR`, `AWRRDR` in a non-CDB), whether an existing one gets a new
+password, and the loopback address (empty: `//<local listener TCP host,
+localhost for none or a wildcard>:<its port>/<the root's default service>`).
 `docs/start.html` presents "Measure one database" and "Measure a fleet" as
 two paths of one install (the first is the second with the repository as its
 own target); reference.html `#installer` / `#repository` hold the detail.
 The standalone path is two scripts: `target/self.sql` (SYSDBA in CDB$ROOT or a
 non-CDB: picks the one open PDB or `container`, else stops before any change;
-gives the reader a random password held only in the bind `:cap_self_pw`; runs
-target/prepare.sql + check.sql; ends in the suite's container) and
-`repository/self.sql` (in the owner, once before doctor and once after
-install; dynamic, so before the first install it does nothing: add_target
-over the loopback, or set_link_password when ping fails, then collect).
+a new reader (or `reader_reset = Y`) gets a DBMS_CRYPTO password held only
+in the bind `:cap_self_pw`, handed to prepare.sql as the bind's NAME
+(`DEFINE reader_pw_bind`: redeclaring a VARIABLE resets its value); an
+existing reader is kept when the owner's `cap_repo.ping` answers, else it
+stops before any change; runs target/prepare.sql + check.sql; ends in the
+suite's container) and `repository/self.sql` (in the owner, once before
+doctor and once after install; dynamic, so before the first install it does
+nothing: add_target over the loopback, a failure naming SELF_CONNECT, or a
+registered target kept while its link answers, set_link_password when it
+does not and a new password exists, then collect). target/prepare.sql keeps
+an existing reader's password unless `reader_reset = Y` and stops before
+CREATE USER without DIAGNOSTIC in CONTROL_MANAGEMENT_PACK_ACCESS unless
+`license_ack = Y`; `target/unprepare.sql` drops a reader that owns nothing
+and holds only CREATE SESSION.
 Opt-in extras outside install.sql: `create_owner.sql` (run once as SYSDBA:
 a dedicated owner, `AWRCAP` in a PDB (the default home) or a non-CDB,
 `C##AWRCAP` in CDB$ROOT, with direct system grants including CREATE DATABASE
 LINK and no DBA_HIST grant; views and the definer's-rights packages ignore
 role grants; it and uninstall.sql include `revoke_local_grants.sql`, which
-takes back a pre-M25 owner's SELECT on DBA_HIST_* / V_$PARAMETER and its
-CONTAINER_DATA as SYSDBA, or prints the REVOKEs), `quickstart.sql` /
+prints the REVOKEs of a pre-M25 owner's SELECT on DBA_HIST_* / V_$PARAMETER
+and its CONTAINER_DATA, executed only with `DEFINE revoke_local = Y`: an
+existing user named as owner may hold them for another tool), `quickstart.sql` /
 `quickstart.sh` (SYSDBA only: target/self.sql → create_owner (schema-only
 `AWRCAP`) → repository/self.sql → doctor → install repository →
 repository/self.sql → report/report.sql, in one run; `CAP_OWNER` /
-`CAP_READER` / `CAP_CONTAINER` / `CAP_SELF_CONNECT` override the defaults;
+`CAP_READER` / `CAP_READER_RESET` / `CAP_CONTAINER` / `CAP_SELF_CONNECT`
+override the defaults; quickstart.sh connects through `sqlplus /nolog` +
+CONNECT on stdin;
 the docs' "Getting started" path), `doctor.sql` (preflight), `install_jobs.sql` / `uninstall_jobs.sql`
 (DBMS_SCHEDULER, all created disabled: CAP_NIGHTLY_JOB daily 01:00 runs
-procedure `cap_nightly`, the steps PURGE (repository) → RETRAIN → REFRESH →
+procedure `cap_nightly`, the steps PURGE (`cap_repo.purge` where it exists,
+then `cap_results.purge` by `results_retention_days`) → RETRAIN → REFRESH →
 SPOOL one after the other in one session, a failed step logged and skipped
 past, ORA-20080 at the end; where package CAP_REPO exists also
 CAP_COLLECT_JOB hourly :05),
-`report/report_csv.sql` (one CSV per CAPR section view), `report/report_brief.sql`
+`report/report_csv.sql` (one CSV per CAPR section view; under SNAPSHOT the
+alert file reads CAPR_ALERTS_LATEST like the other drivers; `report/csv_tidy.sh`
+post-processes, sh + awk, no `sed -i`), `report/report_brief.sql`
 (one-page "Runway" briefing from CAPR_FIT + the alert list, plus one line per
 actionable CAPR_MEM_VERDICT row and per BIASED / WIDE CAPR_FIT_TRACK series
 that a forecast alert names; demo
 `docs/demo/cap_brief_demo.html`), `report/run_report.sh`
 (cron wrapper: text / --html / --brief / --csv, --scope, --target, --snapshot, non-zero exit on a
-non-zero sqlplus exit or a line starting ORA-/SP2- (an alert message quoting
-an ORA- mid-line is content); `test/run_report_sh_test.sh` is its
-mock-sqlplus test, no DB needed), `report/notify.sh` (cron alert delivery,
+non-zero sqlplus exit or a line starting ORA-/SP2-/AWRCAP-ERROR: (an alert message quoting
+an ORA- mid-line is content), the connect string on stdin (`sqlplus /nolog`,
+never argv: plan 005, notify.sh too), `--keep N` per kind and file stem;
+`test/run_report_sh_test.sh` is its mock-sqlplus test, no DB needed), `report/notify.sh` (cron alert delivery,
 shell side only: runs `report/alert_events.sql`, which prints the
 CAPR_ALERT_EVENTS rows after an event_id as escaped TAB-separated lines
 between a BEGIN line with the position and an END line with the count, and
@@ -334,7 +369,8 @@ stubs, typed constants because `CAST(NULL)` join keys raised ORA-07445 on
 19.27; a PARAMETER table with the five memory parameters only). Its memory
 chapter (M26.4) fills PGASTAT and the ten memory tables: ASMM on a 128 GiB
 host, sga_target 48 GiB, PGA target 10 / limit 20 GiB; PGA_TARGET UNDERSIZED
-(14 GiB), SGA_TOTAL and BUFFER_CACHE OVERSIZED (42 and 30 GiB), the rest OK,
+(14 GiB), SGA_TOTAL OVERSIZED (42 GiB), BUFFER_CACHE OVERSIZED /
+POOL_SLACK_ASMM (no suggestion), the rest OK,
 one deferred 1 GiB move from the cache to the shared pool on the release
 day, and a PGA_ALLOC_GB series with no alert. Three more chapters (U20), all
 in SHOP_PDB, closed forms in the file's header. I/O: `IOPS` = the business
@@ -370,7 +406,8 @@ report drivers.
 `elk/` is the Kibana integration (opt-in, outside install.sql):
 `export_capacity.sql` emits one JSON doc per line from the CAPD_/CAPF_/CAPA_/
 CAPR_ views; `export.sh` runs it ON THE DB HOST into Filebeat's `generated/`
-dir, `filebeat/awrcap.yml` + `logstash/oracle_capacity.conf` carry it into the
+dir, `filebeat/awrcap.yml` + `logstash/oracle_capacity.conf` (with
+`logstash/awrcap_input.conf` in a pipeline of its own) carry it into the
 ES index `awrcap-capacity` (mapping = `elk/elasticsearch/index-template.json`,
 `dynamic: strict`, so add a field there FIRST and re-run `elk/setup.sh`).
 `elk/kibana/build_*.py` generate the four dashboards (edit the builder, never
@@ -381,8 +418,14 @@ the DB host talks to Elasticsearch directly. `elk/setup.sh` requires
 its FROM with the define `tgt` (the dbid's target from `CAPR_CONTAINER`),
 which the shared `ident` define names. The memory records (`mem_verdict`,
 `mem_evidence`, `mem_component`, `cap.kind` MEM, fields under `cap.mem.*`)
-come from the CAPR_MEM_ views; verdicts and evidence are stamped with the
-export day, like fits. So are the U20 records: `tbspc_shared` (`cap.shared.*`,
+come from the CAPR_MEM_ views; verdicts and evidence carry one id per key
+and export day and are stamped with the export instant (`exported_at`), like
+fits and alerts, and the boards' "latest" panels read the last 25 hours
+(`LATEST_HOURS` in `lens_lib.py`) and count / group on `cap.key` (an alert's
+state_key, `dbid|con_dbid|kind|series` for a fit or an anomaly,
+`dbid|instance|area` for a verdict), never on `cap.series` alone. A
+CPU_SHIFT anomaly document is keyed on container and metric only. So are
+the U20 records: `tbspc_shared` (`cap.shared.*`,
 CAPR_TBSPC_SHARED), `disk` (`cap.kind` DISK, `cap.disk.*`, CAPR_DISK),
 `family` / `family_member` (`cap.family.*`) and `alert_volume`
 (`cap.volume.*`, CAPR_ALERT_VOLUME). A fit document carries `restart_reason`
@@ -391,11 +434,13 @@ CAPR_TBSPC_SHARED), `disk` (`cap.kind` DISK, `cap.disk.*`, CAPR_DISK),
 CAPR_FIT joined to CAPR_TBSPC_SHARED parses for minutes ("Shared disk"
 below). A DISK_FULL alert document has `cap.kind` DISK: the tablespaces
 board lists `cap.kind:(TBSPC or DISK)`. Kibana 9.4 answers the settings call of `setup.sh`
-only with the header `x-elastic-internal-origin`.
+only with the header `x-elastic-internal-origin`; `setup.sh` makes that call
+(dateFormat:tz = UTC, a setting of the whole space) only with `--set-utc`.
 See `elk/README.md`.
-`LAB.md` is the workstation runbook (Tailscale URLs, start order, VM facts)
+`LAB.md` is the workstation runbook (lab URLs, start order, VM facts)
 for the visual paths; read it before touching the lab. It is local only:
-gitignored, never committed (the repository is public).
+gitignored, never committed (the repository is public). No tracked file
+names a lab address, path, host or DBID: `test/lint_lab.sh` enforces it.
 `grafana/` is the second optional path (no Elastic): the ORDS module
 `grafana/ords/awrcap_module.sql` publishes the CAPR point-feed views
 (`CAPR_SERIES_POINTS` / `CAPR_HOURLY_POINTS` / `CAPR_FIT` / `CAPR_ANOMALIES`
@@ -427,14 +472,19 @@ the Infinity data source. `install.sh` `ORDS=Y` always publishes protected;
 `SELECT ords.<function>` raises ORA-06598: read the ORDS dictionary views
 instead. ORDS install
 state and passwords under `grafana/` are gitignored. The compose file
-requires `GF_ADMIN_PASSWORD` (from `grafana/.env`). No tracked file holds a
+requires `GF_ADMIN_PASSWORD` (from `grafana/.env`), binds `127.0.0.1` and
+keeps anonymous viewing off unless `BIND_ADDR` / `GF_ANONYMOUS` say
+otherwise (the Infinity data source holds the client secret, so an
+anonymous viewer would read every handler), builds the ORDS URLs from
+`ORDS_ALIAS` (default `awrcap`) and pins the Grafana, ORDS and Infinity
+versions. No tracked file holds a
 login literal (the repository is public): a placeholder, a variable or a
 pointer to the gitignored file instead. `test/lint_secrets.sh` enforces it
 (default image logins, and a literal password after curl `-u user:`, as a
 shell default of a password variable, after `IDENTIFIED BY`, in a `connect`
 / `sqlplus` login or a password assignment; it reads `pw`, `password`,
 `secret`, `change-me` and the like as placeholders and does not judge
-`plans/`).
+`dev/plans/`).
 `apex/` is the third optional path (nothing outside the database): `apex/build.py`
 generates `apex/awrcap_app.sql`, an APEX 26.2 application export (Oracle JET
 charts + Interactive Reports, no external JS) that reads the same CAPR point
@@ -459,7 +509,7 @@ instance exists in the lab since 2026-11: the import and the rendered pages
 of the Targets and Memory sizing pages and of the U20 regions are unverified. `apex/install.sql` imports it into
 a given workspace/schema/app id; `apex/workspace.sql` creates the workspace
 and accounts; `apex/publish.sh` is the lab wrapper for the `23cfree` docker
-instance (see `LAB.md`). Edit the builder, never the generated export.
+instance. Edit the builder, never the generated export.
 `oem/` is the Oracle Enterprise Manager hook (opt-in, outside install.sql):
 `oem/awrcap_alerts.sql` is the query of a SQL metric extension, one SELECT
 over the table `CAP_ALERT_STATE` and the view `CAPR_RUNS` (stored rows only):
@@ -531,9 +581,11 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
 
 ## Install, doctor and jobs (schema-aware)
 
-- **Target schema = `CURRENT_SCHEMA`.** `install.sql` prints it and warns when
-  it is SYS (everything would be owned by SYS in that container; use
-  `create_owner.sql` and install as that user). Before its closing check it
+- **Target schema = `CURRENT_SCHEMA`.** `install.sql` prints it and refuses
+  SYS / SYSTEM before any DDL unless `DEFINE cap_allow_sys = Y` (use
+  `create_owner.sql` and install as that user). doctor.sql FAILs the same
+  schemas, and under SYSDBA + CURRENT_SCHEMA an owner without a direct
+  CREATE TABLE (build_snap_tables is definer's rights) or without quota. Before its closing check it
   recompiles INVALID `CAP*` objects of that schema in two passes (a dependent
   such as `CAP_REPORT_SPOOL` would otherwise abort a re-install). Both steps
   read `ALL_OBJECTS` on `owner = CURRENT_SCHEMA`; under SYSDBA + `ALTER
@@ -573,6 +625,12 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   apart but start the waiting ones in no fixed order (19.27), and resolve
   unqualified names in the SESSION user's schema; chains need Rules Engine
   privileges. Re-running install_jobs.sql drops the four jobs it replaced.
+  A re-run keeps each job's enabled state, and stops with ORA-20082 before
+  any change while CAP_NIGHTLY_JOB runs (U5). Both jobs get a
+  `max_run_duration` (`nightly_max_hours` 8, `collect_max_minutes` 60):
+  the scheduler then raises JOB_OVER_MAX_DUR and nothing stops the job.
+  A run's OUTPUT in `*_SCHEDULER_JOB_RUN_DETAILS` keeps its first 2000
+  characters (19.27); doctor reads the failed steps from BINARY_OUTPUT.
 
 ## Non-obvious correctness facts (verified on Oracle 19c)
 
@@ -612,21 +670,32 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   `DBA_HIST_SYS_TIME_MODEL` and `DBA_HIST_SYSSTAT` hold one row per snapshot
   under the root's `con_dbid`, and it is the CDB total. Per-container rows
   live in `DBA_HIST_CON_SYS_TIME_MODEL` / `DBA_HIST_CON_SYSSTAT`, which
-  `CAPV_TIME_MODEL` / `CAPV_SYSSTAT` read (PDB$SEED dropped; a snapshot with no
-  CON_ row, i.e. a non-CDB, falls back to the SYS_ views). So the root row is
+  `CAPV_TIME_MODEL` / `CAPV_SYSSTAT` read (PDB$SEED dropped; a DBID and
+  statistic with no CON_ row at all, i.e. a non-CDB, falls back to the SYS_
+  views; until U2 the test was per snapshot, and a snapshot missing its
+  CON_ rows put the CDB total under the root). So the root row is
   CDB$ROOT alone and the CDB total is the sum. Host CPU (OSSTAT) records
-  under the CDB `con_dbid`.
+  under the CDB `con_dbid`. `CAPV_ASM_DISKGROUP` names a group number by
+  the one name it had in the copied history, else `GROUP_<number>` (a
+  number reused after a drop); the copy keys on every column.
 - **CPU denominators.** `db_cpu_pct` and its p95 / max / peak twins divide by
   logical-CPU seconds per interval, `LEAST(NUM_CPUS, cpu_count) x ivl_sec`
   (`NUM_CPUS`, else `NUM_CPU_CORES`; AWR's %Total CPU uses NUM_CPUS, and
   cores read 2x on SMT). `db_cpu_per_core` stays on summed OSSTAT core counts.
+  A PDB's own `cpu_count` (its CPU limit; `CAPV_PARAMETER` keeps that one
+  name under the PDB's con_dbid, every other name root only) replaces the
+  root's for that container in `CAPD_DBTIME_INTERVAL` (U2; dbmint 19.27 has
+  no PDB row: no limit set).
 - `DBA_HIST_RESOURCE_LIMIT` has a `CON_DBID` column on 19c, but in CDB$ROOT
   its rows are **root-only**: the limits are CDB-wide, so PROCESSES /
   SESSIONS are CDB-wide series under the root's `con_dbid`. Its
   `LIMIT_VALUE` is a `VARCHAR2(10)` ('UNLIMITED' possible) — convert with the
   `REGEXP_LIKE(TRIM(..),'^[0-9]+$')` guard, never a bare `TO_NUMBER`. And
   `MAX_UTILIZATION` is a high-water mark **since instance startup**, so it
-  resets on a restart (a level shift, not a lie).
+  resets on a restart. The series value is `CURRENT_UTILIZATION` (U2: the
+  mark stayed up for weeks after one burst and drove a run of anomalies);
+  the mark is `hwm_value` and feeds `worst_inst_pct`, so SERIES_NEARLIMIT
+  still sees the burst. The fixture keeps current = max.
 - `DBA_HIST_PDB_INSTANCE` (19c) carries `CON_DBID` + `PDB_NAME` and includes a
   `CDB$ROOT` row whose `con_dbid` equals the CDB dbid — `CAPV_CONTAINER` leans
   on that; the `DBA_HIST_DATABASE_INSTANCE` branch only matters for non-CDBs.
@@ -634,7 +703,8 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   ~1% for df>=10, and min_train_days guarantees df>=12). The FIXTURE INSTALLER
   computes expected bands with the same formula — it is part of the contract;
   change both together or FIX_ZIGZAG assertions break.
-- Peak-window membership (M10.1) is by the interval's END hour in
+- Peak-window membership (M10.1) is by the interval's `hour_ts` bucket (END
+  hour, 5 minutes of flush grace, 00:00 read as 24) in
   `(peak_hour_from, peak_hour_to]`, so with hourly AWR the default (8,18] is
   exactly the snapshots ending 09:00..18:00. The fixture has TWO snapshots per
   day (ids `2000+2i` ending 06:00, `2001+2i` ending 18:00); tablespace usage
@@ -662,7 +732,9 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   level, floors `series_floor_iops` 100 / `series_floor_mbps` 10. AWR writes
   no row for a container's statistic that is still zero since startup
   (19.27: a PDB had 1265 write rows beside 1572 read rows), so an interval
-  counts with one side present. The counters join the copies at the first
+  counts with one side present. RAC (U2): an interval across an instance
+  restart, or after which an instance that took the previous snapshot has
+  none, gives the snapshot no rate; `covered_sec` is per instance. The counters join the copies at the first
   collect after the upgrade (no backfill). Fixture, root only: night
   interval 1000 requests/s and 20 MB/s, day interval 2000 + 10i and 50, so
   `IOPS = 1950 + 9.5i` (OK, slope 9.5, cur 3090) and `IO_MBPS = 48.5`
@@ -700,7 +772,8 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   ROUND(window DB time / 6000) seconds: an increment of a x u an interval is
   a percent of DB time. Shipped knobs: PGA_TARGET UNDERSIZED (best gain 10
   points at 2 GiB, knee 1.5 GiB, no over-allocation from 1.75 GiB: suggested
-  1792 MiB), BUFFER_CACHE OVERSIZED (1536 MiB loses 0.45%), SHARED_POOL OK /
+  1792 MiB, so pga_aggregate_limit 3584 MiB), BUFFER_CACHE OVERSIZED /
+  POOL_SLACK_ASMM (1536 MiB loses 0.45%; no suggestion), SHARED_POOL OK /
   ADVISOR_ONLY (gain 1.5%, waits 0.04%), SGA_TOTAL OK / SIZED_RIGHT,
   SGA_BALANCE OK / STABLE. `over allocation count` has no row until its
   first use in a startup and then only on the 18:00 snapshots: 30 in the
@@ -744,31 +817,55 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   the view and the assertions together.
 - **Projections are anchored at today:** `proj_h = cur_value + slope x h`
   (CPU: `anchor_value`, the median of the last `shift_days` complete days),
-  bands = the OLS half-widths around that anchor, so +30 and days_to_full
-  agree. TBSPC days_to_full / _lo / _hi clamp at 0 and `limit_below_used`
+  bands = the OLS half-widths around that anchor (TBSPC under
+  `worst_case_model` 1: the wider of those and the DRIFT ones), so +30 and
+  days_to_full agree. TBSPC `worst_slope_bpd` is the rate behind
+  days_to_full_lo / add_by_day: slope + CI, never below the slope, and at
+  least `recent_slope_bpd` when `accel_ratio` >= `accel_ratio_min`
+  (need_gib_h is raised to that line too). TBSPC days_to_full / _lo / _hi clamp at 0 and `limit_below_used`
   flags a ceiling under usage. Every `days_to_full` / `days_to_sat` /
   `days_to_limit` (and `_lo` / `_hi`, and `add_by_day`) reads NULL when
   `last_day + days` would pass 9999-12-31: a near-zero slope under a large
   headroom made `add_by_day` raise ORA-01841 and fail `cap_results.refresh`
   (found by the M24.10 scale data). Every CAPF view carries `newest_day` /
   `is_current` (`stale_days` 3); forecast alert kinds and `CPU_SHIFT` need `is_current = 'Y'` (`CAPA_CPU_SHIFT` carries `newest_day` / `is_current` per dbid and reads complete, non-gap days only).
-- **CYCLIC:** `cyclic_min_cliffs` (2) or more M9.3 shrink cliffs in the
-  training window grade a tablespace CYCLIC instead of resetting; it is judged
-  on its per-cycle peaks (`cycle_peak_pct`, `peak_slope_bpd`), and TBSPC_FULL
-  fires only when the peak line reaches the ceiling inside `dtf_warn`.
+- **CYCLIC:** `cyclic_min_cliffs` (2) or more M9.3 shrink cliffs AND 3 cycle
+  peaks (a cliff on the window's first day closes none) in the training
+  window grade a tablespace CYCLIC instead of resetting; with fewer peaks the
+  latest cliff resets the window. It is judged on its per-cycle peaks
+  (`cycle_peak_pct`, `peak_slope_bpd`, anchored at `last_peak_bytes`, which
+  the TBSPC_FULL message prints), and TBSPC_FULL fires only when the peak
+  line reaches the ceiling inside `dtf_warn`.
 - **CPU gate (M18.2):** `cpu_quality_gate` 1 grades a CPU fit OK when |slope| >
   slope CI (`slope_sig`), and `cpu_deseason` 1 subtracts the weekday /
   weekend mean first (`deseasoned`); both default on. `hot_now` = the recent
   p95 median is at or above `cpu_sat_pct` (CPU_HOT / DBCPU_HOT at any quality).
+- **Series and the week:** `series_deseason` 1 (default) lets a
+  `CAPF_SERIES_FORECAST` fit meet `r2_gate` on `r2_deseasoned` (last
+  column: R² of the window's days less their weekday / weekend class mean;
+  NULL when those values have no slope). Only the grade reads it: slope,
+  `r2` and bands stay the plain fit's. Why: PROCESSES / SESSIONS read
+  `CURRENT_UTILIZATION` since U2, which follows the week; the demo story's
+  SESSIONS (weekdays 250 above weekends, +2.2 a day) had R² 0.24 and lost
+  its SERIES_LIMIT. Not the CPU slope test: it graded the fixture's
+  DB_SIZE_GB (R² 0.05, a sawtooth) OK.
 - **Alert identity:** `CAPR_ALERTS.alert_key` is per row (includes the day,
   consumers hash it); `state_key` (kind|dbid|con_dbid|series|mode) is stable
   across days and is what `cap_results.refresh` MERGEs into `CAP_ALERT_STATE`
   (NEW / ESCALATED / DEESCALATED / RESOLVED after `resolve_grace_runs` misses /
-  REOPENED). `ack` / `unack` take a state_key or its last alert_key. The
-  anomaly branch collapses consecutive flagged days into one episode row
-  (`first_day`, `n_days`, `max_z`) and downgrades a per-day CPU anomaly inside
-  an active CPU_SHIFT window to INFO. DATA_STALE is the one deliberate SYSDATE
-  test (`stale_hours`); a dbid older than `data_stale_max_days` is retired.
+  REOPENED / RECURRED: an open anomaly key whose newest episode starts after
+  `CAP_ALERT_STATE.newest_obs_day`, the newest flagged day a run saw; it
+  clears the ack like ESCALATED and REOPENED). `ack` / `unack` take a
+  state_key or its last alert_key. The anomaly branch collapses consecutive
+  flagged days of one direction into one episode row (`first_day`, `n_days`,
+  `max_z`; a HIGH day next to a LOW day starts a new one) and downgrades a
+  per-day CPU anomaly inside an active CPU_SHIFT window to INFO. A SERIES_LEVEL
+  HIGH is WARN only at `anom_warn_min_days` days or |z| >= `anom_warn_z_factor`
+  x `mad_k`; a growth HIGH on a shrinking day is INFO. DATA_STALE is the one
+  deliberate SYSDATE test (`stale_hours`; also "never collected": a registered
+  DBID with no snapshot, `stale_hours` after `CAPV_TARGET.added_at`); a dbid
+  older than `data_stale_max_days` is retired, and a retired dbid or a
+  disabled target lists no alert of any kind.
 - **Forecast track record (ddl/60, `CAPR_FIT_TRACK`).** `refresh` stores each
   fit's +30 point and band in `CAP_FIT_HIST` (`proj_30`, `proj_30_lo`,
   `proj_30_hi`: not CAPR_FIT columns, MERGEd from `CAPR_FORECAST_POINTS_S`
@@ -779,7 +876,7 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   the nearest within 2 days (earlier on a tie), outcome day inside
   `accuracy_window_days`. A fit graded INSUFFICIENT_HISTORY or CYCLIC is an
   actual only, never a forecast. A forecast is graded against the line the
-  run issued: `value + slope x elapsed`, and for kind CPU (whose projection
+  run issued: `value + slope x elapsed`, and for kinds CPU and SERIES (whose projection
   starts at the smoothed anchor, not the last day's value) `proj_30 - 30 x
   slope + slope x elapsed`. The pair is picked first, the window applied after
   (filtering candidates first paired a forecast with a non-nearest day).
@@ -862,15 +959,18 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   minimum. A check constraint evaluates the expression, so an invalid one
   never reaches the views (it would raise in every report).
 - **States.** `member_seq` = period order (token), then first growth day.
-  FILLING = the newest member with a growth day (ddl/30's notion, over
-  `train_days`) unless its fit says STOP. DONE = every member before it
-  (as soon as the successor grows, not after `quiet_days`), or growth
-  stopped. EMPTY = after the newest grown one. `final_bytes` = the window's
-  largest used size.
+  FILLING = the member whose calendar period holds the family's last day
+  when it has a growth day (ddl/30's notion, over `train_days`), else the
+  newest member with one, unless its fit says STOP. A member whose window
+  rise is not above `abs_floor_bytes` has no growth day (a member created
+  ahead and touched by a job). DONE = every member before it (as soon as
+  the successor grows, not after `quiet_days`), or growth stopped. EMPTY =
+  after the filling one. `final_bytes` = the window's largest used size.
 - **Numbers.** `next_member_bytes` / `_hi_bytes` = median / maximum of the
   newest `family_recent_members` (6) DONE finals, each carried to the next
   position along the trend across members when it is significant (k >= 3,
-  the M9.1 t). The filling member's period ends `period_days` (the token's
+  the exact t for 1 .. 9 degrees of freedom from a table in the view, the
+  M9.1 t from 10: the approximation is far too small at df 1 .. 4). The filling member's period ends `period_days` (the token's
   calendar length) after its first growth day, or on the calendar period end
   when it grew into the window. `expected_final_bytes` = `cur_used +
   GREATEST(own rate, next / period_days) x days_left`, `_hi` with the
@@ -918,10 +1018,11 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   `ALLOCATED` limit says nothing about the disk), else `NONE`. Fresh =
   `TRUNC(collected_at) >= newest_day - stale_days`.
 - **Rates.** E = `slope_bpd` when > 0 and the window is not CYCLIC
-  (`cycle_peak_bytes IS NULL`), at any quality. W = `GREATEST(E, ci_slope +
-  slope_ci_bpd)`, `ci_slope` = the OLS slope (DRIFT: the drift), the rate
-  behind `days_to_full_lo`. Only `is_current = 'Y'` rows take part; the
-  shared columns of the others are NULL.
+  (`cycle_peak_bytes IS NULL`), at any quality but INSUFFICIENT_HISTORY
+  (it takes nothing: `grow_bpd` NULL, its own shared columns stay). W =
+  `GREATEST(E, worst_slope_bpd)`, ddl/30's rate behind `days_to_full_lo`.
+  Only `is_current = 'Y'` rows take part; the shared columns of the others
+  are NULL.
 - **DISK_FULL** judges `disk_dtf` (expected case) against `dtf_warn` /
   `dtf_crit` and needs one growing tablespace at quality OK (`gated_by`
   `NO OK FIT`). `series_key` `DISK:<disk_name>`, `con_dbid = dbid`, so a
@@ -1013,7 +1114,21 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   `current_bytes` / `reference_bytes`. Time `capm_advice`, `capm_area` AND
   `capm_verdict` after any change here (`test/mem_timing.sql`); the plans
   differ.
-- **`exceeds_sga`** (CAPM_VERDICT, last column): a BUFFER_CACHE or
+- **Verdict fixes (U6).** Under ASMM a BUFFER_CACHE / SHARED_POOL with
+  slack is OVERSIZED / POOL_SLACK_ASMM: no suggestion, no parameter, not
+  actionable (the parameter is a floor; SGA_TOTAL owns the shrink).
+  UNDERSIZED needs `mem_min_days` (else OK / GROW_UNPROVEN). ADVISOR_OFF
+  (first rule outside AMM) when the cache or PGA advisor's latest rows are
+  OFF or pga_aggregate_target is 0: CAPV_PARAMETER has numbers only, so
+  STATISTICS_LEVEL / db_cache_advice are not read. A PGA_TARGET raise
+  carries `limit_raise_bytes` (2 x the suggestion when above the limit;
+  the host check counts it), an SGA_TOTAL raise `exceeds_sga_max`. Resize
+  churn counts DEFERRED / IMMEDIATE intervals only, a move once (per
+  interval the most ops of one component) and a swing once (the larger
+  pool's reversals); CACHE_GROWS is CONTEXT. CAPM_ADVICE drops a buffer
+  cache interval in which the cache was resized (CTE `rsz`). PGA_LIMIT
+  judges the unrounded percentage and suggests above the current limit.
+- **`exceeds_sga`** (CAPM_VERDICT): a BUFFER_CACHE or
   SHARED_POOL suggestion under ASMM above `cache_bytes + shpool_bytes` of
   CAPM_SGA_BALANCE cannot fit in sga_target. Flagged, never reduced, like
   `exceeds_host_ram`. NULL without a suggestion, under MANUAL, without the
@@ -1062,9 +1177,11 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   taken (`AWRCAP` holds someone's install, `C##AWRRDR` is CAPX2's reader), so
   pass a throwaway owner and the test reader: `CAP_OWNER=CAPMn
   CAP_READER=C##AWRM25 ./quickstart.sh` (install.sh: `--set OWNER=CAPMn
-  --set READER=C##AWRM25`). Each run gives the reader a new random password:
-  afterwards rotate it yourself and run `cap_repo.set_link_password` in every
-  CAPM schema with target CDB1 (CAPM1, CAPM3..CAPM6; CAPM2 has none).
+  --set READER=C##AWRM25`). A run keeps an existing reader's password when
+  the owner's link answers and stops otherwise; with `CAP_READER_RESET=Y` it
+  gives a new one: afterwards rotate it yourself and run
+  `cap_repo.set_link_password` in every CAPM schema with target CDB1 (CAPM1,
+  CAPM3..CAPM6; CAPM2 has none).
   `INSUFFICIENT_HISTORY` is normal for a feature whose need exceeds the days
   AWR still held at the first collect.
 - **Fixture harness + ML** need `CREATE TABLE/VIEW/TYPE/PROCEDURE` and (for ML)
@@ -1075,12 +1192,21 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   `@test/run_test_ml.sql`). Both exit non-zero on failure and print their own
   totals (`RESULT:` / "All fixture assertions passed."); docs never quote a
   count. Sync the repo to the DB host first because of the relative `@@`
-  includes. The full fixture run takes about 80 minutes now (run_test.sql
+  includes. The full fixture run takes about 100 minutes now (run_test.sql
   alone, dbmint 2026-12; M24.13: every refresh also fills the snapshot
   tables, and run_test compares them).
 - **dbmint lever:** `test/dbmint_harness.sh <SCHEMA> [--ml] [--no-fixture]
-  [--pga] [--parity] [--sql FILE]` lints, rsyncs to `~/awr_cap_<schema>/` and runs the steps as
+  [--pga] [--parity] [--smoke] [--sql FILE]` lints, rsyncs to `~/awr_cap_<schema>/` and runs the steps as
   SYSDBA + `CURRENT_SCHEMA` in PDB1; log `/tmp/dbmint_harness_<SCHEMA>.log`.
+  Every lever takes the host from `AWRCAP_TEST_SSH` / `AWRCAP_TEST_PDB` /
+  `AWRCAP_TEST_SID` (`test/lever_env.sh`; defaults dbmint, PDB1, cdb1).
+  `--smoke` ends the run with doctor.sql, the three drill scripts and
+  report/alert_events.sql (fail on ORA- / SP2- or a missing end line).
+  `test/dbmint_upgrade.sh <SCHEMA> [--from TAG]` wipes the schema's fixture
+  install, installs v27.0, sets a knob and an ack, installs this tree over
+  it and checks they survive. run_test.sql refuses (first block, before
+  `drop_all`) a schema that is not a fixture install and a fixture not
+  loaded today.
   `--pga` ends each step with `test/pga_probe.sql` (the session's peak PGA).
   The run is detached: the steps run on the VM from
   `~/awr_cap_<schema>.harness/run.sh` (setsid + nohup; `harness.log`,
@@ -1092,7 +1218,7 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   refused (exit 3). `--ml-only` runs `train_all` + run_test_ml.sql on the
   schema as it is, `--sql-only` only the `--sql` files, `--wait-slot [N]`
   waits while N (default 2) or more SQL*Plus processes or harness runs are
-  active on the VM. It warns within 100 minutes of the VM's midnight
+  active on the VM. It warns within 120 minutes of the VM's midnight
   (run_test.sql fails date assertions across it). From an agent's shell,
   start it in the background and `--attach` after a cut-off.
   `CAPX1`..`CAPX3` and `CAPW1`..`CAPW3` in PDB1 are throwaway schemas for
@@ -1110,17 +1236,39 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   creates views named `DBA_HIST_*` / `CDB_TABLESPACE_USAGE_METRICS` in
   CURRENT_SCHEMA over designed series (`SA_TS` / `SA_DAY`; it refuses an
   Oracle-maintained schema and qualifies every DDL with the schema).
-  `SA_CTX (world, asof_i)` picks what they show: world W1 the growth shapes,
+  `SA_CTX (world, asof_i, clock_i)` picks what they show: world W1 the growth shapes,
   W2 one shared disk, W3 the monitoring rule, and "today" as a day index
-  (the queries take today from the newest snapshot, never SYSDATE). The
+  (the queries take today from the newest snapshot, never SYSDATE; the
+  monitor's stale-AWR clock is `clock_i`, else `asof_i`). The
   script cuts each file's SELECT into a view at test time (`SA_CAP_V`,
-  `SA_MON_V`, plus three with one `prm` knob edited by sed), so the shipped
-  text runs. `test/standalone_test.sql` asserts closed forms and prints
+  `SA_MON_V`, plus three with one `prm` knob edited by sed; both monitor
+  views get `as_of` edited to read `SA_CTX`), so the shipped text runs. `test/standalone_test.sql` asserts closed forms and prints
   `RESULT:`. The script also diffs the `db` .. `res` chain of the two files
   and runs both as they are against the fixture. Design every days-to-full
   quotient with a fraction (x.5): an exact integer flips with the last
   digit of REGR_SLOPE. A new shape is a series in the fixture's `f` plus
   its assertions.
+- **Seam lever (the production seam):** `test/dbmint_seam_test.sh <SCHEMA>
+  [--no-fixture] [--no-install]` (CAPI1 is its throwaway schema) runs
+  through `dbmint_harness.sh --sql-only` (detached, `--attach`, log
+  `/tmp/dbmint_harness_<SCHEMA>.log`): `test/fixture_install.sql` →
+  `test/seam_install.sql` (install, `deploy_mode = repository`) →
+  `test/seam_fixture.sql` → `test/seam_test.sql` (`RESULT:`). No target,
+  no link: the fixture script writes the `CAP_H_*` copies directly (it
+  deletes every copy row, so it refuses a schema with a target or DBID of
+  its own) and registers `SEAMT_*` targets like repo_synth_target.sql.
+  Round trip: the fixture story mapped back to AWR's shape (time model /
+  sysstat into the CON_ copies with seed rows and the CDB total in SYS_,
+  limits and parameters as text, ASM and segment names as dimensions, rows
+  each filter drops) must make every CAPV_ view but CAPV_TARGET equal its
+  `CAP_FIXTURE_` table. Then closed forms on a designed CDB (42427100) and
+  non-CDB (42427200): no SYS_ fallback for a missing CON_ snapshot, the
+  non-CDB fallback, a PDB's own cpu_count (CAPD_DBTIME_INTERVAL 50%), seed
+  rows, one name on two TS# in a day, TS# 0 per container, block size from
+  TABLESPACE / DATAFILE, a reused ASM group number (`GROUP_<n>`),
+  `UNLIMITED`, segment names per container, the live copy, CAPV_TARGET over
+  a designed collect log, and the session scope over every CAPV_ view. A
+  change to seam.sql gets its edge row and assertion there.
 - **Copy check (M25.1, replaced the M24.5 parity lever):**
   `test/dbmint_copy_check.sh <REPO_SCHEMA> [TARGET] [--collect] [--plant SRC]`
   runs the generated `test/repo_copy_check.sql` in PDB1: per target, DBID and
@@ -1137,8 +1285,9 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
 - **Scale lever (M24.10):** `test/dbmint_scale.sh CAPX3 <K>`, see
   "Repository mode" below. CAPX3 holds the synthetic targets; CAPX2 must
   have collected cdb1 first (it is the clone source).
-- **PGA is the resource that bites.** One suite session peaks at ~1.1-1.3 GB of
-  PGA (a report driver, `cap_results.refresh`; `run_test.sql` 1.8 GB), and
+- **PGA is the resource that bites.** One suite session peaks at ~0.6-1.3 GB of
+  PGA (a report driver, `cap_results.refresh`; `run_test.sql` 4.3 GB, so one
+  full harness run at a time on dbmint's 5 GB limit), and
   almost none of it is sort/hash work area (largest < 8 MB): it is
   non-tunable memory from parsing and running the deep view stack, kept until
   the session ends, so `pga_aggregate_target` does not cap it and
@@ -1225,9 +1374,12 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   root's) and, when the `CAP_<NAME>` probe raises ORA-02085, recreates the
   link as `<global_name>@CAP_<NAME>`; without it that case is ORA-20074 and
   no link is left. The qualified name works unquoted in every `@link` use,
-  CLOSE_DATABASE_LINK and DROP. The loopback address: `//localhost:<port of
-  the LOCAL LISTENER in V$LISTENER_NETWORK>/<the root's default service,
-  DB_UNIQUE_NAME[.DB_DOMAIN]>` (dbmint: `//localhost:1521/cdb1.world`).
+  CLOSE_DATABASE_LINK and DROP. The loopback address: `//<HOST>:<PORT of
+  the LOCAL LISTENER's TCP row in V$LISTENER_NETWORK, localhost when it names
+  no host or a wildcard>/<the root's default service,
+  DB_UNIQUE_NAME[.DB_DOMAIN]>` (dbmint: the VM's host name, port 1521, `cdb1.world`;
+  the CAPM schemas were registered at `//localhost:1521/cdb1.world`, which a
+  re-run keeps while the link answers).
 - **Fleet identity (M24.6).** `CAPV_TARGET` (one row per target and dbid:
   name, `feed`, AWR host, and in repository mode link, `enabled`, high-water
   mark and collect health from `CAP_COLLECT_LOG` since `added_at`) is in
@@ -1255,11 +1407,33 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   doctor section 7 need). No lock against collect, which only inserts above
   the high-water mark. `cap_repo.ping(name)` returns NULL or the probe's
   error: doctor runs as SYSDBA, and a private link resolves only for its
-  owner. `install_jobs.sql` adds `CAP_COLLECT_JOB` and the nightly PURGE
-  step only where package `CAP_REPO` exists; doctor section 10 checks the
+  owner. `install_jobs.sql` adds `CAP_COLLECT_JOB` and the nightly
+  `cap_repo.purge` only where package `CAP_REPO` exists; doctor section 10 checks the
   jobs (and each FAILED step of the last nightly run) and section
   11 checks each target (link, collect state, staleness, gaps, days per
   DBID vs section 7's needs, which `CAP_CFG_CHECK` mirrors).
+- **Moving, rewinding, imported AWR, two collects (U5).** `set_address`
+  probes a trial link `CAP_<NAME>_X` at the new address and only then
+  recreates the link (copies and marks kept, MOVED); `remove_target(name)`
+  deletes copies that cannot be re-pulled, `remove_target(name, dbid)`
+  releases one DBID. A target whose snap_ids fell below the mark logs
+  BEHIND with the last common snapshot and `rewind(name, dbid, snap_id)`
+  (fact copies above it deleted, mark lowered, REWOUND). `discover`
+  registers a DBID only when one of its snapshots is not imported
+  (`SNAP_FLAG` bit 2; untested on real awrload data), else IGNORED once,
+  and MERGEs the registry. `collect` locks the target's `CAP_TARGET` row
+  NOWAIT while it discovers and while `collect_live` replaces the live
+  rows; a second collect logs SKIPPED (as on a DBID row a chunk holds).
+  No lock spans a COMMIT (no DBMS_LOCK grant): two collects may
+  interleave chunk by chunk, never copy one window twice. `say` never
+  raises.
+  `test/dbmint_repo_test.sh <SCHEMA>` (CAPREL1) runs `test/repo_purge_test.sql`
+  over two synthetic targets older than every real copy (plan 009);
+  a guard refuses when a purge could cut into a real DBID's snapshots.
+  On the results side, `refresh` serialises on an exclusive lock on
+  `CAP_FIT_HIST`, so `ack` / `unack` wait only for the alert merge, and
+  OML work models are `<name>_N<sid>` / `<name>_O<sid>` (the serving model is
+  renamed aside, never dropped first).
 - **Scale (M24.10).** `test/repo_synth_target.sql NAME DBID SHIFT [DAYS]
   [SOURCE_SCHEMA]` stacks a collected target's copies back to DAYS (37-day
   blocks, snap_ids 100000 apart); `test/dbmint_scale.sh <SCHEMA> <K>
@@ -1277,7 +1451,7 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   on the next run (M25.4; named in the output and CAP_COLLECT_LOG). A single
   instance keeps exactly the old window.
 
-## Not yet built (see PLAN.md milestones)
+## Not yet built (see dev/PLAN.md milestones)
 
 - Memory forecasting (v2 scope; its sources are in the seam since M26:
   `CAPV_MEM_COMP`, `CAPV_PGASTAT`). Cross-DBID series stitching (v2).

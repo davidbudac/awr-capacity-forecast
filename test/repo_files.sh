@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # test/repo_files.sh -- sourced by test/lint_*.sh and test/docs_lint.sh (cwd =
 # the repo root): the files a lint judges. That is the repository, so in a
 # git checkout only tracked files count. A spooled report under reports/, a

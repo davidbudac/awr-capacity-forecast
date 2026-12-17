@@ -42,7 +42,7 @@
 </style>
 <rect x="0" y="24" width="760" height="292" style="fill:var(--bg)"/>
 <title id="dd-jobs-title">One night of scheduler jobs</title>
-<desc id="dd-jobs-desc">Default schedule. Every install has one nightly job, CAP_NIGHTLY_JOB, which starts at 01:00 and runs its steps one after the other in one session: PURGE (old copies, repository mode only), RETRAIN (the Tier 2 models), REFRESH (the results layer) and SPOOL (the alert file). The box widths show the order of the steps, not how long each one runs. A repository also runs CAP_COLLECT_JOB every hour at five past, beside the nightly job.</desc>
+<desc id="dd-jobs-desc">Default schedule. Every install has one nightly job, CAP_NIGHTLY_JOB, which starts at 01:00 and runs its steps one after the other in one session: PURGE (old copies and old refresh runs), RETRAIN (the Tier 2 models), REFRESH (the results layer) and SPOOL (the alert file). The box widths show the order of the steps, not how long each one runs. A repository also runs CAP_COLLECT_JOB every hour at five past, beside the nightly job.</desc>
 <rect class="paper" width="760" height="316"/>
 <!-- lanes -->
 <text class="nm" x="12" y="86">Every install</text>
@@ -67,9 +67,9 @@
 <text class="nm" x="304" y="52">Nightly job, daily at 01:00</text>
 <text class="sub" x="304" y="65">CAP_NIGHTLY_JOB calls cap_nightly</text>
 <rect class="paper" x="304" y="76" width="92" height="24" rx="4"/>
-<rect class="n-opt" x="304" y="76" width="92" height="24" rx="4"/>
+<rect class="n" x="304" y="76" width="92" height="24" rx="4"/>
 <text class="nm" x="350" y="92" text-anchor="middle">PURGE</text>
-<text class="sub" x="350" y="114" text-anchor="middle">old copies</text>
+<text class="sub" x="350" y="114" text-anchor="middle">copies, runs</text>
 <rect class="paper" x="402" y="76" width="92" height="24" rx="4"/>
 <rect class="n" x="402" y="76" width="92" height="24" rx="4"/>
 <text class="nm" x="448" y="92" text-anchor="middle">RETRAIN</text>
@@ -97,8 +97,6 @@
 <text class="lg" x="12" y="306">LEGEND</text>
 <rect class="n-focal" x="84" y="297" width="16" height="12" rx="3"/>
 <text class="lgt" x="108" y="307">writes the results layer</text>
-<rect class="n-opt" x="252" y="297" width="16" height="12" rx="3"/>
-<text class="lgt" x="276" y="307">repository mode only</text>
-<circle class="mk" cx="404" cy="303" r="3"/>
-<text class="lgt" x="416" y="307">hourly run (default times, every job arrives disabled)</text>
+<circle class="mk" cx="256" cy="303" r="3"/>
+<text class="lgt" x="268" y="307">hourly run (default times, every job arrives disabled)</text>
 </svg>

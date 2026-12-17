@@ -8,7 +8,7 @@
 -- value. All tuning comes from CAP_CONFIG through the one-row view CAP_CFG.
 --
 --   CAPF_TBSPC_FORECAST -- per tablespace: bytes/day slope, R^2, +30/90/180/365
---                          day projections with 95% prediction bands
+--                          day projections with prediction bands
 --                          (proj_*_lo/hi), days_to_full with a worst/best-case
 --                          range (days_to_full_lo/hi, M9.1), recent-vs-full
 --                          acceleration ratio, and a quality grade. The
@@ -68,7 +68,9 @@
 -- the `slope = 0` FLAT test. `r2`, `resid_se` and the M9.1 half-widths stay
 -- OLS quantities -- there is no closed-form prediction interval for Theil-Sen
 -- in SQL, so the bands are OLS residual bands drawn around the anchored
--- projection, and `slope_ci_bpd` / `days_to_full_lo/hi` remain OLS.
+-- projection, and `slope_ci_bpd` / `days_to_full_lo/hi` remain OLS (widened
+-- by worst_case_model 1, next blocks but one). days_to_full_lo is never
+-- later than days_to_full: the worst-case rate is at least the chosen slope.
 -- (No comment line here may end in a semicolon: SQL*Plus would take it as the
 -- statement terminator in plain-SQL context.)
 --
@@ -101,6 +103,37 @@
 -- drift_slope_bpd / drift_sd_bpd are exposed under every slope_method.
 --
 -- ---------------------------------------------------------------------
+-- Worst case (knobs `worst_case_model` 1, `accel_ratio_min` 1.5)
+-- ---------------------------------------------------------------------
+-- The OLS band and slope CI of a cumulative level are too narrow (DRIFT,
+-- above): a true +30 value lands above the OLS band's high edge far more
+-- often than one time in forty. worst_case_model 1 (default) takes, for
+-- OLS and THEILSEN rows, the wider of the OLS quantity and the daily-rate
+-- (DRIFT) one around the chosen slope, for the slope CI (slope_ci_bpd) and
+-- every band half-width:
+--
+--     use_ci = GREATEST(slope_ci, t_r x se_r)
+--     half_h = GREATEST(OLS half_h, t_r x (sd_r x SQRT(h) + h x se_r))
+--
+-- with the DRIFT sums of the window (sd_r, se_r, t_r). This is what
+-- standalone/tbspc_capacity.sql does. worst_case_model 0 keeps the OLS
+-- quantities alone. DRIFT rows use the rate model either way. Neither is a
+-- calibrated 95% interval: read the edges as the regression band or the
+-- daily-rate model, whichever is wider. CAPR_FIT_TRACK reports how often
+-- later values fell outside.
+--
+-- The worst-case rate behind days_to_full_lo and add_by_day (worst_slope_bpd):
+--
+--     rate_hi = GREATEST(ci_slope + use_ci, slope_bpd, recent)
+--
+-- recent = recent_slope_bpd when accel_ratio >= accel_ratio_min (the
+-- tablespace is accelerating), else slope_bpd. So the worst case is never
+-- later than the expected case (a THEILSEN line above the OLS one) nor than
+-- the last recent_days' rate of an accelerating tablespace. need_gib_h uses
+-- the band's high edge, raised to cur_used + recent x h when accelerating.
+-- proj_h_lo / proj_h_hi stay the band itself.
+--
+-- ---------------------------------------------------------------------
 -- CYCLIC -- recurring purges (knob `cyclic_min_cliffs`, default 2)
 -- ---------------------------------------------------------------------
 -- A rolling-retention tablespace (fill for a month, purge, repeat) has a
@@ -108,23 +141,28 @@
 -- only, so the post-purge leg reads as fast growth that can never fill, and
 -- days_to_full falls through dtf_warn late in every cycle. So the cliffs of
 -- the full train_days window are counted with the M9.3 rule, as purge events
--- (next block). With cycle_n >= cyclic_min_cliffs no reset applies and
--- quality = CYCLIC (after INSUFFICIENT_HISTORY, before FLAT). The row is
+-- (next block). With cycle_n >= cyclic_min_cliffs and at least 3 cycle
+-- peaks no reset applies and quality = CYCLIC (after INSUFFICIENT_HISTORY,
+-- before FLAT). A cycle peak is the maximum of a segment that ends at an
+-- event: one per event, less one when the window begins on an event. Fewer
+-- than 3 peaks draw no peak line, so such a window is not CYCLIC: the M9.3
+-- reset at its newest event applies, and it has a days_to_full. The row is
 -- judged on its peaks:
 --
 --     cycle_days       = MEDIAN(days from one purge event's first cliff day
 --                        to the next one's)
 --     cycle_peak_bytes = MAX(used_bytes) in the window, cycle_peak_pct of limit
 --     peak_slope_bpd   = REGR_SLOPE through the per-cycle maxima (the maximum
---                        of each segment that ends at an event), when there are
---                        at least 3 of them, else NULL
+--                        of each segment that ends at an event)
+--     last_peak_bytes  = the last of those maxima
 --     days_to_full     = days until the peak line, anchored at the last
 --                        cycle maximum, reaches limit_bytes, when
 --                        peak_slope_bpd > 0, else NULL
 --
 -- days_to_full_lo/hi and accel_ratio are NULL for CYCLIC rows. cycle_n is
--- the event count on every row (0 = none), the other cycle_* columns are
--- NULL unless quality = CYCLIC. cyclic_min_cliffs = 0 turns the grade off.
+-- the event count on every row (0 = none), the other cycle_* columns and
+-- last_peak_bytes are NULL unless quality = CYCLIC. cyclic_min_cliffs = 0
+-- turns the grade off.
 -- The count does not depend on reset_on_shrink.
 --
 -- ---------------------------------------------------------------------
@@ -232,10 +270,11 @@
 -- How much space to add, and by when, so the WORST case stays under the
 -- ceiling:
 --
---     need_gib_h = GREATEST(0, proj_h_hi - limit_bytes) / 2^30   h = 30, 90, 180
+--     need_gib_h = GREATEST(0, high edge at h - limit_bytes) / 2^30   h = 30, 90, 180
 --     add_by_day = last_day + days_to_full_lo
 --
--- proj_h_hi is the upper edge of the 95% band, so need_gib_h is the space
+-- The high edge is proj_h_hi, raised to cur_used + recent x h for an
+-- accelerating tablespace ("Worst case" above), so need_gib_h is the space
 -- that keeps the high side of the forecast under the ceiling through day h.
 -- It reads 0 when the band stays under, and NULL when the band is NULL or
 -- the row is CYCLIC (its band is drawn around the sawtooth, not the peaks).
@@ -308,7 +347,8 @@ WITH d AS (
      twc AS (
         SELECT t.*,
                CASE WHEN t.used_delta < -GREATEST(cfg.shrink_mad_k * m.dsig, cfg.abs_floor_bytes)
-                    THEN 1 ELSE 0 END AS is_cliff
+                    THEN 1 ELSE 0 END AS is_cliff,
+               MIN(t.day_dt) OVER (PARTITION BY t.dbid, t.con_dbid, t.tablespace_name) AS tw_first
         FROM   tw t
         LEFT   JOIN dmad m ON m.dbid = t.dbid AND m.con_dbid = t.con_dbid
                           AND m.tablespace_name = t.tablespace_name
@@ -316,7 +356,7 @@ WITH d AS (
      ),
      -- The cliff days, each with the days since the previous cliff day.
      cl AS (
-        SELECT dbid, con_dbid, tablespace_name, day_dt,
+        SELECT dbid, con_dbid, tablespace_name, day_dt, tw_first,
                day_dt - LAG(day_dt) OVER (PARTITION BY dbid, con_dbid, tablespace_name
                                           ORDER BY day_dt) AS prev_days
         FROM   twc
@@ -325,7 +365,7 @@ WITH d AS (
      -- Purge events (header, "Purge events"): is_ev = 1 on the first cliff
      -- day of each event, gap_days = the days since the previous event began.
      ce AS (
-        SELECT e.dbid, e.con_dbid, e.tablespace_name, e.day_dt, e.is_ev,
+        SELECT e.dbid, e.con_dbid, e.tablespace_name, e.day_dt, e.is_ev, e.tw_first,
                CASE WHEN e.is_ev = 1
                     THEN e.day_dt - LAG(CASE WHEN e.is_ev = 1 THEN e.day_dt END IGNORE NULLS)
                                         OVER (PARTITION BY e.dbid, e.con_dbid, e.tablespace_name
@@ -338,6 +378,8 @@ WITH d AS (
      ),
      -- One row per tablespace with at least one cliff in the window.
      -- last_cliff is the last cliff DAY, so the last day of the newest event.
+     -- CYCLIC needs 3 cycle peaks (header, CYCLIC): one per event, less one
+     -- when the window begins on an event (nothing before it to peak).
      cyc AS (
         SELECT c.dbid, c.con_dbid, c.tablespace_name,
                SUM(c.is_ev)       AS cycle_n,
@@ -345,6 +387,8 @@ WITH d AS (
                MAX(c.day_dt)      AS last_cliff,
                CASE WHEN MAX(cfg.cyclic_min_cliffs) >= 2
                      AND SUM(c.is_ev) >= MAX(cfg.cyclic_min_cliffs)
+                     AND SUM(c.is_ev)
+                         - MAX(CASE WHEN c.is_ev = 1 AND c.day_dt = c.tw_first THEN 1 ELSE 0 END) >= 3
                     THEN 1 ELSE 0 END AS is_cyclic
         FROM   ce c CROSS JOIN cap_cfg cfg
         GROUP  BY c.dbid, c.con_dbid, c.tablespace_name
@@ -582,7 +626,12 @@ WITH d AS (
                x.drift, x.drift_sd, x.drift_n, x.dtval, x.dse,
                CASE WHEN cfg.slope_method = 1 AND t.ts_slope IS NOT NULL THEN 'THEILSEN'
                     WHEN cfg.slope_method = 2 AND x.drift    IS NOT NULL THEN 'DRIFT'
-                    ELSE 'OLS' END AS slope_method
+                    ELSE 'OLS' END AS slope_method,
+               -- The worst-case knobs, carried for est / fac / wst (one
+               -- cap_cfg join here, not one per CTE: each costs parse time).
+               cfg.worst_case_model      AS k_wcm,
+               cfg.accel_slope_floor_bpd AS k_afloor,
+               cfg.accel_ratio_min       AS k_amin
         FROM   band b
         LEFT   JOIN tsfit t ON t.dbid = b.dbid AND t.con_dbid = b.con_dbid
                            AND t.tablespace_name = b.tablespace_name
@@ -600,6 +649,9 @@ WITH d AS (
      -- test. ci_slope / use_ci are the slope and half-width behind the
      -- days_to_full range: OLS for OLS and THEILSEN (M9.2), DRIFT's own for
      -- DRIFT. use_h* are the band half-widths drawn around the projections.
+     -- worst_case_model 1 (header, "Worst case") widens the OLS ones to the
+     -- daily-rate model's where that is wider. n > 2 days leave at least two
+     -- rates, so both sides exist together.
      est AS (
         SELECT p.*,
                CASE p.slope_method WHEN 'THEILSEN' THEN p.ts_slope
@@ -609,16 +661,25 @@ WITH d AS (
                                    ELSE p.icept END                       AS use_icept,
                CASE p.slope_method WHEN 'DRIFT' THEN p.drift
                                    ELSE p.slope END                       AS ci_slope,
-               CASE p.slope_method WHEN 'DRIFT' THEN p.dtval * p.dse
-                                   ELSE p.slope_ci END                    AS use_ci,
-               CASE p.slope_method WHEN 'DRIFT' THEN p.dtval * (p.drift_sd * SQRT(30)  +  30 * p.dse)
-                                   ELSE p.half_30 END                     AS use_h30,
-               CASE p.slope_method WHEN 'DRIFT' THEN p.dtval * (p.drift_sd * SQRT(90)  +  90 * p.dse)
-                                   ELSE p.half_90 END                     AS use_h90,
-               CASE p.slope_method WHEN 'DRIFT' THEN p.dtval * (p.drift_sd * SQRT(180) + 180 * p.dse)
-                                   ELSE p.half_180 END                    AS use_h180,
-               CASE p.slope_method WHEN 'DRIFT' THEN p.dtval * (p.drift_sd * SQRT(365) + 365 * p.dse)
-                                   ELSE p.half_365 END                    AS use_h365
+               CASE WHEN p.slope_method = 'DRIFT'  THEN p.dtval * p.dse
+                    WHEN p.k_wcm = 1 THEN GREATEST(p.slope_ci, p.dtval * p.dse)
+                    ELSE p.slope_ci END                                   AS use_ci,
+               CASE WHEN p.slope_method = 'DRIFT'  THEN p.dtval * (p.drift_sd * SQRT(30)  +  30 * p.dse)
+                    WHEN p.k_wcm = 1
+                    THEN GREATEST(p.half_30,  p.dtval * (p.drift_sd * SQRT(30)  +  30 * p.dse))
+                    ELSE p.half_30 END                                    AS use_h30,
+               CASE WHEN p.slope_method = 'DRIFT'  THEN p.dtval * (p.drift_sd * SQRT(90)  +  90 * p.dse)
+                    WHEN p.k_wcm = 1
+                    THEN GREATEST(p.half_90,  p.dtval * (p.drift_sd * SQRT(90)  +  90 * p.dse))
+                    ELSE p.half_90 END                                    AS use_h90,
+               CASE WHEN p.slope_method = 'DRIFT'  THEN p.dtval * (p.drift_sd * SQRT(180) + 180 * p.dse)
+                    WHEN p.k_wcm = 1
+                    THEN GREATEST(p.half_180, p.dtval * (p.drift_sd * SQRT(180) + 180 * p.dse))
+                    ELSE p.half_180 END                                   AS use_h180,
+               CASE WHEN p.slope_method = 'DRIFT'  THEN p.dtval * (p.drift_sd * SQRT(365) + 365 * p.dse)
+                    WHEN p.k_wcm = 1
+                    THEN GREATEST(p.half_365, p.dtval * (p.drift_sd * SQRT(365) + 365 * p.dse))
+                    ELSE p.half_365 END                                   AS use_h365
         FROM   pick p
      ),
      -- ---- CYCLIC peaks ----
@@ -725,6 +786,42 @@ WITH d AS (
         FROM   est f
         LEFT   JOIN rcomb r ON r.dbid = f.dbid AND r.con_dbid = f.con_dbid
                            AND r.tablespace_name = f.tablespace_name
+     ),
+     -- accel = accel_ratio. M7.7: only meaningful when the baseline slope is
+     -- real growth. Below accel_slope_floor_bpd (default 1 MiB/day) a
+     -- near-flat series divides by ~0 and reports an absurd 500x
+     -- "acceleration", so the ratio is NULL instead. slope = 0 (FLAT) was
+     -- already NULL and still is. A CYCLIC window has no single growth rate
+     -- to compare against.
+     fac AS (
+        SELECT f.*,
+               CASE WHEN f.is_cyclic = 0 AND f.use_slope <> 0
+                     AND ABS(f.use_slope) >= f.k_afloor
+                    THEN f.recent_use / f.use_slope
+               END AS accel
+        FROM   fin f
+     ),
+     -- The worst case (header, "Worst case"). rate_hi = the fastest plausible
+     -- growth: the top of the slope CI, never below the chosen slope (a
+     -- THEILSEN line above the OLS one), and when accelerating
+     -- (accel_ratio_min) never below the recent slope. NULL = no worst case
+     -- (CYCLIC, no CI, not growing). up_h = the high edge of the band above
+     -- the point projection, raised to the recent slope's line likewise.
+     wst AS (
+        SELECT a.*,
+               CASE WHEN a.is_cyclic = 0 AND a.use_ci IS NOT NULL
+                     AND GREATEST(a.ci_slope, a.use_slope) > 0
+                    THEN GREATEST(a.ci_slope + a.use_ci, a.use_slope,
+                                  CASE WHEN a.accel >= a.k_amin
+                                       THEN a.recent_use ELSE a.use_slope END)
+               END AS rate_hi,
+               GREATEST(a.use_h30,  CASE WHEN a.accel >= a.k_amin
+                                         THEN (a.recent_use - a.use_slope) * 30  ELSE a.use_h30  END) AS up_h30,
+               GREATEST(a.use_h90,  CASE WHEN a.accel >= a.k_amin
+                                         THEN (a.recent_use - a.use_slope) * 90  ELSE a.use_h90  END) AS up_h90,
+               GREATEST(a.use_h180, CASE WHEN a.accel >= a.k_amin
+                                         THEN (a.recent_use - a.use_slope) * 180 ELSE a.use_h180 END) AS up_h180
+        FROM   fac a
      )
 SELECT f.dbid,
        f.con_dbid,
@@ -759,9 +856,10 @@ SELECT f.dbid,
        c.cur_used + f.use_slope * 90                      AS proj_90_bytes,
        c.cur_used + f.use_slope * 180                     AS proj_180_bytes,
        c.cur_used + f.use_slope * 365                     AS proj_365_bytes,
-       -- M9.1: 95% prediction bands on each projection. OLS residual
+       -- M9.1: prediction bands on each projection. OLS residual
        -- half-widths for OLS and THEILSEN (there is no closed-form Theil-Sen
-       -- interval in SQL), the random-walk half-widths for DRIFT, drawn
+       -- interval in SQL), widened to the rate model's under
+       -- worst_case_model 1, the random-walk half-widths for DRIFT, drawn
        -- around the anchored projection either way.
        c.cur_used + f.use_slope * 30  - f.use_h30         AS proj_30_lo,
        c.cur_used + f.use_slope * 30  + f.use_h30         AS proj_30_hi,
@@ -786,16 +884,17 @@ SELECT f.dbid,
             THEN GREATEST(0, FLOOR((c.limit_bytes - c.cur_used) / f.use_slope))
        END, DATE '9999-12-31' - f.last_day), DATE '9999-12-31' - f.last_day)
                                                AS days_to_full,
-       -- ... and a range on days_to_full from the slope's 95% CI (OLS for
-       -- OLS / THEILSEN, DRIFT's own for DRIFT, none for CYCLIC).
-       -- lo = WORST case (fastest plausible growth, fills soonest).
+       -- ... and a range on days_to_full from the slope's CI (OLS for
+       -- OLS / THEILSEN, widened under worst_case_model 1, DRIFT's own for
+       -- DRIFT, none for CYCLIC).
+       -- lo = WORST case: at rate_hi (wst above), fills soonest.
        -- hi = BEST case, NULL when the slow edge of the CI is <= 0
        -- ("might never fill at the low end of plausible growth").
        -- All three clamp at 0 when the limit is already below cur_used.
        -- NB: no trailing semicolon in these comments -- SQL*Plus would
        -- treat it as the statement terminator mid-view.
-       NULLIF(LEAST(CASE WHEN f.is_cyclic = 0 AND f.ci_slope > 0 AND f.use_ci IS NOT NULL
-            THEN GREATEST(0, FLOOR((c.limit_bytes - c.cur_used) / (f.ci_slope + f.use_ci)))
+       NULLIF(LEAST(CASE WHEN f.rate_hi > 0
+            THEN GREATEST(0, FLOOR((c.limit_bytes - c.cur_used) / f.rate_hi))
        END, DATE '9999-12-31' - f.last_day), DATE '9999-12-31' - f.last_day)
                                                AS days_to_full_lo,
        NULLIF(LEAST(CASE WHEN f.is_cyclic = 0 AND f.ci_slope > 0 AND f.use_ci IS NOT NULL
@@ -804,15 +903,7 @@ SELECT f.dbid,
        END, DATE '9999-12-31' - f.last_day), DATE '9999-12-31' - f.last_day)
                                                AS days_to_full_hi,
        f.recent_use                                       AS recent_slope_bpd,
-       -- M7.7: only meaningful when the baseline slope is real growth. Below
-       -- accel_slope_floor_bpd (default 1 MiB/day) a near-flat series divides
-       -- by ~0 and reports an absurd 500x "acceleration", so the ratio is NULL
-       -- instead. slope = 0 (FLAT) was already NULL and still is. A CYCLIC
-       -- window has no single growth rate to compare against.
-       CASE WHEN f.is_cyclic = 0 AND f.use_slope <> 0
-             AND ABS(f.use_slope) >= cfg.accel_slope_floor_bpd
-            THEN f.recent_use / f.use_slope
-       END                                                AS accel_ratio,
+       f.accel                                            AS accel_ratio,
        CASE WHEN f.n  < cfg.min_train_days THEN 'INSUFFICIENT_HISTORY'
             WHEN f.is_cyclic = 1           THEN 'CYCLIC'
             WHEN f.use_slope = 0
@@ -839,20 +930,20 @@ SELECT f.dbid,
        END                                                AS cycle_peak_pct,
        CASE WHEN f.is_cyclic = 1 AND p.pk_n >= 3
             THEN p.pk_slope END                           AS peak_slope_bpd,
-       -- Sizing ask (header): space to add so the band's high edge stays
-       -- under the ceiling through +h, and the worst-case fill date.
+       -- Sizing ask (header): space to add so the worst case's high edge
+       -- stays under the ceiling through +h, and the worst-case fill date.
        CASE WHEN f.is_cyclic = 0
-            THEN GREATEST(0, c.cur_used + f.use_slope * 30  + f.use_h30  - c.limit_bytes) / 1073741824
+            THEN GREATEST(0, c.cur_used + f.use_slope * 30  + f.up_h30  - c.limit_bytes) / 1073741824
        END                                                AS need_gib_30,
        CASE WHEN f.is_cyclic = 0
-            THEN GREATEST(0, c.cur_used + f.use_slope * 90  + f.use_h90  - c.limit_bytes) / 1073741824
+            THEN GREATEST(0, c.cur_used + f.use_slope * 90  + f.up_h90  - c.limit_bytes) / 1073741824
        END                                                AS need_gib_90,
        CASE WHEN f.is_cyclic = 0
-            THEN GREATEST(0, c.cur_used + f.use_slope * 180 + f.use_h180 - c.limit_bytes) / 1073741824
+            THEN GREATEST(0, c.cur_used + f.use_slope * 180 + f.up_h180 - c.limit_bytes) / 1073741824
        END                                                AS need_gib_180,
        f.last_day
-         + NULLIF(LEAST(CASE WHEN f.is_cyclic = 0 AND f.ci_slope > 0 AND f.use_ci IS NOT NULL
-                THEN GREATEST(0, FLOOR((c.limit_bytes - c.cur_used) / (f.ci_slope + f.use_ci)))
+         + NULLIF(LEAST(CASE WHEN f.rate_hi > 0
+                THEN GREATEST(0, FLOOR((c.limit_bytes - c.cur_used) / f.rate_hi))
            END, DATE '9999-12-31' - f.last_day), DATE '9999-12-31' - f.last_day)
                                                           AS add_by_day,
        -- CAP_TBSPC_OVERRIDE alert thresholds, NULL = the global knob.
@@ -863,8 +954,15 @@ SELECT f.dbid,
        -- Why the fit window is shorter than the last train_days days (PURGE /
        -- STOP / START, NULL = it is not) and the first day fitted then.
        f.restart_reason,
-       f.restart_day
-FROM   fin f
+       f.restart_day,
+       -- The growth rate behind days_to_full_lo and add_by_day (rate_hi),
+       -- bytes a day. ddl/33's worst case gives it to every tablespace.
+       f.rate_hi                                          AS worst_slope_bpd,
+       -- CYCLIC: the last completed cycle peak, where the peak line that
+       -- days_to_full follows is anchored.
+       CASE WHEN f.is_cyclic = 1 AND p.pk_n >= 3
+            THEN p.last_pk_val END                        AS last_peak_bytes
+FROM   wst f
 JOIN   cur  c ON c.dbid = f.dbid AND c.con_dbid = f.con_dbid
              AND c.tablespace_name = f.tablespace_name
 JOIN   nd   n ON n.dbid = f.dbid

@@ -12,9 +12,10 @@
 --   SQL> DEFINE deploy_mode = 'repository'            -- repository | fixture
 --   SQL> @install.sql
 --
--- The header prints the target schema. Installing into SYS still works but
--- prints a warning: a dedicated owner keeps the suite out of the dictionary
--- schema.
+-- The header prints the target schema. It refuses SYS and SYSTEM before any
+-- DDL: the suite belongs in a dedicated owner (create_owner.sql), not in a
+-- dictionary schema. DEFINE cap_allow_sys = Y installs there anyway, with a
+-- warning.
 --
 -- deploy_mode dispatch:
 --   repository CAPV_* over the CAP_H_* copies of registered targets' AWR
@@ -94,15 +95,31 @@ PROMPT  seam_script= &seam_script
 PROMPT  schema     = &cap_schema
 PROMPT
 
+SET TERMOUT OFF
+COLUMN cap_as_in NEW_VALUE cap_allow_sys NOPRINT
+SELECT NULL AS cap_as_in FROM dual WHERE 1 = 0;
+COLUMN cap_as_in CLEAR
+SET TERMOUT ON
+DECLARE
+    v_schema VARCHAR2(128) := SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA');
 BEGIN
-    IF SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') = 'SYS' THEN
+    IF v_schema IN ('SYS', 'SYSTEM') THEN
+        IF NVL(UPPER(TRIM('&cap_allow_sys')), 'N') <> 'Y' THEN
+            RAISE_APPLICATION_ERROR(-20001, 'The current schema is ' || v_schema
+                || ': install.sql does not install into a dictionary schema. Nothing was changed.'
+                || ' Create a dedicated owner (@create_owner.sql as SYSDBA, or install.sh'
+                || ' INTO=schema OWNER_CREATE=Y) and run ALTER SESSION SET CURRENT_SCHEMA = <owner>'
+                || ' first. DEFINE cap_allow_sys = Y installs into ' || v_schema || ' anyway.');
+        END IF;
         DBMS_OUTPUT.PUT_LINE('  ############################################################');
-        DBMS_OUTPUT.PUT_LINE('  WARNING: installing into SYS.');
-        DBMS_OUTPUT.PUT_LINE('  Every CAP* object will be owned by SYS in this container.');
-        DBMS_OUTPUT.PUT_LINE('  This works, but it mixes the suite into the dictionary');
-        DBMS_OUTPUT.PUT_LINE('  schema. For a real install, create a dedicated owner with');
-        DBMS_OUTPUT.PUT_LINE('  @create_owner.sql and install as that user.');
+        DBMS_OUTPUT.PUT_LINE('  WARNING: installing into ' || v_schema || ' (cap_allow_sys = Y).');
+        DBMS_OUTPUT.PUT_LINE('  Every CAP* object will be owned by ' || v_schema || ' in this container.');
         DBMS_OUTPUT.PUT_LINE('  ############################################################');
+    END IF;
+    IF SYS_CONTEXT('USERENV', 'CON_ID') = '1' THEN
+        DBMS_OUTPUT.PUT_LINE('  NOTE: this is CDB$ROOT. The suite is tested in a PDB (the default home of');
+        DBMS_OUTPUT.PUT_LINE('  install.sh and quickstart): a repository in the root works, but a PDB keeps');
+        DBMS_OUTPUT.PUT_LINE('  it out of the root and needs no common owner.');
     END IF;
 END;
 /
@@ -143,7 +160,7 @@ EXEC DBMS_APPLICATION_INFO.SET_ACTION('ddl/35_series_forecast')
 PROMPT -- [40] anomalies (CAPA_*) ...
 EXEC DBMS_APPLICATION_INFO.SET_ACTION('ddl/40_anomaly_views')
 @@ddl/40_anomaly_views.sql
-PROMPT -- [42] memory verdicts (CAPM_SNAP .. CAPM_ADVICE, the area facts, CAPM_COMP, CAPM_EVIDENCE, CAPM_VERDICT) ...
+PROMPT -- [42] memory verdicts (CAPM_SNAP .. CAPM_DELTA, CAPM_COMP, CAPM_ADVICE, the area facts, CAPM_EVIDENCE, CAPM_VERDICT) ...
 EXEC DBMS_APPLICATION_INFO.SET_ACTION('ddl/42_memory_views')
 @@ddl/42_memory_views.sql
 PROMPT -- [45] integration/report layer (CAPR_CONTAINER, CAPR_ANOMALIES, CAPR_SEVERITY, CAPR_FIT, sections, CAPR_MEM_*) ...

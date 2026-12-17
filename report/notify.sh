@@ -18,7 +18,9 @@
 #                    [--scope dbid[:con_dbid]]
 #                    [--target NAME] [--since-hours N] [--state-file FILE] [--dry-run]
 #                    [--container PDB] [--schema OWNER]
-#     connect             sqlplus connect string, default "/ as sysdba" (quote it)
+#     connect             sqlplus connect string, default "/ as sysdba" (quote it).
+#                         It reaches sqlplus on standard input (CONNECT), never
+#                         on its command line, where ps would show a password.
 #     --mail-to A[,B]     mail the message to these addresses
 #     --webhook URL       POST the message as JSON to this URL. The URL is
 #                         often a secret: prefer --webhook-file or the
@@ -32,13 +34,14 @@
 #     --min-severity S    INFO, WARN (default) or CRIT: events whose severity,
 #                         or previous severity, is at least S
 #     --transitions LIST  comma list of NEW, ESCALATED, DEESCALATED, RESOLVED,
-#                         REOPENED (default NEW,ESCALATED,REOPENED)
+#                         REOPENED, RECURRED (a new anomaly episode of an
+#                         open alert; default NEW,ESCALATED,REOPENED,RECURRED)
 #     --include-resolved  add RESOLVED to the transitions
 #     --include-acked     also send the events of alerts that are acknowledged
 #                         now (cap_results.ack). Default: skipped, and the
 #                         position moves past them, so a later unack does not
-#                         send them. An escalation or a reopen clears the ack,
-#                         so those events always go out.
+#                         send them. An escalation, a reopen or a recurrence
+#                         clears the ack, so those events always go out.
 #     --scope D[:C]       only dbid D (and con_dbid C); C alone: --scope -:C
 #     --target NAME       only target NAME (as run_report.sh; unknown = failure)
 #     --since-hours N     without a state file (the first run): only events of
@@ -89,7 +92,7 @@ hook_file=""
 hook_arg=""
 hook_fmt="generic"
 min_sev="WARN"
-trans="NEW,ESCALATED,REOPENED"
+trans="NEW,ESCALATED,REOPENED,RECURRED"
 with_resolved=0
 with_acked="N"
 sdbid="-"
@@ -154,12 +157,12 @@ case "$min_sev" in INFO|WARN|CRIT) ;; *) die "--min-severity wants INFO, WARN or
 trans=$(printf '%s' "$trans" | tr '[:lower:]' '[:upper:]')
 [ $with_resolved -eq 1 ] && case ",$trans," in *,RESOLVED,*) ;; *) trans="$trans,RESOLVED" ;; esac
 [ -n "$trans" ] || die "--transitions wants a list"
-case "$trans" in ,*|*,|*,,*|*[!A-Z,]*) die "--transitions wants a comma list of NEW, ESCALATED, DEESCALATED, RESOLVED, REOPENED" ;; esac
+case "$trans" in ,*|*,|*,,*|*[!A-Z,]*) die "--transitions wants a comma list of NEW, ESCALATED, DEESCALATED, RESOLVED, REOPENED, RECURRED" ;; esac
 IFS=, read -r -a parts <<< "$trans"
 for t in "${parts[@]}"; do
     case "$t" in
-        NEW|ESCALATED|DEESCALATED|RESOLVED|REOPENED) ;;
-        *) die "--transitions wants a comma list of NEW, ESCALATED, DEESCALATED, RESOLVED, REOPENED, got '$t'" ;;
+        NEW|ESCALATED|DEESCALATED|RESOLVED|REOPENED|RECURRED) ;;
+        *) die "--transitions wants a comma list of NEW, ESCALATED, DEESCALATED, RESOLVED, REOPENED, RECURRED, got '$t'" ;;
     esac
 done
 case "$since" in ''|*[!0-9]*) die "--since-hours wants a number" ;; esac
@@ -255,9 +258,10 @@ pre=""
 [ -n "$schema" ]    && pre="${pre}ALTER SESSION SET CURRENT_SCHEMA = ${schema};"$'\n'
 
 # ---- read the events ----
-sqlplus -S -L "$conn" > "$log" 2>&1 <<SQL
+sqlplus -S -L /nolog > "$log" 2>&1 <<SQL
 WHENEVER OSERROR EXIT 9
 WHENEVER SQLERROR EXIT FAILURE
+CONNECT ${conn}
 ${pre}@report/alert_events.sql $after $since $min_sev $trans $sdbid $scon $with_acked
 EXIT
 SQL
