@@ -76,7 +76,7 @@ KEYS=(
 "APEX_WORKSPACE|AWRCAP|name|APEX workspace"
 "APEX_APP_ID|110|int|APEX application id"
 "REPORTS|text|list:text/html/brief/csv|Reports to write into reports/ after install (comma list, or none)"
-"RUN_TESTS|N|yn|Run the fixture assertion suite (test/run_test.sql, + run_test_ml.sql with ML; about 80 min on 2 vCPUs)"
+"RUN_TESTS|N|yn|Run the fixture assertion suite (test/run_test.sql, + run_test_ml.sql with ML; about 100 min on 2 vCPUs)"
 )
 
 declare -A CFG DEFAULT KIND QUESTION

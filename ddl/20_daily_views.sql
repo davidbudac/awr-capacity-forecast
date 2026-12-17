@@ -696,9 +696,16 @@ WITH ivl AS (
         -- CAPD_DBTIME_INTERVAL per row and re-sort the counters each time.
         SELECT * FROM capd_dbtime_interval
      ),
+     -- Opaque (ROWNUM) and joined to the day rows, not to the intervals:
+     -- the optimizer estimates ivl at one or two rows once the fixture
+     -- tables have statistics, and then pushed the join predicate into this
+     -- block and ran CAPD_CPU_DAILY once per interval (19.27, the 150-day
+     -- demo after the nightly statistics job: 7 minutes instead of 0.3 s,
+     -- 15 minutes inside cap_results.refresh).
      host AS (
         SELECT dbid, day_dt, SUM(host_busy_sec) AS host_busy_sec
         FROM   capd_cpu_daily
+        WHERE  ROWNUM >= 1
         GROUP  BY dbid, day_dt
      ),
      -- CPU counts per day: MAX per instance, then summed across instances
@@ -734,17 +741,13 @@ WITH ivl AS (
                100 * (SUM(CASE WHEN v.in_peak = 1 AND v.cap_sec IS NOT NULL THEN v.db_cpu_d END) / 1e6)
                    / NULLIF(SUM(CASE WHEN v.in_peak = 1 THEN v.cap_sec END), 0) AS db_cpu_peak_pct,
                SUM(v.in_peak)                                      AS peak_intervals,
-               CASE WHEN h.host_busy_sec > 0
-                    THEN 100 * (SUM(v.db_cpu_d) / 1e6) / h.host_busy_sec
-               END                                                 AS host_share_pct,
                v.total_cores,
                COUNT(*)                                            AS n_intervals,
                ROUND(MAX(v.ivl_hours), 2)                          AS max_interval_hours,
                CASE WHEN MAX(v.is_long) = 1 THEN 'Y' ELSE 'N' END   AS gap_flag,
                SUM(v.ivl_sec) / COUNT(DISTINCT v.instance_number)  AS covered_sec
         FROM   ivl v
-        LEFT   JOIN host h ON h.dbid = v.dbid AND h.day_dt = v.day_dt
-        GROUP  BY v.dbid, v.con_dbid, v.day_dt, v.total_cores, h.host_busy_sec
+        GROUP  BY v.dbid, v.con_dbid, v.day_dt, v.total_cores
      )
 SELECT a.dbid,
        a.con_dbid,
@@ -758,7 +761,9 @@ SELECT a.dbid,
        a.db_cpu_max_pct,
        a.db_cpu_peak_pct,
        a.peak_intervals,
-       a.host_share_pct,
+       CASE WHEN h.host_busy_sec > 0
+            THEN 100 * a.db_cpu_sec / h.host_busy_sec
+       END                                                         AS host_share_pct,
        a.total_cores,
        a.n_intervals,
        a.max_interval_hours,
@@ -775,6 +780,8 @@ SELECT a.dbid,
 FROM   agg a
 JOIN   cpus_day c
   ON   c.dbid = a.dbid AND c.con_dbid = a.con_dbid AND c.day_dt = a.day_dt
+LEFT   JOIN host h
+  ON   h.dbid = a.dbid AND h.day_dt = a.day_dt
 CROSS  JOIN cap_cfg cfg;
 
 -- --------------------------------------------------------------------

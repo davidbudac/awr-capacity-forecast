@@ -48,7 +48,7 @@
 #
 # A start while the schema's lock is held is refused (exit 3). The state
 # keeps the last run only. A warning is printed when the VM clock is within
-# 100 minutes of its midnight: the fixture is anchored to the load day, and
+# 120 minutes of its midnight: the fixture is anchored to the load day, and
 # run_test.sql fails date assertions when a run crosses midnight.
 #
 # test/check.sh (every check that needs no database: the generated-file
@@ -372,7 +372,7 @@ done
 case "$ST_now" in
   [0-9][0-9]:[0-9][0-9])
     left=$(( 1440 - 10#${ST_now%:*} * 60 - 10#${ST_now#*:} ))
-    [ $left -le 100 ] && echo "warning: the dbmint clock is $ST_now, $left minutes before its midnight. run_test.sql fails date assertions when a run crosses it.";;
+    [ $left -le 120 ] && echo "warning: the dbmint clock is $ST_now, $left minutes before its midnight. run_test.sql fails date assertions when a run crosses it.";;
 esac
 
 rm -f "$LOG"; : > "$LOG"

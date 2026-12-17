@@ -45,7 +45,7 @@ SQL.
 The fixture suite installs the whole stack over designed data in a
 throwaway schema and checks closed-form results. It needs Oracle Database
 19c with OML, a PDB, and SYSDBA on the database host. `run_test.sql` takes
-about 80 minutes on 2 vCPUs and must not cross midnight on the database
+about 100 minutes on 2 vCPUs and must not cross midnight on the database
 host (the fixture is anchored to the day it was loaded).
 
 By hand, as described in

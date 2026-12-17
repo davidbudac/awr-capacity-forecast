@@ -1192,7 +1192,7 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   `@test/run_test_ml.sql`). Both exit non-zero on failure and print their own
   totals (`RESULT:` / "All fixture assertions passed."); docs never quote a
   count. Sync the repo to the DB host first because of the relative `@@`
-  includes. The full fixture run takes about 80 minutes now (run_test.sql
+  includes. The full fixture run takes about 100 minutes now (run_test.sql
   alone, dbmint 2026-12; M24.13: every refresh also fills the snapshot
   tables, and run_test compares them).
 - **dbmint lever:** `test/dbmint_harness.sh <SCHEMA> [--ml] [--no-fixture]
@@ -1218,7 +1218,7 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
   refused (exit 3). `--ml-only` runs `train_all` + run_test_ml.sql on the
   schema as it is, `--sql-only` only the `--sql` files, `--wait-slot [N]`
   waits while N (default 2) or more SQL*Plus processes or harness runs are
-  active on the VM. It warns within 100 minutes of the VM's midnight
+  active on the VM. It warns within 120 minutes of the VM's midnight
   (run_test.sql fails date assertions across it). From an agent's shell,
   start it in the background and `--attach` after a cut-off.
   `CAPX1`..`CAPX3` and `CAPW1`..`CAPW3` in PDB1 are throwaway schemas for
@@ -1285,8 +1285,9 @@ AWR lives in `CDB\$ROOT`; the suite reads it over a link from a PDB owner.
 - **Scale lever (M24.10):** `test/dbmint_scale.sh CAPX3 <K>`, see
   "Repository mode" below. CAPX3 holds the synthetic targets; CAPX2 must
   have collected cdb1 first (it is the clone source).
-- **PGA is the resource that bites.** One suite session peaks at ~1.1-1.3 GB of
-  PGA (a report driver, `cap_results.refresh`; `run_test.sql` 1.8 GB), and
+- **PGA is the resource that bites.** One suite session peaks at ~0.6-1.3 GB of
+  PGA (a report driver, `cap_results.refresh`; `run_test.sql` 4.3 GB, so one
+  full harness run at a time on dbmint's 5 GB limit), and
   almost none of it is sort/hash work area (largest < 8 MB): it is
   non-tunable memory from parsing and running the deep view stack, kept until
   the session ends, so `pga_aggregate_target` does not cap it and

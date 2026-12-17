@@ -598,8 +598,9 @@
         <span class="eyebrow">Before you start</span>
         <h2>Memory (PGA)</h2>
         <p>Installing is cheap. Running is not: every session that evaluates the full view chain
-          (<span class="inline">cap_results.refresh</span>, each report driver,
-          <span class="inline">test/run_test.sql</span>) needs <b>1.1 to 1.8&nbsp;GB of PGA</b>.
+          (<span class="inline">cap_results.refresh</span>, each report driver) needs
+          <b>0.6 to 1.3&nbsp;GB of PGA</b>, and the fixture suite
+          <span class="inline">test/run_test.sql</span> peaks at 4.3&nbsp;GB.
           Size <span class="inline">pga_aggregate_limit</span> for it before the first report.</p>
       </div>
 
@@ -608,8 +609,8 @@
         <p><strong>Sizing rule.</strong> <span class="inline">pga_aggregate_limit</span> &ge; the
           background PGA of the idle instance (<code>total PGA allocated</code> in
           <span class="inline">V$PGASTAT</span>, about 0.5&nbsp;GB on the 19c test box) +
-          <b>1.5&nbsp;GB per suite session that can run at the same time</b> (2&nbsp;GB per
-          concurrent <span class="inline">run_test.sql</span>). The host needs that much free RAM
+          <b>1.5&nbsp;GB per suite session that can run at the same time</b> (4.5&nbsp;GB for a
+          <span class="inline">run_test.sql</span>, a contributor's test, never a production session). The host needs that much free RAM
           on top of the SGA. On 19c the default limit is the largest of 2&nbsp;GB, twice
           <span class="inline">pga_aggregate_target</span> and 3&nbsp;MB &times;
           <span class="inline">PROCESSES</span>. On a small instance that is 2&nbsp;GB: room for one
@@ -639,19 +640,22 @@
 
       <div class="tablewrap">
         <table>
-          <caption>Fixture harness, measured before M24.13: PDB1, the 121-day test fixture of <span class="inline">test/fixture_install.sql</span> (<span class="inline">test/dbmint_harness.sh &lt;SCHEMA&gt; --ml --pga</span>)</caption>
+          <caption>Fixture harness, measured at 27.1 (2026-12): PDB1, the 121-day test fixture of <span class="inline">test/fixture_install.sql</span> (<span class="inline">test/dbmint_harness.sh &lt;SCHEMA&gt; --ml --pga --sql apex/test/apex_probe.sql</span>)</caption>
           <thead><tr><th scope="col">Step</th><th scope="col">Elapsed</th><th scope="col">Peak PGA</th></tr></thead>
           <tbody>
-            <tr><td><span class="inline">test/fixture_install.sql</span></td><td class="def">1 s</td><td class="def">18 MB</td></tr>
-            <tr><td><span class="inline">install.sql</span> (<span class="inline">deploy_mode=fixture</span>)</td><td class="def">24 s</td><td class="def">124 MB</td></tr>
-            <tr><td><span class="inline">test/run_test.sql</span></td><td class="def">15.5 min</td><td class="def"><b>1787 MB</b></td></tr>
-            <tr><td><span class="inline">train_all</span> + <span class="inline">test/run_test_ml.sql</span></td><td class="def">75 s</td><td class="def">640 MB</td></tr>
+            <tr><td><span class="inline">test/fixture_install.sql</span></td><td class="def">3 s</td><td class="def">27 MB</td></tr>
+            <tr><td><span class="inline">install.sql</span> (<span class="inline">deploy_mode=fixture</span>)</td><td class="def">213 s</td><td class="def">320 MB</td></tr>
+            <tr><td><span class="inline">test/run_test.sql</span></td><td class="def">100 min</td><td class="def"><b>4252 MB</b></td></tr>
+            <tr><td><span class="inline">train_all</span> + <span class="inline">test/run_test_ml.sql</span></td><td class="def">223 s</td><td class="def">841 MB</td></tr>
+            <tr><td><span class="inline">apex/test/apex_probe.sql</span></td><td class="def">494 s</td><td class="def">1710 MB</td></tr>
           </tbody>
         </table>
       </div>
-      <p>Since M24.13 the whole fixture run takes about 30&nbsp;minutes: every refresh also fills the
-        snapshot tables, and <span class="inline">run_test.sql</span> compares them. The table above has
-        not been measured again.</p>
+      <p><span class="inline">run_test.sql</span> flips knobs and re-reads the views several hundred
+        times in one session, and every refresh in it fills the snapshot tables. That is why it
+        needs far more time and memory than any production session. On the 150-day demo data
+        (<span class="inline">test/demo_fixture.sql</span>) at 27.1, <span class="inline">cap_results.refresh</span>
+        peaked at 790&nbsp;MB and a live <span class="inline">report/report.sql</span> at 630&nbsp;MB.</p>
 
       <p><strong>Why <span class="inline">pga_aggregate_target</span> does not cap it.</strong>
         Almost none of that memory is sort or hash work area: the largest single work area needs
@@ -670,7 +674,8 @@
         <code>acknowledge over PGA limit</code>. Oracle then terminates the largest ones with
         ORA-04036. On a 4&nbsp;GB test VM with a 2&nbsp;GB limit, two harness runs at once stalled
         for over an hour in <span class="inline">CAPR_ALERTS</span>. With 7&nbsp;GB of RAM and a
-        5&nbsp;GB limit, the same work finishes in the times above.</p>
+        5&nbsp;GB limit, the same work finishes in the times above, one
+        <span class="inline">run_test.sql</span> at a time: two of them do not fit under 5&nbsp;GB.</p>
 
       <p><strong>A small <span class="inline">pga_aggregate_target</span> costs TEMP, not
         failures.</strong> With a 512&nbsp;MB target and about 500&nbsp;MB of background PGA, the

@@ -295,7 +295,7 @@ DEFINE deploy_mode = 'fixture'
 checks, the lints, `test/docs_lint.sh` (the docs against the DDL) and the
 offline tests. The GitHub workflow
 `.github/workflows/check.yml` runs it on every push and pull request. CI
-runs no SQL: the fixture suite (about 80 minutes) and the other database
+runs no SQL: the fixture suite (about 100 minutes) and the other database
 levers run on the maintainer's 19.27 test database before a release, and
 [Testing](https://davidbudac.github.io/awr-capacity-forecast/testing.html#own-db)
 says how to run them on yours.

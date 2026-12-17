@@ -43,10 +43,10 @@ Operator markers an executor looks for in the Status cell:
 
 ## What the database gates cost
 
-One `test/dbmint_harness.sh` run is about 30 minutes and up to 1.8 GB of PGA
-in one session. Plans 001, 003, 004, 008A need one run each; 006 and 007 two
-each. Do not run two harnesses on one schema, and prefer not to run two at
-once on the 2-vCPU VM when a plan compares timings (006, 007, 008).
+One `test/dbmint_harness.sh` run is about 110 minutes and up to 4.3 GB of PGA
+in one session (27.1). Plans 001, 003, 004, 008A need one run each; 006 and 007 two
+each. Do not run two harnesses on one schema, and never two at once on the
+VM: two `run_test.sql` sessions do not fit under its 5 GB PGA limit.
 
 ## Findings considered and rejected
 

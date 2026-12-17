@@ -75,7 +75,7 @@
           <div class="meta">
             <span><b>Where:</b> PDB1 · captest/&lt;password&gt;</span>
             <span><b>Proves:</b> forecasts, intervals, robust slope, resets, overrides, CPU peaks/gaps/shifts, fixed-ceiling series, alerts, ESM</span>
-            <span><b>Time:</b> about 80 minutes for <span class="inline">run_test.sql</span> on a 2 vCPU VM, plus the fixture load and the install</span>
+            <span><b>Time:</b> about 100 minutes for <span class="inline">run_test.sql</span> on a 2 vCPU VM, plus the fixture load and the install</span>
           </div>
         </div>
         <div class="track-card b">
@@ -153,7 +153,7 @@
           <span class="inline">CURRENT_SCHEMA</span>, and run steps 3 to 6 below:
           <span class="inline">@test/fixture_install.sql</span>, <span class="inline">DEFINE deploy_mode = fixture</span>,
           <span class="inline">@install.sql</span>, <span class="inline">@test/run_test.sql</span>.</li>
-        <li><b>Time.</b> <span class="inline">run_test.sql</span> takes about 80 minutes on a 2 vCPU VM. Run it
+        <li><b>Time.</b> <span class="inline">run_test.sql</span> takes about 100 minutes on a 2 vCPU VM. Run it
           on the day the fixture was loaded: the fixture is dated from that day, and
           <span class="inline">run_test.sql</span> stops in its first block, before it writes anything, when
           the fixture is from another day or the schema is not a fixture install.</li>
@@ -1040,7 +1040,7 @@ All fixture assertions passed.</pre>
               more SQL*Plus processes or harness runs are active on the test host, polling every 15 seconds.
               The fixture is anchored to its load day, so <span class="inline">run_test.sql</span> fails
               date assertions when a run crosses the VM's midnight, or when a partial run uses a fixture
-              loaded the day before. The lever prints a warning when the VM clock is within 100 minutes
+              loaded the day before. The lever prints a warning when the VM clock is within 120 minutes
               of midnight, and <span class="inline">run_test.sql</span> itself refuses a fixture loaded
               another day.</p>
               <p><strong>Smoke of the scripts no assertion reads.</strong> <span class="inline">--smoke</span>

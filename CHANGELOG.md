@@ -88,6 +88,10 @@ This release fixes them. `suite_version` reads 27.1.
   so their states resolve.
 - The nightly PURGE step also trims the results tables (new knob
   `results_retention_days`, 400; 0 keeps them).
+- `CAPD_DBTIME_DAILY` no longer runs the host CPU aggregate once per
+  snapshot interval when the optimizer underestimates the intervals (seen on
+  the 150-day demo data once its tables had statistics: the view took 7
+  minutes, `cap_results.refresh` 23 instead of 8). Same rows as before.
 
 ### Install, removal and safety
 
