@@ -401,7 +401,7 @@
             <tr><td><span class="pill crit">INSUFFICIENT_HISTORY</span></td><td class="def"><code>REGR_COUNT &lt; min_train_days</code>: too little AWR retention, or too few days after a change-point reset</td></tr>
             <tr><td><span class="pill warn">CYCLIC</span></td><td class="def">Tablespaces with <code>cyclic_min_cliffs</code> or more shrink cliffs in the window (see <a href="#cyclic">Cyclic tablespaces</a>)</td></tr>
             <tr><td><span class="pill warn">FLAT</span></td><td class="def"><code>slope = 0</code>. <code>REGR_R2</code> returns <b>1</b> for a flat series, not NULL, so flatness keys off the slope</td></tr>
-            <tr><td><span class="pill warn">LOW_CONFIDENCE</span></td><td class="def"><code>R² &lt; r2_gate</code> (default 0.60); under DRIFT, and for CPU with <code>cpu_quality_gate = 1</code>, the slope CI includes 0</td></tr>
+            <tr><td><span class="pill warn">LOW_CONFIDENCE</span></td><td class="def"><code>R² &lt; r2_gate</code> (default 0.60); under DRIFT, and for CPU with <code>cpu_quality_gate = 1</code>, the slope CI includes 0. A series with a weekly rhythm may pass on its deseasoned R² (<code>series_deseason = 1</code>)</td></tr>
             <tr><td><span class="pill ok">OK</span></td><td class="def">otherwise</td></tr>
           </tbody>
         </table>
@@ -794,7 +794,11 @@
         back the window mean) before the fit (<span class="inline">deseasoned</span> records it);
         <span class="inline">cpu_quality_gate = 1</span> grades the fit OK when
         <span class="inline">|slope| &gt; slope_ci</span> (<span class="inline">slope_sig</span>)
-        instead of R² ≥ <span class="inline">r2_gate</span>; 0 restores the R² rule.</p>
+        instead of R² ≥ <span class="inline">r2_gate</span>; 0 restores the R² rule.
+        The series (sessions, processes, redo, I/O and the rest) keep the R² rule, but with
+        <span class="inline">series_deseason = 1</span> a fit also passes on
+        <span class="inline">r2_deseasoned</span>, its R² after the weekday and weekend means
+        are taken out. Slope and bands stay those of the plain fit.</p>
       <p><span class="inline">hot_now = 'Y'</span> when the median of the recent daily p95
         (<span class="inline">recent_p95_med</span>) is at or above <span class="inline">cpu_sat_pct</span>.
         It raises <code>CPU_HOT</code> (host) or <code>DBCPU_HOT</code> (container) at any fit

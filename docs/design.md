@@ -825,7 +825,9 @@ Ordinary least squares via `REGR_*` over `day_n = day_dt − DATE '2020-01-01'`
 - **Quality** (priority order): `INSUFFICIENT_HISTORY` (`train_n <
   min_train_days`) → `CYCLIC` (tablespaces, above) → `FLAT` (chosen `slope =
   0`, or `R² IS NULL` outside DRIFT) → `LOW_CONFIDENCE` (`R² < r2_gate`; for
-  DRIFT, and for CPU under `cpu_quality_gate = 1`, the slope CI includes 0) →
+  DRIFT, and for CPU under `cpu_quality_gate = 1`, the slope CI includes 0;
+  a series under `series_deseason = 1` is judged on the larger of `r2` and
+  `r2_deseasoned`) →
   `OK`. Note the `FLAT` definition: Oracle's `REGR_R2`
   returns **1** for a zero-variance *y* (a truly flat series) and NULL only for
   zero-variance *x*, so flatness is detected by `slope = 0`, not by a NULL R².

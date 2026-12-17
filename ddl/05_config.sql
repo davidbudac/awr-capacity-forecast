@@ -131,6 +131,7 @@ USING (
     UNION ALL SELECT 'quiet_chance',            0.01,     'STOP / START: the pause must also be less likely than this by chance, (span / (span + pause)) ^ growth days (START: growth days - 1).' FROM dual
     UNION ALL SELECT 'growth_floor',            0.001,    'STOP / START: a growth day is a new high of used_bytes by more than this fraction of the window''s rise (max - min).' FROM dual
     UNION ALL SELECT 'cpu_quality_gate',        1,        'CAPF_CPU_TREND quality gate: 1 = OK when |slope| > slope CI (slope significance), 0 = legacy R2 >= r2_gate.' FROM dual
+    UNION ALL SELECT 'series_deseason',         1,        'CAPF_SERIES_FORECAST quality: 1 = a fit also passes r2_gate on its R2 after the weekday / weekend means are removed (a weekly rhythm over a real trend), 0 = the plain R2 only.' FROM dual
     UNION ALL SELECT 'cpu_deseason',            1,        'CAPF_CPU_TREND: 1 = subtract the weekday / weekend mean (and add back the window mean) before the fit, 0 = fit the raw daily values.' FROM dual
     UNION ALL SELECT 'stale_days',              3,        'A CAPF_* series whose last_day is more than this many days before the newest day of its daily source (same dbid) reads is_current = N: dropped tablespace, retired DBID, stopped collection.' FROM dual
     UNION ALL SELECT 'suite_version',          27.1,     'Suite release that built these objects (27.0 = the first public release; dev/PLAN.md lists the milestones). Set by every install; not a tuning knob.' FROM dual
@@ -262,6 +263,7 @@ SELECT MAX(CASE WHEN cfg_name = 'train_days'             THEN cfg_value END) AS 
        MAX(CASE WHEN cfg_name = 'quiet_chance'           THEN cfg_value END) AS quiet_chance,
        MAX(CASE WHEN cfg_name = 'growth_floor'           THEN cfg_value END) AS growth_floor,
        MAX(CASE WHEN cfg_name = 'cpu_quality_gate'       THEN cfg_value END) AS cpu_quality_gate,
+       MAX(CASE WHEN cfg_name = 'series_deseason'        THEN cfg_value END) AS series_deseason,
        MAX(CASE WHEN cfg_name = 'cpu_deseason'           THEN cfg_value END) AS cpu_deseason,
        MAX(CASE WHEN cfg_name = 'suite_version'          THEN cfg_value END) AS suite_version,
        MAX(CASE WHEN cfg_name = 'cpu_min_mad_pct_hour'   THEN cfg_value END) AS cpu_min_mad_pct_hour,
@@ -372,6 +374,7 @@ WITH u AS (
                shift_min_pct, series_sat_pct, esm_max_age_days, esm_auto_tie_pct,
                complete_day_pct, stale_days, cyclic_min_cliffs, cliff_merge_days,
                quiet_days, quiet_ratio, quiet_chance, growth_floor, cpu_quality_gate,
+               series_deseason,
                cpu_deseason, suite_version,
                cpu_min_mad_pct_hour, hour_gap_ratio,
                series_floor_count, series_floor_gib, series_floor_iops,

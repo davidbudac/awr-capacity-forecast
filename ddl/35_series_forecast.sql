@@ -50,6 +50,16 @@
 --                         slope, verified on 19c)
 --   LOW_CONFIDENCE        R^2 < r2_gate (DRIFT: the slope CI includes 0)
 --   OK                    otherwise
+-- Weekly rhythm (knob series_deseason, default 1): sessions, processes, redo
+-- and I/O follow the week, and the weekday / weekend swing keeps R^2 low
+-- under a trend that is real, which held SERIES_LIMIT back on exactly those
+-- series. So the R^2 that meets r2_gate is the larger of r2 and
+-- r2_deseasoned, the R^2 of the same days after each day's class mean
+-- (weekday or weekend) is taken out and the window mean put back. Only the
+-- grade reads it: slope, intercept, r2 and the bands stay those of the plain
+-- fit (wide on such a series, which is the cautious side). A sawtooth or a
+-- noisy series has no weekly rhythm to remove and keeps its grade. NULL when
+-- the deseasoned values have no slope (REGR_R2 reads 1 on a constant).
 --
 -- slope_method = 2 (DRIFT) applies here exactly as in ddl/30: slope =
 -- MEDIAN of the day-over-day rates of the window, CI t * sd / SQRT(n_rates),
@@ -110,8 +120,17 @@ WITH src AS (
         FROM   d JOIN b ON b.dbid = d.dbid AND b.con_dbid = d.con_dbid
                        AND b.series = d.series
      ),
+     -- val_ds: the value less its class mean (weekday or weekend) plus the
+     -- window mean, over the training window (the analytic functions run
+     -- after the WHERE). 1900-01-01 was a Monday, so MOD(.., 7) >= 5 is
+     -- Saturday or Sunday whatever the NLS settings (as in ddl/30).
      w AS (
-        SELECT dd.* FROM dd CROSS JOIN cap_cfg cfg
+        SELECT dd.*,
+               dd.val
+             - AVG(dd.val) OVER (PARTITION BY dd.dbid, dd.con_dbid, dd.series,
+                                 CASE WHEN MOD(TRUNC(dd.day_dt) - DATE '1900-01-01', 7) >= 5 THEN 1 ELSE 0 END)
+             + AVG(dd.val) OVER (PARTITION BY dd.dbid, dd.con_dbid, dd.series) AS val_ds
+        FROM   dd CROSS JOIN cap_cfg cfg
         WHERE  dd.day_dt > dd.last_day - cfg.train_days
      ),
      -- DRIFT input: day-over-day rate inside the window (gap-normalised).
@@ -128,6 +147,8 @@ WITH src AS (
                REGR_SLOPE(w.val, w.day_n)      AS slope,
                REGR_INTERCEPT(w.val, w.day_n)  AS icept,
                REGR_R2(w.val, w.day_n)         AS r2,
+               CASE WHEN REGR_SLOPE(w.val_ds, w.day_n) <> 0
+                    THEN REGR_R2(w.val_ds, w.day_n) END AS r2_ds,
                REGR_COUNT(w.val, w.day_n)      AS n,
                -- Sums for the M9.1 prediction intervals (hand-auditable).
                REGR_SXX(w.val, w.day_n)        AS sxx,
@@ -287,7 +308,8 @@ SELECT f.dbid,
             WHEN f.slope_method = 'DRIFT'
                  THEN CASE WHEN ABS(f.use_slope) > f.use_ci THEN 'OK'
                            ELSE 'LOW_CONFIDENCE' END
-            WHEN f.r2 < cfg.r2_gate            THEN 'LOW_CONFIDENCE'
+            WHEN GREATEST(f.r2, CASE WHEN cfg.series_deseason = 1 THEN NVL(f.r2_ds, f.r2) ELSE f.r2 END)
+                 < cfg.r2_gate                 THEN 'LOW_CONFIDENCE'
             ELSE 'OK'
        END                                          AS quality,
        n.newest_day,
@@ -304,7 +326,8 @@ SELECT f.dbid,
        END                                          AS fra_days_at_cur,
        ROUND(c.cur_worst_pct, 1)                    AS worst_inst_pct,
        c.cur_worst_inst                             AS worst_inst,
-       f.anchor_value
+       f.anchor_value,
+       f.r2_ds                                      AS r2_deseasoned
 FROM  (SELECT e.*, an.med_val + NVL(e.use_slope, 0) * (e.last_day_n - an.med_day_n) AS anchor_value
        FROM   est e
        JOIN   anc an ON an.dbid = e.dbid AND an.con_dbid = e.con_dbid AND an.series = e.series) f

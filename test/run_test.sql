@@ -2096,6 +2096,40 @@ BEGIN
           WHERE dbid = v_dbid AND series = 'PROCESSES' AND days_to_limit IS NULL;
         chk_int('PROCESSES has no days_to_limit (not growing)', v_n, 1);
 
+        -- series_deseason: a weekly rhythm (weekends 150 lower) leaves the
+        -- +2 a day trend in place but takes R2 under r2_gate (about 0.37:
+        -- trend variance 2700 against 4592 of the swing). Less the class
+        -- means the days are the straight line again.
+        SELECT cfg_value INTO v_num FROM cap_config WHERE cfg_name = 'series_deseason';
+        chk_int('knob series_deseason default', v_num, 1);
+        SELECT COUNT(*) INTO v_n FROM capf_series_forecast
+         WHERE dbid = v_dbid AND series = 'DB_SIZE_GB' AND quality = 'LOW_CONFIDENCE'
+           AND NVL(r2_deseasoned, 0) < 0.6;
+        chk_int('DB_SIZE_GB (a sawtooth, no weekly rhythm) stays LOW_CONFIDENCE', v_n, 1);
+        SAVEPOINT series_gate;
+        BEGIN
+            UPDATE cap_fixture_resource_limit r
+               SET r.current_utilization = r.current_utilization - 150
+             WHERE r.dbid = v_dbid AND r.resource_name = 'sessions'
+               AND EXISTS (SELECT NULL FROM cap_fixture_snapshot s
+                           WHERE  s.dbid = r.dbid AND s.snap_id = r.snap_id
+                             AND  s.instance_number = r.instance_number
+                             AND  MOD(TRUNC(CAST(s.end_interval_time AS DATE)) - DATE '1900-01-01', 7) >= 5);
+            SELECT quality, r2, r2_deseasoned, slope_per_day INTO v_str, v_r2, v_num2, v_num
+              FROM capf_series_forecast WHERE dbid = v_dbid AND series = 'SESSIONS';
+            chk_true('weekly SESSIONS: r2 under r2_gate (got ' || ROUND(v_r2, 3) || ')', v_r2 < 0.6);
+            chk_true('weekly SESSIONS: r2_deseasoned above 0.99 (got ' || ROUND(v_num2, 4) || ')', v_num2 > 0.99);
+            chk_true('weekly SESSIONS: the slope is the plain fit''s, near 2 (got ' || ROUND(v_num, 3) || ')',
+                     v_num BETWEEN 1.5 AND 2.5);
+            chk_str ('weekly SESSIONS: quality under series_deseason 1', v_str, 'OK');
+            knob('series_deseason', 0);
+            SELECT quality INTO v_str FROM capf_series_forecast WHERE dbid = v_dbid AND series = 'SESSIONS';
+            chk_str ('weekly SESSIONS: quality under series_deseason 0 (the plain R2)', v_str, 'LOW_CONFIDENCE');
+        EXCEPTION
+            WHEN OTHERS THEN ROLLBACK TO SAVEPOINT series_gate; RAISE;
+        END;
+        ROLLBACK TO SAVEPOINT series_gate;
+
         DBMS_OUTPUT.PUT_LINE('=== M11.2 redo GiB/day ===');
         SELECT value, unit INTO v_num, v_str FROM capd_series_daily
           WHERE dbid = v_dbid AND series = 'REDO_GB_DAY' AND day_dt = d_probe;

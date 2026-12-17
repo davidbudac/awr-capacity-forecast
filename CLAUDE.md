@@ -840,6 +840,15 @@ Prefixes: `CAPV_` seam → `CAPD_` daily → `CAPF_` forecast → `CAPA_` anomal
   slope CI (`slope_sig`), and `cpu_deseason` 1 subtracts the weekday /
   weekend mean first (`deseasoned`); both default on. `hot_now` = the recent
   p95 median is at or above `cpu_sat_pct` (CPU_HOT / DBCPU_HOT at any quality).
+- **Series and the week:** `series_deseason` 1 (default) lets a
+  `CAPF_SERIES_FORECAST` fit meet `r2_gate` on `r2_deseasoned` (last
+  column: R² of the window's days less their weekday / weekend class mean;
+  NULL when those values have no slope). Only the grade reads it: slope,
+  `r2` and bands stay the plain fit's. Why: PROCESSES / SESSIONS read
+  `CURRENT_UTILIZATION` since U2, which follows the week; the demo story's
+  SESSIONS (weekdays 250 above weekends, +2.2 a day) had R² 0.24 and lost
+  its SERIES_LIMIT. Not the CPU slope test: it graded the fixture's
+  DB_SIZE_GB (R² 0.05, a sawtooth) OK.
 - **Alert identity:** `CAPR_ALERTS.alert_key` is per row (includes the day,
   consumers hash it); `state_key` (kind|dbid|con_dbid|series|mode) is stable
   across days and is what `cap_results.refresh` MERGEs into `CAP_ALERT_STATE`

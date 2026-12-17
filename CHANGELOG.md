@@ -46,6 +46,11 @@ This release fixes them. `suite_version` reads 27.1.
   mark since instance startup (new column `hwm_value`; the near-limit rule
   still judges the worst instance's mark, and its message then says
   "peaked at N% of its limit on instance I (database now M%)").
+- A series fit may meet `r2_gate` on its R² after the weekday and weekend
+  means are taken out (new knob `series_deseason` = 1, new column
+  `r2_deseasoned`; 0 = the plain R² only). The current utilization follows
+  the week, and the swing kept R² low on a real trend, which held
+  `SERIES_LIMIT` back.
 - The series forecast (`CAPF_SERIES_FORECAST`) is anchored on the median of
   the last `shift_days` complete days carried along the slope (new column
   `anchor_value`), not on the last day alone.

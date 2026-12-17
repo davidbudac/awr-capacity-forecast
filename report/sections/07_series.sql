@@ -40,6 +40,8 @@ PROMPT     DAYS_LIM = projected days until the series reaches SAT (the
 PROMPT     series_sat_pct% of LIMIT shown), empty when there is no ceiling or no
 PROMPT     growth. WORST/BEST bound it with the 95% CI on the slope
 PROMPT     (BEST empty = might never get there). Trust it per QUALITY.
+PROMPT     QUALITY reads R2, or R2 with the weekday / weekend means taken out when
+PROMPT     that is higher (knob series_deseason): a weekly rhythm is no bad fit.
 
 COLUMN db_pdb       FORMAT A20           HEADING 'DB/PDB'
 COLUMN series       FORMAT A20           HEADING 'SERIES'
