@@ -4,7 +4,7 @@ User-visible changes per release. The suite records its release in the
 knob `suite_version` (`doctor.sql` prints it). The milestone log behind
 each release is `dev/PLAN.md`.
 
-## 27.1 (not tagged yet): fixes after a review of 27.0 (2026-12)
+## 27.1 (2026-12-17): fixes after a review of 27.0
 
 A review of 27.0 before a wider announcement found defects in every layer.
 This release fixes them. `suite_version` reads 27.1.
