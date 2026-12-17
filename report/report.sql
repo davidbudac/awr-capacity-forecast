@@ -141,6 +141,7 @@ COLUMN dtf_crit NEW_VALUE dtf_crit NOPRINT
 COLUMN cpu_sat  NEW_VALUE cpu_sat  NOPRINT
 COLUMN nf_warn  NEW_VALUE nf_warn  NOPRINT
 COLUMN nf_crit  NEW_VALUE nf_crit  NOPRINT
+COLUMN accel_min NEW_VALUE accel_min NOPRINT
 COLUMN esm_ok   NEW_VALUE esm_ok   NOPRINT
 COLUMN esm_failed NEW_VALUE esm_failed NOPRINT
 COLUMN esm_stale  NEW_VALUE esm_stale  NOPRINT
@@ -165,6 +166,7 @@ SELECT TO_CHAR(c.dtf_warn,                                                    'F
        TO_CHAR(c.cpu_sat_pct,                                                 'FM9999990') AS cpu_sat,
        TO_CHAR(c.nearfull_warn_pct,                                           'FM9999990') AS nf_warn,
        TO_CHAR(c.nearfull_crit_pct,                                           'FM9999990') AS nf_crit,
+       RTRIM(TO_CHAR(c.accel_ratio_min, 'FM9990.99'), '.')                          AS accel_min,
        -- Tier 2 health: FORECAST models only (backtest twins never reach a
        -- forecast). CAPF_ESM_HEALTH_SUMMARY has one row per container.
        TO_CHAR(h.n_ok,                                                        'FM9999990') AS esm_ok,

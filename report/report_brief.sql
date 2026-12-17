@@ -158,6 +158,7 @@ DECLARE
 
   dtf_warn NUMBER;
   dtf_crit NUMBER;
+  accel_min NUMBER;
   cpu_sat  NUMBER;
   nf_warn  NUMBER;
   nf_crit  NUMBER;
@@ -469,7 +470,7 @@ DECLARE
         a.sent   := 'Add ' || fx1(NVL(NULLIF(f.need_gib_90, 0), f.need_gib_30)) || ' GiB to ' || ts
                     || ' in ' || con || ', or purge.';
         a.detail := fx0(f.pct) || '% full, growing ' || rate_txt(f.slope_per_day) || ' a day'
-                    || CASE WHEN f.accel > 1.5 THEN ', accelerating (&times;' || fx1(f.accel) || ' its 90-day rate)' END
+                    || CASE WHEN f.accel >= accel_min THEN ', accelerating (&times;' || fx1(f.accel) || ' its 90-day rate)' END
                     || '.';
       WHEN a.kind = 'TBSPC_NEARFULL' THEN
         a.by_day := NULL;
@@ -1019,7 +1020,7 @@ DECLARE
       v_verd := CASE WHEN t_al(best).n_days = 1 THEN 'An unusual day on ' || dfmt(t_al(best).first_day, 'S')
                      ELSE words(t_al(best).n_days, TRUE) || ' unusual days since ' || dfmt(t_al(best).first_day, 'S') END
                 || ', peak robust z ' || NVL(TO_CHAR(t_al(best).max_z, 'FMS99990.0'), 'off the scale') || '.';
-    ELSIF f.accel > 1.5 THEN
+    ELSIF f.accel >= accel_min THEN
       v_verd := 'Growth is ' || fx1(f.accel) || '&times; its 90-day rate.';
     END IF;
 
@@ -1057,7 +1058,7 @@ DECLARE
          END
       || '<dt>Growth</dt><dd>'
       || CASE f.kind
-           WHEN 'TBSPC' THEN rate_txt(f.slope_per_day) || '/day' || CASE WHEN f.accel > 1.5 THEN ', accelerating' END
+           WHEN 'TBSPC' THEN rate_txt(f.slope_per_day) || '/day' || CASE WHEN f.accel >= accel_min THEN ', accelerating' END
            WHEN 'CPU' THEN TO_CHAR(f.slope_per_day, 'FMS990.00') || ' points/day'
            ELSE CASE WHEN f.slope_per_day >= 0 THEN '+' END || num(f.slope_per_day) || unit_sfx(f.unit) || '/day'
          END || '</dd>'
@@ -1149,8 +1150,8 @@ BEGIN
 
   BEGIN
     SELECT dtf_warn, dtf_crit, cpu_sat_pct, nearfull_warn_pct, nearfull_crit_pct, series_sat_pct,
-           mem_window_days
-    INTO   dtf_warn, dtf_crit, cpu_sat, nf_warn, nf_crit, sat_pct, mem_days
+           mem_window_days, accel_ratio_min
+    INTO   dtf_warn, dtf_crit, cpu_sat, nf_warn, nf_crit, sat_pct, mem_days, accel_min
     FROM   cap_cfg;
     SELECT MAX(snap_run_id) INTO v_snap_run FROM capr_container_s;
     IF s_dbid IS NOT NULL OR s_con IS NOT NULL THEN

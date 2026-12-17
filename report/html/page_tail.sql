@@ -300,7 +300,7 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~      out.push({ l: 'Cycle peak', v: num(f.cycPk, 1) + '<small>%</small>', s: (f.cycN || 0) + ' purges, every ' + Math.round(f.cycD || 0) + ' d' });~');
   DBMS_OUTPUT.PUT_LINE(q'~      out.push({ l: 'Peak growth', v: m.unit.rate(f.pkSlope) });~');
   DBMS_OUTPUT.PUT_LINE(q'~    } else {~');
-  DBMS_OUTPUT.PUT_LINE(q'~      out.push({ l: 'Growth', v: m.unit.rate(f.slope), s: f.accel != null && f.accel >= 1.5 ? 'accelerating \u00d7' + num(f.accel, 1) : 'fit over ' + (f.n || '\u2013') + ' d' + since });~');
+  DBMS_OUTPUT.PUT_LINE(q'~      out.push({ l: 'Growth', v: m.unit.rate(f.slope), s: f.accel != null && f.accel >= (K.accelMin || 1.5) ? 'accelerating \u00d7' + num(f.accel, 1) : 'fit over ' + (f.n || '\u2013') + ' d' + since });~');
   DBMS_OUTPUT.PUT_LINE(q'~    }~');
   DBMS_OUTPUT.PUT_LINE(q'~    out.push(dtfFact(f, 'Full in'));~');
   DBMS_OUTPUT.PUT_LINE(q'~    // The disk the tablespaces share stops it before its own limit (CAPR_TBSPC_SHARED).~');

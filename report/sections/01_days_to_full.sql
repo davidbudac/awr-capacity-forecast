@@ -24,7 +24,7 @@ PROMPT     SEV: CRIT<=&dtf_crit days, WARN<=&dtf_warn days (or the tablespace's 
 PROMPT     the severity CAPR_ALERTS raises. GATE says why a row in that window does not page:
 PROMPT     low-q / short = the fit is not OK, cyclic = a purge cycle judged on its peak line,
 PROMPT     stale = no longer reported (is_current N), lim<used = the limit is already under
-PROMPT     the usage (1b pages it). ACCEL>1.5 = growth accelerating. Trust the estimate per
+PROMPT     the usage (1b pages it). ACCEL>=&accel_min = growth accelerating. Trust the estimate per
 PROMPT     QUALITY (only OK is reliable).
 PROMPT     WORST/BEST: days-to-full range from the CI on the growth slope, the wider
 PROMPT     of the regression and the daily-rate model (WORST = plausibly fastest fill,

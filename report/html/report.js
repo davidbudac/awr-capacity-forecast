@@ -295,7 +295,7 @@
       out.push({ l: 'Cycle peak', v: num(f.cycPk, 1) + '<small>%</small>', s: (f.cycN || 0) + ' purges, every ' + Math.round(f.cycD || 0) + ' d' });
       out.push({ l: 'Peak growth', v: m.unit.rate(f.pkSlope) });
     } else {
-      out.push({ l: 'Growth', v: m.unit.rate(f.slope), s: f.accel != null && f.accel >= 1.5 ? 'accelerating ×' + num(f.accel, 1) : 'fit over ' + (f.n || '–') + ' d' + since });
+      out.push({ l: 'Growth', v: m.unit.rate(f.slope), s: f.accel != null && f.accel >= (K.accelMin || 1.5) ? 'accelerating ×' + num(f.accel, 1) : 'fit over ' + (f.n || '–') + ' d' + since });
     }
     out.push(dtfFact(f, 'Full in'));
     // The disk the tablespaces share stops it before its own limit (CAPR_TBSPC_SHARED).

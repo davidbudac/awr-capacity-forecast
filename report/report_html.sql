@@ -337,6 +337,7 @@ BEGIN
         || ',"cpuSat":' || jn(c.cpu_sat_pct) || ',"nfWarn":' || jn(c.nearfull_warn_pct)
         || ',"nfCrit":' || jn(c.nearfull_crit_pct) || ',"trainDays":' || jn(c.train_days)
         || ',"seriesSat":' || jn(c.series_sat_pct) || ',"cpuSatOnP95":' || jn(c.cpu_sat_on_p95)
+        || ',"accelMin":' || jn(c.accel_ratio_min)
         || ',"suiteVersion":' || js(TO_CHAR(c.suite_version)) || '}}');
     END LOOP;
   EXCEPTION
