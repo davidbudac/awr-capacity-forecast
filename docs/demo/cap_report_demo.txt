@@ -4,7 +4,7 @@ AWR CAPACITY FORECAST -- capacity + anomaly report
 Database : ECOMPRD
 Host     : db-prod-01.example.com
 Schema   : CAPMON on ECOMPRD
-Generated: 2026-12-17 04:33:29 +00:00
+Generated: 2026-12-17 05:24:57 +00:00
 Config   : days-to-full WARN<=90 CRIT<=30 ; CPU saturation 80%
 Tier 2   : OML ESM forecast models 10 ok, 0 failed, 0 stale
 Scope    : every database in this schema
@@ -27,7 +27,7 @@ The TOTAL row counts the rows below by severity.
 
 COVERAGE
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------
-ECOMPRD (dbid 3141592653): current, 151 days of AWR, 33 series (20 OK, 3 low confidence, 9 flat, 0 short history, 1 cyclic), 0 not current
+ECOMPRD (dbid 3141592653): current, 151 days of AWR, 33 series (21 OK, 2 low confidence, 9 flat, 0 short history, 1 cyclic), 0 not current
 
 RESULTS LAYER
 ----------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -35,7 +35,7 @@ no refresh run yet (live evaluation)
 
 SEV  KIND             DB/PDB               MESSAGE
 ---- ---------------- -------------------- --------------------------------------------------------------------------------------------------------------------------------------------
-     TOTAL                                 CRIT 1, WARN 12, INFO 2
+     TOTAL                                 CRIT 1, WARN 13, INFO 2
 CRIT TBSPC_FULL       ECOMPRD/SHOP_PDB     Tablespace AUDIT_TRAIL forecast full in 17 days (92.0% used, 613.7 MiB/day)
 WARN CPU_ANOM         ECOMPRD              Host CPU 69.8% busy on 2026-12-09 vs usual 46.8% for that weekday, robust z +7.7 (+49% vs median)
 WARN CPU_SAT          ECOMPRD              Host CPU (busy-hour p95) forecast to reach 80% busy in 52 days (now 70.2% busy)
@@ -53,6 +53,7 @@ WARN SERIES_ANOM      ECOMPRD/SHOP_PDB     3 consecutive days, latest 2026-12-06
 
 WARN SERIES_ANOM      ECOMPRD/SHOP_PDB     DB_SIZE_GB grew 44.62 GiB on 2026-12-11 vs usual 5.88 GiB/day for that weekday, robust z +81.0 (+658% vs median)
 WARN SERIES_ANOM      ECOMPRD/SHOP_PDB     IOPS at 9019 IO/s on 2026-12-09 vs usual 6797 IO/s for that weekday, robust z +7.3 (+33% vs median)
+WARN SERIES_LIMIT     ECOMPRD/SHOP_PDB     SESSIONS forecast to reach 90% of its limit (1300 COUNT) in 31 days (now 1094, 84.2% of limit)
 WARN TBSPC_ANOM       ECOMPRD/SHOP_PDB     Tablespace ANALYTICS_STAGE grew 39.07 GiB on 2026-12-11 vs usual 1016.8 MiB/day over the last 28 days, robust z +295.9 (+3834% vs median),
                                            +3830% vs 90-day avg rate
 
@@ -471,12 +472,14 @@ DAYS_LIM = projected days until the series reaches SAT (the
 series_sat_pct% of LIMIT shown), empty when there is no ceiling or no
 growth. WORST/BEST bound it with the 95% CI on the slope
 (BEST empty = might never get there). Trust it per QUALITY.
+QUALITY reads R2, or R2 with the weekday / weekend means taken out when
+that is higher (knob series_deseason): a weekly rhythm is no bad fit.
 
 DB/PDB               SERIES               UNIT        TRAIN_N      CURRENT        LIMIT          SAT PCT_LIM INST_PCT     SLOPE/DAY      R2  DAYS_LIM     WORST      BEST SEV  QUALITY
 -------------------- -------------------- ----------- ------- ------------ ------------ ------------ ------- -------- ------------- ------- --------- --------- --------- ---- --------------------
   FRA_DAYS
 ----------
-ECOMPRD/SHOP_PDB     SESSIONS             COUNT            90      1094.00      1300.00      1170.00    84.2     84.2        2.4150   0.237        31        23        51 OK   LOW_CONFIDENCE
+ECOMPRD/SHOP_PDB     SESSIONS             COUNT            90      1094.00      1300.00      1170.00    84.2     84.2        2.4150   0.237        31        23        51 WARN OK
 
 
 ECOMPRD/SHOP_PDB     DB_SIZE_GB           GIB              90      1241.57      1922.41      1730.17    64.6                 3.4868   0.925       142       134       152 OK   OK
