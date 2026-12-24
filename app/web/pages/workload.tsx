@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { RunwayMark, RunwayScale } from "../charts/runway.tsx";
 import { Sparkline, type Point } from "../charts/series.tsx";
-import { DASH, day, dbDate, perDay, seriesName, value } from "../lib/format.ts";
+import { DASH, day, dbDate, perDay, value } from "../lib/format.ts";
+import { seriesName } from "../../shared/series.ts";
 import { fillDay, trusted, useRepo, useRows, type Row } from "../lib/repo.tsx";
 import { seriesPath } from "../lib/words.ts";
 import { cx, Empty, SearchBox, Segmented, SkeletonRows } from "../ui/kit.tsx";

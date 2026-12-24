@@ -1,6 +1,6 @@
 import type { AlertEventType, ChangeTopic, RepositoryStatus, Severity } from "../shared/domain.ts";
 import type { EventBus } from "./events.ts";
-import type { AlertItem } from "./notify/message.ts";
+import { interruption, type AlertItem } from "./notify/message.ts";
 import type { Dispatcher } from "./notify/dispatcher.ts";
 import type { OracleGateway, Session } from "./oracle/gateway.ts";
 import { IN_SUITE_JOBS, probeStatus, unreachable } from "./oracle/repository.ts";
@@ -17,6 +17,7 @@ const FINGERPRINTS: Partial<Record<ChangeTopic, string>> = {
 const REPO_FINGERPRINT = `SELECT (SELECT MAX(log_id) FROM cap_collect_log) || ':'
          || (SELECT LISTAGG(target_name || enabled, ',') WITHIN GROUP (ORDER BY target_name) FROM cap_target) AS v FROM dual`;
 const EVENT_BATCH = 500;
+const FIRST_LOOK_MS = 2_000;
 
 export class Poller {
   readonly #store: Store;
@@ -31,6 +32,7 @@ export class Poller {
   readonly #trouble = new Map<string, string>();
   /** Moves when a connection's settings change, so an answer that was on its way from the old address is dropped. */
   readonly #epoch = new Map<string, number>();
+  #first: NodeJS.Timeout | null = null;
   #timer: NodeJS.Timeout | null = null;
 
   constructor(store: Store, db: OracleGateway, bus: EventBus, dispatcher: Dispatcher, everyMs = 20_000) {
@@ -41,11 +43,13 @@ export class Poller {
     this.#everyMs = everyMs;
   }
 
+  /** The first look waits a moment: the desktop shell joins the stream right after the start and must hear it. */
   start() {
+    this.#first = setTimeout(() => this.tick(), FIRST_LOOK_MS);
     this.#timer = setInterval(() => this.tick(), this.#everyMs);
-    this.tick();
   }
   stop() {
+    if (this.#first) clearTimeout(this.#first);
     if (this.#timer) clearInterval(this.#timer);
   }
   tick() {
@@ -104,9 +108,8 @@ export class Poller {
       this.#store.setAlertCursor(id, fresh.upTo);
     });
     this.#dispatcher.flush();
-    for (const { item: e, acked } of fresh.events) {
-      if (!acked) this.#bus.emit({ type: "alert", connectionId: id, severity: e.severity, event: e.event, title: `${e.target}: ${e.series}`, message: e.message, stateKey: e.stateKey });
-    }
+    const loud = interruption(fresh.events.filter((e) => !e.acked).map((e) => e.item));
+    if (loud) this.#bus.emit({ type: "alert", connectionId: id, ...loud });
   }
 
   async #compare(id: string, s: Session, hasRepo: boolean) {

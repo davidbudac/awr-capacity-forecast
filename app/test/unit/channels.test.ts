@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import type { AlertRuleInfo } from "../../shared/domain.ts";
 import { channelTypes, parseChannelConfig } from "../../server/notify/channels.ts";
 import { Dispatcher, matchRule } from "../../server/notify/dispatcher.ts";
-import { alertTitle, mailHtml, plainText, worst, type AlertItem, type Message } from "../../server/notify/message.ts";
+import { alertTitle, interruption, mailHtml, plainText, worst, type AlertItem, type Message } from "../../server/notify/message.ts";
 import { startSink } from "../support/sink.ts";
 import { signedIn, tempDir } from "../support/server.ts";
 
@@ -195,4 +195,11 @@ test("a channel that is switched off gets nothing, also not later", async (t) =>
   d.start();
   await until(() => store.waiting(ops) === 0);
   assert.deepEqual(outcomes(), []);
+});
+
+test("a refresh interrupts once, whatever it raised, and not for good news", () => {
+  assert.equal(interruption([item({ event: "RESOLVED" }), item({ event: "DEESCALATED" }), item({ severity: "INFO" })]), null);
+  assert.deepEqual([interruption([item({ message: "full in 12 days" }), item({ event: "RESOLVED" })])].map((i) => [i!.title, i!.message]), [[`${item().target}: ${item().series}`, "full in 12 days"]]);
+  const many = interruption(["E", "D", "C", "B", "A"].map((series) => item({ series, severity: series === "E" ? "CRIT" : "WARN" })))!;
+  assert.deepEqual([many.severity, many.title, many.message, many.stateKeys.length], ["CRIT", `1 critical, 4 warnings on ${item().target}`, "E, A, B and 2 more", 5]);
 });

@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
 import { api, useAction } from "../lib/api.ts";
-import { DAY_MS, day, dbDate, dbDateTime, num, plural, seriesName } from "../lib/format.ts";
+import { DAY_MS, day, dbDate, dbDateTime, num, plural } from "../lib/format.ts";
+import { seriesName } from "../../shared/series.ts";
 import { useRepo, useRows, type Row } from "../lib/repo.tsx";
 import { alertKind, seriesPath } from "../lib/words.ts";
 import { Button, cx, Dot, Empty, Panel, SearchBox, Segmented, severityTone, SkeletonRows, Status, Tip } from "../ui/kit.tsx";

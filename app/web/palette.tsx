@@ -3,7 +3,7 @@ import { CornerDownLeft, Database, HardDrive, LineChart, Play } from "lucide-rea
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { useRepo, useRows, useRun, useTaskKinds } from "./lib/repo.tsx";
-import { seriesName } from "./lib/format.ts";
+import { seriesName } from "../shared/series.ts";
 import { setTheme, useTheme } from "./lib/theme.ts";
 import { seriesPath } from "./lib/words.ts";
 import { NAV, THEMES } from "./shell.tsx";

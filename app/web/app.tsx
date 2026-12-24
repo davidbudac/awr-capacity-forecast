@@ -1,8 +1,8 @@
-import { Component, useEffect, useState, type ReactNode } from "react";
+import { Component, useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Link, Route, Switch, useLocation } from "wouter";
 import type { SessionInfo } from "../shared/domain.ts";
 import { onServerEvent, openEvents, Unread, useApi } from "./lib/api.ts";
-import { RepoProvider } from "./lib/repo.tsx";
+import { RepoProvider, useRepo } from "./lib/repo.tsx";
 import { Alerts } from "./pages/alerts.tsx";
 import { Anomalies } from "./pages/anomalies.tsx";
 import { Login, Setup } from "./pages/auth.tsx";
@@ -40,6 +40,7 @@ class Boundary extends Component<{ at: string; children: ReactNode }, { error: E
 
 function Pages() {
   const [at, go] = useLocation();
+  const { select } = useRepo();
   const [jump, setJump] = useState(false);
   useEffect(() => { window.scrollTo(0, 0); }, [at]);
   useEffect(() => {
@@ -51,18 +52,24 @@ function Pages() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
+  /** A path of the app that may name the repository it is about. */
+  const open = useEffectEvent((path: string) => {
+    const to = new URL(path, location.href);
+    const connection = to.searchParams.get("connection");
+    if (connection) select(connection);
+    go(to.pathname);
+  });
   useEffect(() => {
     const close = openEvents();
     const off = onServerEvent((e) => {
-      if (e.type !== "alert" || e.event === "RESOLVED" || e.event === "DEESCALATED" || e.severity === "INFO") return;
-      toast.alert(e.severity === "CRIT" ? "crit" : "warn", `${e.title}\n${e.message}`, { label: "Open alerts", run: () => go("/alerts") });
+      if (e.type === "alert") toast.alert(e.severity === "CRIT" ? "crit" : "warn", `${e.title}\n${e.message}`, { label: "Open alerts", run: () => open(`/alerts?connection=${e.connectionId}`) });
     });
-    window.awrcap?.onNavigate(go);
+    window.awrcap?.onNavigate(open);
     return () => {
       off();
       close();
     };
-  }, [go]);
+  }, []);
   return (
     <Shell onJump={() => setJump(true)}>
       <Boundary at={at}><Gate><Switch>

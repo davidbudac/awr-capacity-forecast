@@ -250,7 +250,8 @@ export type ServerEvent =
   | { type: "task"; task: TaskInfo }
   | { type: "task-log"; taskId: string; lines: TaskLogLine[] }
   | { type: "changed"; connectionId: string; topics: ChangeTopic[] }
-  | { type: "alert"; connectionId: string; severity: Severity; event: AlertEventType; title: string; message: string; stateKey: string }
+  /** One for everything a refresh raised: resolved, eased, acknowledged alerts and notes stay quiet. */
+  | { type: "alert"; connectionId: string; severity: Severity; title: string; message: string; stateKeys: string[] }
   | { type: "hello" };
 
 export type ChangeTopic = "run" | "alerts" | "jobs" | "targets" | "models" | "config";

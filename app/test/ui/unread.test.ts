@@ -63,3 +63,21 @@ test("figures that cannot be read are never reported as good news", { skip: notB
   await page.goto(`${url}/`);
   await page.getByRole("heading", { name: "Installing the suite" }).waitFor();
 });
+
+test("an alert is told once and opens the repository it is about", { skip: notBuilt }, async (t) => {
+  const { page, url } = await newApp(t);
+  const other = { ...connection, id: "00000000-0000-4000-8000-000000000009", name: "Second fleet" };
+  await page.route("**/api/v1/connections", (r) => r.fulfill({ json: [connection, other] }));
+  await page.route("**/api/v1/connections/*/status", (r) => r.fulfill({ json: status }));
+  await page.route("**/api/v1/connections/*/data/**", (r) => r.fulfill({ json: [] }));
+  await page.route("**/api/v1/tasks?**", (r) => r.fulfill({ json: [] }));
+  const alert = { type: "alert", connectionId: other.id, severity: "WARN", title: "9 warnings on CRMPRD", message: "IOPS, SESSIONS and 7 more", stateKeys: [] };
+  await page.route("**/api/v1/events", (r) => r.fulfill({ contentType: "text/event-stream", body: `retry: 60000\ndata: ${JSON.stringify(alert)}\n\n` }));
+
+  await page.goto(`${url}/models`);
+  await page.getByRole("button", { name: "Fleet" }).waitFor();
+  await page.getByText("9 warnings on CRMPRD").waitFor();
+  await page.getByRole("button", { name: "Open alerts" }).click();
+  await page.getByRole("heading", { name: "Alerts" }).waitFor();
+  await page.getByRole("button", { name: "Second fleet" }).waitFor();
+});

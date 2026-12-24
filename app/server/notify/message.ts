@@ -1,4 +1,5 @@
 import type { AlertEventType, Severity } from "../../shared/domain.ts";
+import { seriesName } from "../../shared/series.ts";
 import type { StoredArtifact } from "../store/store.ts";
 
 export interface AlertItem {
@@ -54,6 +55,19 @@ export function alertTitle(alerts: readonly AlertItem[]): string {
   ];
   const targets = [...new Set(alerts.map((a) => a.target))].sort();
   return `${parts.join(", ")} on ${targets.length > 3 ? `${targets.length} databases` : targets.join(", ")}`;
+}
+
+const NAMED = 3;
+/** What interrupts a person at their screen, in one sentence: null when nothing does. */
+export function interruption(alerts: readonly AlertItem[]): { severity: Severity; title: string; message: string; stateKeys: string[] } | null {
+  const loud = sortAlerts(alerts.filter((a) => a.severity !== "INFO" && a.event !== "RESOLVED" && a.event !== "DEESCALATED")).sort((a, b) => rank[a.severity] - rank[b.severity]);
+  const [first] = loud;
+  if (!first) return null;
+  const names = [...new Set(loud.map((a) => seriesName(a.kind, a.series)))];
+  return {
+    severity: first.severity, stateKeys: loud.map((a) => a.stateKey), title: loud.length === 1 ? `${first.target}: ${names[0]}` : alertTitle(loud),
+    message: loud.length === 1 ? first.message : names.length > NAMED + 1 ? `${names.slice(0, NAMED).join(", ")} and ${names.length - NAMED} more` : names.join(", "),
+  };
 }
 
 /** "Critical (was warning)" */

@@ -2,7 +2,8 @@ import { ArrowLeft, ChartSpline, FileSearch, SlidersHorizontal, Table2 } from "l
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { SeriesChart, type Flagged, type Projection } from "../charts/series.tsx";
-import { bytes, DASH, DAY_MS, day, dbDate, gib, inDays, num, pct, perDay, plural, seriesName, value } from "../lib/format.ts";
+import { bytes, DASH, DAY_MS, day, dbDate, gib, inDays, num, pct, perDay, plural, value } from "../lib/format.ts";
+import { seriesName } from "../../shared/series.ts";
 import { fillDay, trusted, useRepo, useRows, useRun, useSeriesFull, useTaskKinds, type Row } from "../lib/repo.tsx";
 import { alertKind, atLimit, LIMIT_SOURCE, quality, RELIABILITY, restart } from "../lib/words.ts";
 import { Button, cx, Dot, Empty, Notice, Panel, Segmented, severityTone, Skeleton, Status, Tip } from "../ui/kit.tsx";

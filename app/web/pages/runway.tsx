@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { RunwayMark, RunwayScale } from "../charts/runway.tsx";
-import { ago, bytes, day, dbDate, gib, inDays, instantAgo, pct, plural, seriesName } from "../lib/format.ts";
+import { ago, bytes, day, dbDate, gib, inDays, instantAgo, pct, plural } from "../lib/format.ts";
+import { seriesName } from "../../shared/series.ts";
 import { fillDay, trusted, useDbNow, useRepo, useRows, useRun, useSeriesFull, useTaskKinds, useTasks, type Row } from "../lib/repo.tsx";
 import { atLimit, kindRank, seriesPath } from "../lib/words.ts";
 import { Button, cx, Dot, Empty, Panel, severityTone, SkeletonRows, Status, type Tone } from "../ui/kit.tsx";

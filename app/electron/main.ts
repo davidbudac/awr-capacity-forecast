@@ -235,7 +235,7 @@ function notify(title: string, body: string, path: string, urgent = false) {
 /** Native notes for what the person would otherwise miss: with the window in front the page shows it itself. */
 function announce(e: ServerEvent) {
   if (window?.isFocused()) return;
-  if (e.type === "alert" && e.severity !== "INFO" && e.event !== "RESOLVED" && e.event !== "DEESCALATED") notify(e.title, e.message, "/alerts", e.severity === "CRIT");
+  if (e.type === "alert") notify(e.title, e.message, `/alerts?connection=${e.connectionId}`, e.severity === "CRIT");
   if (e.type === "task" && e.task.state === "failed") notify(`${e.task.title} failed`, e.task.error ?? "", `/tasks/${e.task.id}`, true);
   if (e.type === "task" && e.task.state === "ok" && e.task.trigger === "manual") notify(`${e.task.title} is ready`, "Click to open it.", `/tasks/${e.task.id}`);
 }

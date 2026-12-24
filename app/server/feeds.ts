@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ConnectionInfo } from "../shared/domain.ts";
+import { seriesName } from "../shared/series.ts";
 import type { Row, Session } from "./oracle/gateway.ts";
 import { jobRuns, listJobs } from "./oracle/repository.ts";
 import { AppError } from "./errors.ts";
@@ -117,7 +118,7 @@ export function toFillDate(connection: ConnectionInfo, r: Row): FillDate {
   const need = Number(r.need_gib_90) > 0 ? ` Add ${Math.ceil(Number(r.need_gib_90))} GiB to stay clear for 90 days.` : "";
   return {
     uid: uid(connection, r, String(r.kind), String(r.series)),
-    day: String(r.full_day).slice(0, 10), title: `${r.series} ${what}`,
+    day: String(r.full_day).slice(0, 10), title: `${seriesName(String(r.kind), String(r.series))} ${what}`,
     text: `${r.target_name}, ${r.con_name}. ${r.pct === null ? "" : `${Math.round(Number(r.pct))}% used now.`}${r.worst_day ? ` Worst case ${String(r.worst_day).slice(0, 10)}.` : ""}${need}`,
   };
 }

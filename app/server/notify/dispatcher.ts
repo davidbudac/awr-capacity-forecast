@@ -61,7 +61,7 @@ export class Dispatcher {
   queueAlerts(connection: { id: string; name: string }, events: readonly { item: AlertItem; acked: boolean }[]) {
     for (const rule of this.#store.alertRules()) {
       const items = events.filter((e) => matchRule(rule, connection.id, e.item, e.acked)).map((e) => e.item);
-      if (items.length) this.queue(rule.channelIds, { about: "alerts", title: alertTitle(items), link: this.link("/alerts"), connectionId: connection.id, repository: connection.name, alerts: items }, "rule", rule.name);
+      if (items.length) this.queue(rule.channelIds, { about: "alerts", title: alertTitle(items), link: this.link(`/alerts?connection=${connection.id}`), connectionId: connection.id, repository: connection.name, alerts: items }, "rule", rule.name);
     }
   }
 
