@@ -1,0 +1,112 @@
+aaa bbb ccc ddd eee fff ggg hhh iii jjj 
+kkk lll mmm
+  second  line
+
+x           
+
+PL/SQL procedure successfully completed.
+
+z                                       
+
+PL/SQL procedure successfully completed.
+
+  aaa bbb ccc ddd eee fff ggg hhh iii jj
+j kkk lll mmm
+  second  line
+
+x         
+
+PL/SQL procedure successfully completed.
+
+                                        
+                                        
+                                        
+z                                       
+
+PL/SQL procedure successfully completed.
+
+a	b	  c d                              
+
+PL/SQL procedure successfully completed.
+
+  aaa bbb ccc ddd eee fff ggg hhh iii jj
+
+PL/SQL procedure successfully completed.
+
+
+PL/SQL procedure successfully completed.
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+PL/SQL procedure successfully completed.
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+PL/SQL procedure successfully completed.
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+y                                       
+
+PL/SQL procedure successfully completed.
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 
+y                                       
+
+PL/SQL procedure successfully completed.
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+xxxxxxxxxx  y                           
+
+PL/SQL procedure successfully completed.
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx     
+yyyy                                    
+
+PL/SQL procedure successfully completed.
+
+1
+2
+
+         1
+----------
+         1
+before err
+BEGIN dbms_output.put_line('before err'); raise_application_error(-20005,'e'); END;
+*
+ERROR at line 1:
+ORA-20005: e
+ORA-06512: at line 1
+
+
+DECLARE
+*
+ERROR at line 1:
+ORA-01476: divisor is equal to zero
+ORA-06512: at line 4
+
+
+ x := 1/0;
+ *
+ERROR at line 2:
+ORA-06550: line 2, column 2:
+PLS-00201: identifier 'X' must be
+declared
+ORA-06550: line 2, column 2:
+PL/SQL: Statement ignored
+ORA-06550: line 3, column 2:
+PLS-00201: identifier 'Y' must be
+declared
+ORA-06550: line 3, column 2:
+PL/SQL: Statement ignored
+
+
+CREATE_BOGUS foo
+*
+ERROR at line 1:
+ORA-00900: invalid SQL statement
+
+
+
+PL/SQL procedure successfully completed.
+

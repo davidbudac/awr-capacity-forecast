@@ -1,0 +1,811 @@
+[
+ {
+  "call": "execute",
+  "text": "ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY-MM-DD HH24:MI:SS'",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1/3 a, -0.5 b, 'q\"uo' c, 'a'||chr(10)||'b' d, NULL e, sysdate-sysdate f, date '2026-01-01' g, TO_CLOB('cl\"ob') h, 1e30 i, 12345678901234567890 j, 'x  ' k, 1.5d l, HEXTORAW('AB') n FROM dual CONNECT BY level<3",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 4
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "E",
+    "kind": "text",
+    "size": 0
+   },
+   {
+    "name": "F",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "G",
+    "kind": "date",
+    "size": 19
+   },
+   {
+    "name": "H",
+    "kind": "lob",
+    "size": 0
+   },
+   {
+    "name": "I",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "J",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "K",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "L",
+    "kind": "double",
+    "size": 0
+   },
+   {
+    "name": "N",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    ".3333333333333333333333333333333333333333",
+    "-.5",
+    "q\"uo",
+    "a\nb",
+    null,
+    "0",
+    "2026-01-01 00:00:00",
+    "cl\"ob",
+    "1000000000000000000000000000000",
+    "12345678901234567890",
+    "x  ",
+    "1.5",
+    "AB"
+   ],
+   [
+    ".3333333333333333333333333333333333333333",
+    "-.5",
+    "q\"uo",
+    "a\nb",
+    null,
+    "0",
+    "2026-01-01 00:00:00",
+    "cl\"ob",
+    "1000000000000000000000000000000",
+    "12345678901234567890",
+    "x  ",
+    "1.5",
+    "AB"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1/3 a FROM dual WHERE 1=0",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1/3 a FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    ".3333333333333333333333333333333333333333"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 2 \"Abc Def\" FROM dual",
+  "columns": [
+   {
+    "name": "Abc Def",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "2"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1/3 a, -0.5 b, 'q\"uo' c, 'a;b' d, NULL e FROM dual CONNECT BY level<3",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 4
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "E",
+    "kind": "text",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    ".3333333333333333333333333333333333333333",
+    "-.5",
+    "q\"uo",
+    "a;b",
+    null
+   ],
+   [
+    ".3333333333333333333333333333333333333333",
+    "-.5",
+    "q\"uo",
+    "a;b",
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT level a, 'x' b FROM dual CONNECT BY level<8",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "x"
+   ],
+   [
+    "2",
+    "x"
+   ],
+   [
+    "3",
+    "x"
+   ],
+   [
+    "4",
+    "x"
+   ],
+   [
+    "5",
+    "x"
+   ],
+   [
+    "6",
+    "x"
+   ],
+   [
+    "7",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT level a, 'x' b FROM dual CONNECT BY level<8",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "x"
+   ],
+   [
+    "2",
+    "x"
+   ],
+   [
+    "3",
+    "x"
+   ],
+   [
+    "4",
+    "x"
+   ],
+   [
+    "5",
+    "x"
+   ],
+   [
+    "6",
+    "x"
+   ],
+   [
+    "7",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1/3 a, 1/3 b, 123456789012 c, 1234567890123 d,1e10 e FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "E",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    ".3333333333333333333333333333333333333333",
+    ".3333333333333333333333333333333333333333",
+    "123456789012",
+    "1234567890123",
+    "10000000000"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT TO_CLOB(rpad('x',300,'x')) c FROM dual",
+  "columns": [
+   {
+    "name": "C",
+    "kind": "lob",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1/3 a FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    ".3333333333333333333333333333333333333333"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT TO_CLOB(NULL) c FROM dual",
+  "columns": [
+   {
+    "name": "C",
+    "kind": "lob",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT TO_CLOB('a') c, TO_CLOB('b') d, 1 e FROM dual",
+  "columns": [
+   {
+    "name": "C",
+    "kind": "lob",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "lob",
+    "size": 0
+   },
+   {
+    "name": "E",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "a",
+    "b",
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'x' x, NULL y, 'z  ' FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 0
+   },
+   {
+    "name": "'Z'",
+    "kind": "text",
+    "size": 3
+   }
+  ],
+  "rows": [
+   [
+    "x",
+    null,
+    "z  "
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'x' x, NULL y, 'z  ' FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 0
+   },
+   {
+    "name": "'Z'",
+    "kind": "text",
+    "size": 3
+   }
+  ],
+  "rows": [
+   [
+    "x",
+    null,
+    "z  "
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'x' x, NULL y, 'z  ' FROM dual WHERE 1=0",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 0
+   },
+   {
+    "name": "'Z'",
+    "kind": "text",
+    "size": 3
+   }
+  ],
+  "rows": [],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'x' x, NULL y, 'z  ' FROM dual WHERE 1=0",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 0
+   },
+   {
+    "name": "'Z'",
+    "kind": "text",
+    "size": 3
+   }
+  ],
+  "rows": [],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1/0 x FROM dual",
+  "error": {
+   "message": "ORA-01476: divisor is equal to zero",
+   "code": 1476,
+   "offset": 8,
+   "fetching": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT TO_CLOB('a') c, HEXTORAW('AB') d, 1 e, sysdate-sysdate f, NULL g FROM dual",
+  "columns": [
+   {
+    "name": "C",
+    "kind": "lob",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "E",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "F",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "G",
+    "kind": "text",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "a",
+    "AB",
+    "1",
+    "0",
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN raise_application_error(-20001,rpad('x',900,'0123456789')); END;\n",
+  "error": {
+   "message": "ORA-20001: x01234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678\nORA-06512: at line 1",
+   "code": 20001,
+   "offset": 0,
+   "fetching": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT CAST(NULL AS VARCHAR2(5)) t, CAST(NULL AS NUMBER) n, CAST(NULL AS DATE) d, 1 x, CAST(NULL AS NUMBER) y, NULL z FROM dual",
+  "columns": [
+   {
+    "name": "T",
+    "kind": "text",
+    "size": 5
+   },
+   {
+    "name": "N",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "date",
+    "size": 19
+   },
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Y",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Z",
+    "kind": "text",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    null,
+    null,
+    null,
+    "1",
+    null,
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT CAST(NULL AS VARCHAR2(5)) t, CAST(NULL AS NUMBER) n, CAST(NULL AS DATE) d, 1 x, CAST(NULL AS NUMBER) y, NULL z FROM dual",
+  "columns": [
+   {
+    "name": "T",
+    "kind": "text",
+    "size": 5
+   },
+   {
+    "name": "N",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "date",
+    "size": 19
+   },
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Y",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Z",
+    "kind": "text",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    null,
+    null,
+    null,
+    "1",
+    null,
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT CAST(NULL AS VARCHAR2(5)) t, CAST(NULL AS NUMBER) n, CAST(NULL AS DATE) d, 1 x, CAST(NULL AS NUMBER) y, NULL z FROM dual",
+  "columns": [
+   {
+    "name": "T",
+    "kind": "text",
+    "size": 5
+   },
+   {
+    "name": "N",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "date",
+    "size": 19
+   },
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Y",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Z",
+    "kind": "text",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    null,
+    null,
+    null,
+    "1",
+    null,
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ }
+]

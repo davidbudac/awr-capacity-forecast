@@ -1,0 +1,15 @@
+# docker compose -f app/compose.yml up -d --build, then read the setup code: docker compose -f app/compose.yml logs
+services:
+  control-center:
+    build: { context: .., dockerfile: app/Dockerfile }
+    image: awrcap-control-center
+    restart: unless-stopped
+    ports: ["${BIND_ADDR:-127.0.0.1}:${PORT:-7820}:7820"]
+    environment:
+      # The address people open, for links in messages: https://awr.example.com behind a TLS proxy
+      AWRCAP_PUBLIC_URL: ${AWRCAP_PUBLIC_URL:-}
+      # Encrypts stored passwords; empty: a key file in the data volume
+      AWRCAP_SECRET_KEY: ${AWRCAP_SECRET_KEY:-}
+    volumes: [data:/data]
+volumes:
+  data:

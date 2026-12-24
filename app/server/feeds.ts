@@ -1,0 +1,119 @@
+import { createHash } from "node:crypto";
+import type { ConnectionInfo } from "../shared/domain.ts";
+import type { Row, Session } from "./oracle/gateway.ts";
+import type { Services } from "./services.ts";
+
+// ---- Prometheus -----------------------------------------------------------
+
+type Labels = Record<string, string | number | null | undefined>;
+const label = (v: string | number) => String(v).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n");
+
+class Exposition {
+  readonly #families = new Map<string, { help: string; samples: string[] }>();
+  gauge(name: string, help: string, labels: Labels, value: unknown) {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) return;
+    let f = this.#families.get(name);
+    if (!f) this.#families.set(name, (f = { help, samples: [] }));
+    const pairs = Object.entries(labels).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `${k}="${label(v!)}"`);
+    f.samples.push(`awrcap_${name}{${pairs.join(",")}} ${Number(value)}`);
+  }
+  toString() {
+    return [...this.#families].map(([name, f]) => `# HELP awrcap_${name} ${f.help}\n# TYPE awrcap_${name} gauge\n${f.samples.join("\n")}\n`).join("");
+  }
+}
+
+const FITS = `SELECT c.target_name, f.db, f.kind, f.series, f.unit, f.value, f.limit_value, f.pct, f.days_to_full, f.days_to_full_lo, f.need_gib_90, f.quality
+              FROM capr_fit_s f JOIN capr_container_s c ON c.dbid = f.dbid AND c.con_dbid = f.con_dbid WHERE f.is_current = 1`;
+
+export async function metrics({ store, db, poller }: Services): Promise<string> {
+  const out = new Exposition();
+  await Promise.all(store.connections().filter((c) => c.hasPassword).map(async (c) => {
+    const repository = c.name;
+    const status = await poller.status(c.id, 60_000);
+    out.gauge("repository_up", "1 when the repository answers and the suite is installed", { repository }, Number(status.reachable && status.installed));
+    if (!status.installed) return;
+    await db.use(c.id, "metrics", async (s) => {
+      for (const r of await s.query(FITS)) {
+        const l = { repository, target: r.target_name, database: r.db, kind: r.kind, series: r.series };
+        out.gauge("series_value", "Newest value of a series, in its unit", { ...l, unit: r.unit }, r.value);
+        out.gauge("series_limit", "Limit of a series, in its unit", { ...l, unit: r.unit }, r.limit_value);
+        out.gauge("series_used_percent", "Newest value in percent of the limit", l, r.pct);
+        if (r.quality === "OK") {
+          out.gauge("series_days_to_full", "Days until the forecast reaches the limit; absent when it does not", l, r.days_to_full);
+          out.gauge("series_days_to_full_worst", "The same at the worst case of the forecast band", l, r.days_to_full_lo);
+        }
+      }
+      for (const r of await s.query("SELECT severity, kind, COUNT(*) AS n FROM capr_alerts_latest GROUP BY severity, kind")) out.gauge("alerts_open", "Open alerts that nobody acknowledged", { repository, severity: r.severity, kind: r.kind }, r.n);
+      for (const r of await s.query("SELECT target_name, dbid, age_hours, DECODE(enabled, 'Y', 1, 0) AS en FROM capr_targets")) {
+        out.gauge("target_snapshot_age_hours", "Age of the newest AWR snapshot of a target", { repository, target: r.target_name, dbid: r.dbid }, r.age_hours);
+        out.gauge("target_enabled", "1 when the target is collected", { repository, target: r.target_name, dbid: r.dbid }, r.en);
+      }
+      const run = await s.one("SELECT (SYSDATE - CAST(MAX(ended_at) AS DATE)) * 24 AS age, MAX(duration_sec) KEEP (DENSE_RANK LAST ORDER BY run_id) AS sec FROM capr_runs WHERE status = 'OK'");
+      out.gauge("refresh_age_hours", "Hours since the last good refresh", { repository }, run?.age);
+      out.gauge("refresh_duration_seconds", "How long the last good refresh took", { repository }, run?.sec);
+      for (const r of await s.query("SELECT status, purpose, COUNT(*) AS n FROM cap_ml_model GROUP BY status, purpose")) out.gauge("models", "Registered models by status and purpose", { repository, status: r.status, purpose: r.purpose }, r.n);
+    }).catch(() => out.gauge("repository_up", "1 when the repository answers and the suite is installed", { repository, part: "metrics" }, 0));
+  }));
+  return out.toString();
+}
+
+// ---- calendar -------------------------------------------------------------
+
+const icsText = (s: string) => s.replaceAll("\\", "\\\\").replaceAll(";", "\\;").replaceAll(",", "\\,").replaceAll("\n", "\\n");
+/** Lines longer than 75 octets continue on the next line after a blank. */
+function fold(line: string): string {
+  const out: string[] = [];
+  let cur = "";
+  for (const ch of line) {
+    if (Buffer.byteLength(cur + ch) > (out.length ? 74 : 75)) {
+      out.push(cur);
+      cur = "";
+    }
+    cur += ch;
+  }
+  return [...out, cur].join("\r\n ");
+}
+
+export interface FillDate {
+  uid: string;
+  day: string;
+  title: string;
+  text: string;
+}
+
+export function toFillDate(connection: ConnectionInfo, r: Row): FillDate {
+  const what = r.kind === "TBSPC" ? "is full" : r.kind === "CPU" ? "is saturated" : "reaches its limit";
+  const need = Number(r.need_gib_90) > 0 ? ` Add ${Math.ceil(Number(r.need_gib_90))} GiB to stay clear for 90 days.` : "";
+  return {
+    uid: createHash("sha256").update([connection.id, r.dbid, r.con_dbid, r.kind, r.series].join("|")).digest("hex").slice(0, 32),
+    day: String(r.full_day).slice(0, 10), title: `${r.series} ${what}`,
+    text: `${r.target_name}, ${r.con_name}. ${r.pct === null ? "" : `${Math.round(Number(r.pct))}% used now.`}${r.worst_day ? ` Worst case ${String(r.worst_day).slice(0, 10)}.` : ""}${need}`,
+  };
+}
+
+export async function fillDates(s: Session, connection: ConnectionInfo, days: number): Promise<FillDate[]> {
+  const rows = await s.query(
+    `SELECT c.target_name, c.con_name, f.dbid, f.con_dbid, f.kind, f.series, f.pct, f.need_gib_90, f.last_day + FLOOR(f.days_to_full) AS full_day,
+            CASE WHEN f.days_to_full_lo IS NOT NULL THEN f.last_day + FLOOR(f.days_to_full_lo) END AS worst_day
+     FROM capr_fit_s f JOIN capr_container_s c ON c.dbid = f.dbid AND c.con_dbid = f.con_dbid
+     WHERE f.quality = 'OK' AND f.is_current = 1 AND f.days_to_full <= :days ORDER BY f.days_to_full`, { days });
+  return rows.map((r) => toFillDate(connection, r));
+}
+
+export function calendar(events: readonly FillDate[], now: Date): string {
+  const stamp = `${now.toISOString().slice(0, 19).replace(/[-:]/g, "")}Z`;
+  const nextDay = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10).replaceAll("-", "");
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//AWR Capacity Forecast//Control Center//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:Capacity dates", "REFRESH-INTERVAL;VALUE=DURATION:PT6H", "X-PUBLISHED-TTL:PT6H"];
+  for (const e of events) {
+    lines.push("BEGIN:VEVENT", `UID:${e.uid}@awrcap`, `DTSTAMP:${stamp}`, `DTSTART;VALUE=DATE:${e.day.replaceAll("-", "")}`, `DTEND;VALUE=DATE:${nextDay(e.day)}`,
+      `SUMMARY:${icsText(e.title)}`, `DESCRIPTION:${icsText(e.text)}`, "TRANSP:TRANSPARENT", "END:VEVENT");
+  }
+  return `${[...lines, "END:VCALENDAR"].map(fold).join("\r\n")}\r\n`;
+}
+
+export async function fillCalendar({ store, db }: Services, connectionId: string | null, days: number): Promise<string> {
+  const wanted = store.connections().filter((c) => c.hasPassword && (connectionId === null || c.id === connectionId));
+  const lists = await Promise.all(wanted.map((c) => db.use(c.id, "calendar", (s) => fillDates(s, c, days)).catch(() => [])));
+  return calendar(lists.flat(), new Date());
+}
+

@@ -1,0 +1,16 @@
+*
+!app
+!ddl
+!elk/export_capacity.sql
+!ml
+!report
+!repository
+!target
+!*.sql
+!LICENSE
+app/node_modules
+app/dist
+app/release
+app/data
+app/test
+**/.env*

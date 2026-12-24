@@ -1,0 +1,323 @@
+old   1: SELECT '&v' x -- comment &v
+new   1: SELECT 'abc' x -- comment abc
+SELECT 'abc' x -- comment abc
+                             *
+ERROR at line 1:
+ORA-00923: FROM keyword not found where expected
+
+
+SP2-0042: unknown command "FROM dual" - rest of line ignored.
+old   1: SELECT '&v.x' x /* c; &v
+new   1: SELECT 'abcx' x /* c; abc
+SELECT 'abcx' x /* c; abc
+                *
+ERROR at line 1:
+ORA-01742: comment not terminated properly
+
+
+SP2-0042: unknown command "FROM foo" - rest of line ignored.
+old   1: SELECT '&v.x' x /* c; &v
+new   1: SELECT 'abcx' x /* c; abc
+SELECT 'abcx' x /* c; abc
+                *
+ERROR at line 1:
+ORA-01742: comment not terminated properly
+
+
+SP2-0734: unknown command beginning "*/ FROM du..." - rest of line ignored.
+
+         X
+----------
+         2
+
+
+         X
+----------
+         1
+
+
+         X
+----------
+         3
+
+SELECT 4 x FROM dual; -- trailing
+                    *
+ERROR at line 1:
+ORA-00933: SQL command not properly ended
+
+
+after dot
+
+         X
+----------
+         6
+
+
+         X
+----------
+         7
+
+abcdef abc xabc.y "abc"
+a  continued
+ends semi
+ends semi
+
+lead
+tab
+lower 'quote' "dq"
+ERROR:
+ORA-01756: quoted string not properly terminated
+
+
+SP2-0734: unknown command beginning "b' x FROM ..." - rest of line ignored.
+
+X
+------
+it's;
+
+
+X Y
+- -
+x y
+
+
+         X
+----------
+         8
+
+
+         X
+----------
+         1
+
+
+         X
+----------
+         9
+
+
+         X
+----------
+        10
+
+
+X
+----
+a;'b
+
+
+X
+---
+abc
+
+
+X
+--
+&v
+
+
+X
+-----------
+&v abc abcx
+
+
+X
+------
+abc ~v
+
+
+X
+--
+&v
+
+Enter value for b: 
+SP2-0546: User requested Interrupt or EOF detected.
+
+X
+--
+a&
+
+
+X
+----
+a&%b
+
+Enter value for _x: 
+SP2-0546: User requested Interrupt or EOF detected.
+SELECT 5   3 x FROM dual
+           *
+ERROR at line 1:
+ORA-00923: FROM keyword not found where expected
+
+
+
+5---------------          Y
+---------------- ----------
+               5          4
+
+SELECT 5 -- foo   , 4 y FROM dual
+                                *
+ERROR at line 1:
+ORA-00923: FROM keyword not found where expected
+
+
+2
+x
+
+PL/SQL procedure successfully completed.
+
+a b
+a  b
+a- PROMPT c
+x
+
+PL/SQL procedure successfully completed.
+
+
+ f-o
+----
+   1
+
+BEGIN dbms_output.put_line('a;b');; END;
+
+                                  *
+ERROR at line 1:
+ORA-06550: line 1, column 35:
+PLS-00103: Encountered the symbol ";" when expecting one of the following:
+( begin case declare end exception exit for goto if loop mod
+null pragma raise return select update while with
+<an identifier> <a double-quoted delimited-identifier>
+<a bind variable> << continue close current delete fetch lock
+insert open rollback savepoint set sql execute commit forall
+merge pipe purge json_exists json_value json_query
+json_object json_array
+The symbol "exit" was substituted for ";" to contin
+
+
+a
+
+PL/SQL procedure successfully completed.
+
+
+PL/SQL procedure successfully completed.
+
+SP2-0552: Bind variable "NOB" not declared.
+SP2-0552: Bind variable "NOB" not declared.
+SP2-0226: Invalid line number
+SP2-0226: Invalid line number
+SP2-0042: unknown command "foo_bar(x)" - rest of line ignored.
+SP2-0734: unknown command beginning "indented f..." - rest of line ignored.
+SP2-0046: COLUMN 'b' not defined
+
+         A B
+---------- -----------------------------
+         1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+
+         A B
+---------- ----------------------------
+         1 xxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+
+B                                     A
+---------------------------- ----------
+xxxxxxxxxxxxxxxxxxxxxxxxxxxx          1
+
+
+B                                      A
+----------------------------- ----------
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxx          1
+
+
+B
+------------------------------
+         A
+----------
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+         1
+
+
+
+         A
+----------
+B                                      C
+-------------------------------------- -
+D
+-
+         1
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx z
+w
+
+
+
+B                                      C
+-------------------------------------- -
+D
+-
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx z
+w
+
+
+
+B
+----------------------------------------
+C D
+- -
+xxyz axyz axyz axyz axyz axyz axyz axyz
+axyz axyz axyz axyz axyz axyz axyz axyz
+axyz axyz axyz axyz axyz axyz axyz axyz
+axyz axyz axyz axyz axyz axyz axyz axyz
+axyz axyz axyz axyz axyz axyz axyz axyz
+z w
+
+
+
+         A
+----------
+         1
+
+x
+
+         F
+----------
+         1
+
+
+         A
+----------
+         1
+
+
+         A
+----------
+         1
+
+
+         A
+----------
+         1
+
+
+PL/SQL procedure successfully completed.
+
+
+         A          B
+---------- ----------
+         1          2
+
+; foo
+*
+ERROR at line 3:
+ORA-00933: SQL command not properly
+ended
+
+
+nested [a] [b c] [-]
+
+         Q
+----------
+         1
+
+SP2-0042: unknown command "d" - rest of line ignored.
+[a] [b c] [-]
+SP2-0310: unable to open file "nofile.sql"

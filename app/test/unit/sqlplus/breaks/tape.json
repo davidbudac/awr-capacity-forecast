@@ -1,0 +1,1106 @@
+[
+ {
+  "call": "execute",
+  "text": "WITH t AS (SELECT 'x'||TRUNC(level/7) a, 'y'||TRUNC(level/3) b, level n FROM dual CONNECT BY level<=20)\nSELECT a, b, n FROM t",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "N",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "x0",
+    "y0",
+    "1"
+   ],
+   [
+    "x0",
+    "y0",
+    "2"
+   ],
+   [
+    "x0",
+    "y1",
+    "3"
+   ],
+   [
+    "x0",
+    "y1",
+    "4"
+   ],
+   [
+    "x0",
+    "y1",
+    "5"
+   ],
+   [
+    "x0",
+    "y2",
+    "6"
+   ],
+   [
+    "x1",
+    "y2",
+    "7"
+   ],
+   [
+    "x1",
+    "y2",
+    "8"
+   ],
+   [
+    "x1",
+    "y3",
+    "9"
+   ],
+   [
+    "x1",
+    "y3",
+    "10"
+   ],
+   [
+    "x1",
+    "y3",
+    "11"
+   ],
+   [
+    "x1",
+    "y4",
+    "12"
+   ],
+   [
+    "x1",
+    "y4",
+    "13"
+   ],
+   [
+    "x2",
+    "y4",
+    "14"
+   ],
+   [
+    "x2",
+    "y5",
+    "15"
+   ],
+   [
+    "x2",
+    "y5",
+    "16"
+   ],
+   [
+    "x2",
+    "y5",
+    "17"
+   ],
+   [
+    "x2",
+    "y6",
+    "18"
+   ],
+   [
+    "x2",
+    "y6",
+    "19"
+   ],
+   [
+    "x2",
+    "y6",
+    "20"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "WITH t AS (SELECT 'x'||TRUNC(level/7) a, 'y'||TRUNC(level/3) b, level n FROM dual CONNECT BY level<=20)\nSELECT a, b, n FROM t",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "N",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "x0",
+    "y0",
+    "1"
+   ],
+   [
+    "x0",
+    "y0",
+    "2"
+   ],
+   [
+    "x0",
+    "y1",
+    "3"
+   ],
+   [
+    "x0",
+    "y1",
+    "4"
+   ],
+   [
+    "x0",
+    "y1",
+    "5"
+   ],
+   [
+    "x0",
+    "y2",
+    "6"
+   ],
+   [
+    "x1",
+    "y2",
+    "7"
+   ],
+   [
+    "x1",
+    "y2",
+    "8"
+   ],
+   [
+    "x1",
+    "y3",
+    "9"
+   ],
+   [
+    "x1",
+    "y3",
+    "10"
+   ],
+   [
+    "x1",
+    "y3",
+    "11"
+   ],
+   [
+    "x1",
+    "y4",
+    "12"
+   ],
+   [
+    "x1",
+    "y4",
+    "13"
+   ],
+   [
+    "x2",
+    "y4",
+    "14"
+   ],
+   [
+    "x2",
+    "y5",
+    "15"
+   ],
+   [
+    "x2",
+    "y5",
+    "16"
+   ],
+   [
+    "x2",
+    "y5",
+    "17"
+   ],
+   [
+    "x2",
+    "y6",
+    "18"
+   ],
+   [
+    "x2",
+    "y6",
+    "19"
+   ],
+   [
+    "x2",
+    "y6",
+    "20"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "WITH t AS (SELECT 'x'||TRUNC(level/7) a, 'y'||TRUNC(level/3) b, level n FROM dual CONNECT BY level<=20)\nSELECT a, b, n FROM t",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "N",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "x0",
+    "y0",
+    "1"
+   ],
+   [
+    "x0",
+    "y0",
+    "2"
+   ],
+   [
+    "x0",
+    "y1",
+    "3"
+   ],
+   [
+    "x0",
+    "y1",
+    "4"
+   ],
+   [
+    "x0",
+    "y1",
+    "5"
+   ],
+   [
+    "x0",
+    "y2",
+    "6"
+   ],
+   [
+    "x1",
+    "y2",
+    "7"
+   ],
+   [
+    "x1",
+    "y2",
+    "8"
+   ],
+   [
+    "x1",
+    "y3",
+    "9"
+   ],
+   [
+    "x1",
+    "y3",
+    "10"
+   ],
+   [
+    "x1",
+    "y3",
+    "11"
+   ],
+   [
+    "x1",
+    "y4",
+    "12"
+   ],
+   [
+    "x1",
+    "y4",
+    "13"
+   ],
+   [
+    "x2",
+    "y4",
+    "14"
+   ],
+   [
+    "x2",
+    "y5",
+    "15"
+   ],
+   [
+    "x2",
+    "y5",
+    "16"
+   ],
+   [
+    "x2",
+    "y5",
+    "17"
+   ],
+   [
+    "x2",
+    "y6",
+    "18"
+   ],
+   [
+    "x2",
+    "y6",
+    "19"
+   ],
+   [
+    "x2",
+    "y6",
+    "20"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "WITH t AS (SELECT 'x'||TRUNC(level/7) a, 'y'||TRUNC(level/3) b, level n FROM dual CONNECT BY level<=20)\nSELECT a, b, n FROM t",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "N",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "x0",
+    "y0",
+    "1"
+   ],
+   [
+    "x0",
+    "y0",
+    "2"
+   ],
+   [
+    "x0",
+    "y1",
+    "3"
+   ],
+   [
+    "x0",
+    "y1",
+    "4"
+   ],
+   [
+    "x0",
+    "y1",
+    "5"
+   ],
+   [
+    "x0",
+    "y2",
+    "6"
+   ],
+   [
+    "x1",
+    "y2",
+    "7"
+   ],
+   [
+    "x1",
+    "y2",
+    "8"
+   ],
+   [
+    "x1",
+    "y3",
+    "9"
+   ],
+   [
+    "x1",
+    "y3",
+    "10"
+   ],
+   [
+    "x1",
+    "y3",
+    "11"
+   ],
+   [
+    "x1",
+    "y4",
+    "12"
+   ],
+   [
+    "x1",
+    "y4",
+    "13"
+   ],
+   [
+    "x2",
+    "y4",
+    "14"
+   ],
+   [
+    "x2",
+    "y5",
+    "15"
+   ],
+   [
+    "x2",
+    "y5",
+    "16"
+   ],
+   [
+    "x2",
+    "y5",
+    "17"
+   ],
+   [
+    "x2",
+    "y6",
+    "18"
+   ],
+   [
+    "x2",
+    "y6",
+    "19"
+   ],
+   [
+    "x2",
+    "y6",
+    "20"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "WITH t AS (SELECT 'x'||TRUNC(level/7) a, 'y'||TRUNC(level/3) b, level n FROM dual CONNECT BY level<=20)\nSELECT a, b, n FROM t",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "N",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "x0",
+    "y0",
+    "1"
+   ],
+   [
+    "x0",
+    "y0",
+    "2"
+   ],
+   [
+    "x0",
+    "y1",
+    "3"
+   ],
+   [
+    "x0",
+    "y1",
+    "4"
+   ],
+   [
+    "x0",
+    "y1",
+    "5"
+   ],
+   [
+    "x0",
+    "y2",
+    "6"
+   ],
+   [
+    "x1",
+    "y2",
+    "7"
+   ],
+   [
+    "x1",
+    "y2",
+    "8"
+   ],
+   [
+    "x1",
+    "y3",
+    "9"
+   ],
+   [
+    "x1",
+    "y3",
+    "10"
+   ],
+   [
+    "x1",
+    "y3",
+    "11"
+   ],
+   [
+    "x1",
+    "y4",
+    "12"
+   ],
+   [
+    "x1",
+    "y4",
+    "13"
+   ],
+   [
+    "x2",
+    "y4",
+    "14"
+   ],
+   [
+    "x2",
+    "y5",
+    "15"
+   ],
+   [
+    "x2",
+    "y5",
+    "16"
+   ],
+   [
+    "x2",
+    "y5",
+    "17"
+   ],
+   [
+    "x2",
+    "y6",
+    "18"
+   ],
+   [
+    "x2",
+    "y6",
+    "19"
+   ],
+   [
+    "x2",
+    "y6",
+    "20"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "WITH t AS (SELECT 'x'||TRUNC(level/7) a, 'y'||TRUNC(level/3) b, level n FROM dual CONNECT BY level<=20)\nSELECT a, b, n FROM t",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 41
+   },
+   {
+    "name": "N",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "x0",
+    "y0",
+    "1"
+   ],
+   [
+    "x0",
+    "y0",
+    "2"
+   ],
+   [
+    "x0",
+    "y1",
+    "3"
+   ],
+   [
+    "x0",
+    "y1",
+    "4"
+   ],
+   [
+    "x0",
+    "y1",
+    "5"
+   ],
+   [
+    "x0",
+    "y2",
+    "6"
+   ],
+   [
+    "x1",
+    "y2",
+    "7"
+   ],
+   [
+    "x1",
+    "y2",
+    "8"
+   ],
+   [
+    "x1",
+    "y3",
+    "9"
+   ],
+   [
+    "x1",
+    "y3",
+    "10"
+   ],
+   [
+    "x1",
+    "y3",
+    "11"
+   ],
+   [
+    "x1",
+    "y4",
+    "12"
+   ],
+   [
+    "x1",
+    "y4",
+    "13"
+   ],
+   [
+    "x2",
+    "y4",
+    "14"
+   ],
+   [
+    "x2",
+    "y5",
+    "15"
+   ],
+   [
+    "x2",
+    "y5",
+    "16"
+   ],
+   [
+    "x2",
+    "y5",
+    "17"
+   ],
+   [
+    "x2",
+    "y6",
+    "18"
+   ],
+   [
+    "x2",
+    "y6",
+    "19"
+   ],
+   [
+    "x2",
+    "y6",
+    "20"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 q, NULL a FROM dual CONNECT BY level<3",
+  "columns": [
+   {
+    "name": "Q",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    null
+   ],
+   [
+    "1",
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT a, b FROM (SELECT NULL a, 'z' b FROM dual CONNECT BY level<3 UNION ALL SELECT 'x','y' FROM dual)",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    null,
+    "z"
+   ],
+   [
+    null,
+    "z"
+   ],
+   [
+    "x",
+    "y"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT TRUNC(level/3) a, TRUNC(level/2) b, level c FROM dual CONNECT BY level < 8",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "0",
+    "0",
+    "1"
+   ],
+   [
+    "0",
+    "1",
+    "2"
+   ],
+   [
+    "1",
+    "1",
+    "3"
+   ],
+   [
+    "1",
+    "2",
+    "4"
+   ],
+   [
+    "1",
+    "2",
+    "5"
+   ],
+   [
+    "2",
+    "3",
+    "6"
+   ],
+   [
+    "2",
+    "3",
+    "7"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT TRUNC(level/3) a, level c, 'abcdefghi' d FROM dual CONNECT BY level < 8",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 9
+   }
+  ],
+  "rows": [
+   [
+    "0",
+    "1",
+    "abcdefghi"
+   ],
+   [
+    "0",
+    "2",
+    "abcdefghi"
+   ],
+   [
+    "1",
+    "3",
+    "abcdefghi"
+   ],
+   [
+    "1",
+    "4",
+    "abcdefghi"
+   ],
+   [
+    "1",
+    "5",
+    "abcdefghi"
+   ],
+   [
+    "2",
+    "6",
+    "abcdefghi"
+   ],
+   [
+    "2",
+    "7",
+    "abcdefghi"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT level c FROM dual CONNECT BY level < 8",
+  "columns": [
+   {
+    "name": "C",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ],
+   [
+    "2"
+   ],
+   [
+    "3"
+   ],
+   [
+    "4"
+   ],
+   [
+    "5"
+   ],
+   [
+    "6"
+   ],
+   [
+    "7"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT level c FROM dual CONNECT BY level < 8",
+  "columns": [
+   {
+    "name": "C",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ],
+   [
+    "2"
+   ],
+   [
+    "3"
+   ],
+   [
+    "4"
+   ],
+   [
+    "5"
+   ],
+   [
+    "6"
+   ],
+   [
+    "7"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT level c FROM dual CONNECT BY level < 8",
+  "columns": [
+   {
+    "name": "C",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ],
+   [
+    "2"
+   ],
+   [
+    "3"
+   ],
+   [
+    "4"
+   ],
+   [
+    "5"
+   ],
+   [
+    "6"
+   ],
+   [
+    "7"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT level c FROM dual CONNECT BY level < 4",
+  "columns": [
+   {
+    "name": "C",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ],
+   [
+    "2"
+   ],
+   [
+    "3"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ }
+]

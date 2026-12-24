@@ -5,6 +5,10 @@
 # SKIP), no syntax past Oracle 19c, and the lints' own planted-file test.
 # No secrets and no Oracle. The fixture harness stays a local lever
 # (test/dbmint_harness.sh), which runs the same script first.
+# A second job checks the control center (app/): types, unit tests, the build
+# and the built app in the runner's Chrome, all without a database. Byte
+# parity of its SQL*Plus engine stays a local lever too
+# (app/dev/sqlplus_parity.sh); here the recorded answers are replayed.
 name: check
 
 on:
@@ -30,3 +34,27 @@ jobs:
           node-version: '24'
       - name: Offline checks
         run: test/check.sh
+
+  control-center:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Install
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Types and unit tests
+        run: npm run check
+      - name: Build
+        run: npm run build
+      - name: The built app in Chrome
+        run: npm run test:ui

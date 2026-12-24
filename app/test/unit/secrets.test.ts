@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { hashPassword, SecretBox, verifyPassword } from "../../server/secrets.ts";
+import { serverEvents } from "../../electron/watch.ts";
+import { calendar } from "../../server/feeds.ts";
+import { Database } from "../../server/store/db.ts";
+import { tempDir } from "../support/server.ts";
+
+test("a sealed value opens with its key only", (t) => {
+  const dir = tempDir(t);
+  const box = SecretBox.open(dir, null);
+  const sealed = box.seal("pä$$word");
+  assert.ok(!sealed.includes("pä$$word"));
+  assert.notEqual(box.seal("pä$$word"), sealed);
+  assert.equal(SecretBox.open(dir, null).open(sealed), "pä$$word");
+  assert.throws(() => SecretBox.open(dir, "another key").open(sealed), /enter it again/);
+  assert.equal(statSync(join(dir, "secret.key")).mode & 0o777, 0o600);
+  assert.equal(Buffer.from(readFileSync(join(dir, "secret.key"), "utf8"), "base64").length, 32);
+});
+test("passwords are verified against their hash", async () => {
+  const stored = await hashPassword("a password");
+  assert.equal(await verifyPassword("a password", stored), true);
+  assert.equal(await verifyPassword("A password", stored), false);
+  assert.equal(await verifyPassword("none", "none"), false);
+});
+
+test("the shell reads an event stream cut anywhere", async () => {
+  const bytes = new TextEncoder().encode('data: {"type":"hello"}\n\n: still here\n\ndata: {"type":"changed","connectionId":"ü","topics":["run"]}\n\n');
+  for (const size of [1, 7, 1000]) {
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < bytes.length; i += size) c.enqueue(bytes.slice(i, i + size));
+        c.close();
+      },
+    });
+    const got = [];
+    for await (const e of serverEvents(stream)) got.push(e);
+    assert.deepEqual(got, [{ type: "hello" }, { type: "changed", connectionId: "ü", topics: ["run"] }], `${size} bytes at a time`);
+  }
+});
+
+test("a calendar escapes text, folds long lines and gives whole days", () => {
+  const ics = calendar([{ uid: "u1", day: "2026-12-31", title: "AUDIT_TRAIL is full", text: `ECOMPRD, SHOP_PDB; ${"ä".repeat(60)}` }], new Date("2026-12-24T10:00:00Z"));
+  const lines = ics.split("\r\n");
+  assert.ok(lines.every((l) => Buffer.byteLength(l) <= 75));
+  const whole = ics.replaceAll("\r\n ", "");
+  assert.ok(whole.includes("DTSTART;VALUE=DATE:20261231\r\nDTEND;VALUE=DATE:20270101"));
+  assert.ok(whole.includes("ECOMPRD\\, SHOP_PDB\\; ää"));
+});
+
+test("the store and its journals are readable by their owner only", async (t) => {
+  const dir = tempDir(t);
+  const db = new Database(dir);
+  db.run("INSERT INTO settings VALUES ('a', 'b')");
+  for (const f of readdirSync(dir)) assert.equal(statSync(join(dir, f)).mode & 0o777, 0o600, f);
+  db.close();
+});

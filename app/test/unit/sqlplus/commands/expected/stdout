@@ -1,0 +1,170 @@
+DEFINE Q3	       = "abc" (CHAR)
+DEFINE TOP_N	       = "10" (CHAR)
+DEFINE Q	       = "a b" (CHAR)
+DEFINE Q2	       = "x'y" (CHAR)
+[10] [a b] [x'yz]
+A
+
+
+
+
+B
+
+
+
+C
+
+
+
+
+
+D
+DEFINE V               =          1 (NUMBER)
+
+
+
+DEFINE V               = "2020-01-01" (CHAR)
+
+
+
+DEFINE V               = "" (CHAR)
+
+
+
+DEFINE V               = "a  " (CHAR)
+
+
+
+DEFINE V               =        1.5 (NUMBER)
+
+
+
+DEFINE V               = 1.2346E+13 (NUMBER)
+
+
+
+DEFINE V               = "l
+m" (CHAR)
+
+
+
+DEFINE V               = "abcdef" (CHAR)
+
+
+
+DEFINE V               =          5 (NUMBER)
+DEFINE V               =          5 (NUMBER)
+DEFINE VY              = "" (CHAR)
+
+         Y
+----------
+         5
+DEFINE OY              =          5 (NUMBER)
+
+         N
+----------
+         7
+
+E
+
+         7
+
+         7
+
+         7
+
+         7
+F
+G
+
+H
+         7
+
+1 row selected.
+
+
+no rows selected
+
+I
+
+
+
+
+1 row selected.
+
+J
+
+         Y
+----------
+         2
+
+1 row selected.
+
+SP2-0135: symbol nope is UNDEFINED
+SP2-0246: Illegal FORMAT string "Z9"
+SP2-0158: unknown COLUMN option "BOGUS"
+SP2-0268: linesize option not a valid number
+SP2-0267: linesize option 0 out of range (1 through 32767)
+SP2-0267: linesize option 99999 out of range (1 through 32767)
+SP2-0267: pagesize option -1 out of range (0 through 50000)
+SP2-0267: numwidth option 200 out of range (2 through 128)
+string "abc" is too long. maximum size is 1 character.
+SP2-0265: termout must be set ON or OFF
+SP2-0158: unknown SET option "FOO"
+Usage: SET FEEDBACK {n | ON | OFF | ONLY} [SQL_ID]
+SP2-0267: long option 0 out of range (1 through 2000000000)
+SP2-0265: serveroutput must be set ON or OFF
+SP2-0734: unknown command beginning "WHENEVER F..." - rest of line ignored.
+Usage: WHENEVER SQLERROR
+     { CONTINUE  [ COMMIT | ROLLBACK | NONE ]
+     | EXIT  [ SUCCESS | FAILURE | WARNING | n | <variable> | :<bindvariable> ] 
+             [ COMMIT | ROLLBACK ] }
+SP2-0158: unknown CLEAR option "FOO"
+Usage: EXEC[UTE] statement
+SP2-0017: missing column name after on keyword
+not spooling currently
+
+         N
+----------
+         7
+
+SP2-0317: expected symbol name is missing
+&
+SP2-0137: DEFINE requires a value following equal sign
+DEFINE A               = "1" (CHAR)
+DEFINE B               = "x" (CHAR)
+DEFINE C               = "" (CHAR)
+DEFINE D               = "it's" (CHAR)
+SP2-0135: symbol e is UNDEFINED
+DEFINE F               = "a "b" c" (CHAR)
+
+PL/SQL procedure successfully completed.
+
+
+         N
+----------
+         7
+
+
+PL/SQL procedure successfully completed.
+
+
+         N
+----------
+         7
+
+
+S
+--------------------------------------------------------------------------------
+hello
+
+
+S
+--------------------------------------------------------------------------------
+hello
+
+SP2-0552: Bind variable "ZZ" not declared.
+string beginning ""123456789..." is too long. maximum size is 48 characters.
+string "'=='" is too long. maximum size is 1 character.
+string beginning "abcdefghij..." is too long. maximum size is 1 character.
+string beginning "1234567890..." is too long. maximum size is 50 characters.

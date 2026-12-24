@@ -1,0 +1,498 @@
+[
+ {
+  "call": "execute",
+  "text": "SELECT 1 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 x FROM dual CONNECT BY level<4",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ],
+   [
+    "1"
+   ],
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "ALTER SESSION SET NLS_DATE_FORMAT='YYYY-MM-DD'",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT date '2020-01-01' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "date",
+    "size": 10
+   }
+  ],
+  "rows": [
+   [
+    "2020-01-01"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT NULL x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a  ' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 3
+   }
+  ],
+  "rows": [
+   [
+    "a  "
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1.5 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1.5"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 12345678901234 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "12345678901234"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'l'||chr(10)||'m' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 3
+   }
+  ],
+  "rows": [
+   [
+    "l\nm"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abcdef' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 6
+   }
+  ],
+  "rows": [
+   [
+    "abcdef"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 5 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "5"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 5 x FROM dual WHERE 1=0",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 5 y FROM dual WHERE 1=0",
+  "columns": [
+   {
+    "name": "Y",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 5 y FROM dual",
+  "columns": [
+   {
+    "name": "Y",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "5"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN :n := 7; END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  },
+  "binds": {
+   "N": "7"
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 7 z FROM dual",
+  "columns": [
+   {
+    "name": "Z",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "7"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 7 z FROM dual",
+  "columns": [
+   {
+    "name": "Z",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "7"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 7 z FROM dual",
+  "columns": [
+   {
+    "name": "Z",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "7"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT foo FROM dual",
+  "error": {
+   "message": "ORA-00904: \"FOO\": invalid identifier",
+   "code": 904,
+   "offset": 7,
+   "fetching": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 7 z FROM dual",
+  "columns": [
+   {
+    "name": "Z",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "7"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 7 z FROM dual WHERE 1=0",
+  "columns": [
+   {
+    "name": "Z",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 x, 2 y FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Y",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "2"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN :n := 7; END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  },
+  "binds": {
+   "N": "7"
+  }
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN :s := 'hello'; END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  },
+  "binds": {
+   "S": "hello"
+  }
+ }
+]

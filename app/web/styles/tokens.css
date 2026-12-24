@@ -1,0 +1,64 @@
+@layer reset, base, ui, pages;
+
+:root {
+  color-scheme: light dark;
+
+  /* The suite's own report palette. Blue is where you can go, ink is what was measured,
+     amber is the caution zone (90 days), red the end of the runway (30 days). */
+  --bg: light-dark(#f6f7f9, #0a0d13);
+  --chrome: light-dark(#eef0f4, #0d1119);
+  --surface: light-dark(#ffffff, #10141c);
+  --surface-2: light-dark(#f3f5f8, #171c27);
+  --surface-3: light-dark(#e8ebf1, #1f2634);
+  --line: light-dark(#dfe3ea, #232a37);
+  --line-strong: light-dark(#c6ccd8, #354052);
+
+  --ink: light-dark(#16243b, #e4e9f1);
+  --ink-2: light-dark(#41506a, #a9b3c3);
+  --ink-3: light-dark(#647186, #8a95a7);
+
+  --accent: light-dark(#2f5fb3, #7aa2f7);
+  --accent-ink: light-dark(#ffffff, #0a1224);
+  --accent-soft: light-dark(#e6edf8, #18233a);
+
+  --crit: light-dark(#c4262e, #ef6461);
+  --crit-ink: light-dark(#a81f27, #f58c88);
+  --crit-soft: light-dark(#fbeaea, #2b1619);
+  --warn: light-dark(#d08a1d, #e0a23a);
+  --warn-ink: light-dark(#8a5200, #e9b765);
+  --warn-soft: light-dark(#fbf2e1, #2a2012);
+  --ok: light-dark(#2f7d57, #5fb489);
+  --ok-soft: light-dark(#e5f3ec, #12241c);
+
+  /* A second method beside the regression; components of a whole. */
+  --model: light-dark(#a0438f, #d583c4);
+  --cat-1: light-dark(#2f5fb3, #5b86d6);
+  --cat-2: light-dark(#c77a12, #c98a2c);
+  --cat-3: light-dark(#159a7c, #2fae92);
+  --cat-4: light-dark(#983a88, #a8559a);
+  --cat-5: light-dark(#a3acbb, #4d5668);
+
+  --font: "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  --radius: 8px;
+  --radius-s: 6px;
+  --radius-l: 12px;
+  --shadow: 0 1px 2px light-dark(rgb(22 36 59 / 0.06), transparent);
+  --float: 0 12px 32px -8px light-dark(rgb(22 36 59 / 0.24), rgb(0 0 0 / 0.75)), 0 0 0 1px var(--line);
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --fast: 120ms;
+  --slow: 240ms;
+
+  --sidebar: 236px;
+  --gutter: 32px;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+@media (width < 1000px) { :root { --gutter: 20px; } }
+@media (width < 640px) { :root { --gutter: 16px; } }
+:root {
+  --zone-end: light-dark(rgb(196 38 46 / 0.09), rgb(239 100 97 / 0.13));
+  --zone-caution: light-dark(rgb(208 138 29 / 0.09), rgb(224 162 58 / 0.09));
+}

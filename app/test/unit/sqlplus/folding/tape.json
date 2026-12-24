@@ -1,0 +1,476 @@
+[
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual CONNECT BY LEVEL <= 2",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ],
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual CONNECT BY LEVEL <= 2",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ],
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual CONNECT BY LEVEL <= 2",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ],
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual CONNECT BY LEVEL <= 2",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ],
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual CONNECT BY LEVEL <= 2",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ],
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, RPAD('b', 80, ' word') b, 'c1' c FROM dual CONNECT BY LEVEL <= 2",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 80
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b word word word word word word word word word word word word word word word wor",
+    "c1"
+   ],
+   [
+    "a1",
+    "b word word word word word word word word word word word word word word word wor",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual CONNECT BY LEVEL <= 2",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ],
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual CONNECT BY LEVEL <= 2",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ],
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual CONNECT BY LEVEL <= 2",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ],
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a1' a, 'b1' b, 'c1' c FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 2
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a1",
+    "b1",
+    "c1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ }
+]
