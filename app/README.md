@@ -127,5 +127,7 @@ npm run check:live -- http://127.0.0.1:7820 <API token>   # every read against i
 
 `npm run test:ui` needs `npm run build` first. None of the tests has an Oracle, so
 run `check:live` after a change to any SQL of the server. A viewer token is enough.
+With a connection's name and `--writes` it also changes knobs, overrides, jobs,
+acknowledgements and targets there and puts each back.
 `dev/demo_fleet.sql` fills a throwaway schema with four designed databases; the
 screenshots show it.
