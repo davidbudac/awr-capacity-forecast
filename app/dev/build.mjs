@@ -1,7 +1,7 @@
 // Builds dist/: the web app, the server and the desktop shell as single files, and the suite's SQL beside them.
 // Nothing in dist/ needs node_modules.
 import { build } from "esbuild";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { build as vite } from "vite";
 
@@ -31,7 +31,7 @@ cpSync(join(app, "electron", "assets"), join(dist, "electron", "assets"), { recu
 for (const entry of SUITE) {
   if (!existsSync(join(suite, entry))) throw new Error(`${entry} is missing from ${suite}`);
   mkdirSync(join(dist, "suite", entry, ".."), { recursive: true });
-  cpSync(join(suite, entry), join(dist, "suite", entry), { recursive: true, filter: (from) => !/\.(py|css|js|sh)$/.test(from) });
+  cpSync(join(suite, entry), join(dist, "suite", entry), { recursive: true, filter: (from) => statSync(from).isDirectory() ? !from.endsWith("__pycache__") : /\.(sql|pks|pkb)$|LICENSE$/.test(from) });
 }
 const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((f) => f.isFile());
 console.log(`${relative(process.cwd(), dist) || dist}: version ${version}, ${files.length} files`);
