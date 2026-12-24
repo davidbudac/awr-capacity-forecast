@@ -81,7 +81,7 @@
 
   .days { display: flex; gap: 6px; & button { inline-size: 38px; block-size: 34px; border-radius: var(--radius-s); border: 1px solid var(--line-strong); text-align: center; font-weight: 500; font-size: 13px; color: var(--ink-2); &[aria-pressed="true"] { background: var(--accent); border-color: transparent; color: var(--accent-ink); } } }
 
-  .jobs .job { display: flex; align-items: center; gap: 20px 28px; flex-wrap: wrap; padding: 18px 20px; & + .job { border-block-start: 1px solid var(--line); } & > .grow { min-inline-size: 240px; } & .cell { display: grid; min-inline-size: 170px; } }
+  .jobs .job { display: flex; align-items: center; gap: 20px 28px; flex-wrap: wrap; padding: 18px 20px; & + .job { border-block-start: 1px solid var(--line); } & > .grow { min-inline-size: 240px; } & .cell { display: grid; min-inline-size: 170px; } & .btn:last-child { min-inline-size: 96px; justify-content: center; } }
   .took { block-size: 6px; & i { display: block; block-size: 100%; border-radius: 3px; background: var(--ink-3); opacity: 0.55; &.bad { background: var(--crit); opacity: 1; } } }
   .disclose { color: var(--ink-3); & svg { transition: rotate var(--fast); } &[aria-expanded="true"] svg { rotate: 90deg; } }
   .table td.output { padding: 0 20px 16px; }
