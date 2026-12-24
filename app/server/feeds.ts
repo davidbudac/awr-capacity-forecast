@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ConnectionInfo } from "../shared/domain.ts";
 import type { Row, Session } from "./oracle/gateway.ts";
+import { jobRuns, listJobs } from "./oracle/repository.ts";
 import { AppError } from "./errors.ts";
 import type { Services } from "./services.ts";
 
@@ -26,6 +27,10 @@ class Exposition {
 const FITS = `SELECT c.target_name, f.db, f.kind, f.series, f.unit, f.value, f.limit_value, f.pct, f.days_to_full, f.days_to_full_lo, f.need_gib_90, f.quality
               FROM capr_fit_s f JOIN capr_container_s c ON c.dbid = f.dbid AND c.con_dbid = f.con_dbid WHERE f.is_current = 1`;
 
+/** Disks whose day is forecast: at least one of the growing tablespaces has a good fit, as on the Runway page. */
+const DISKS = `SELECT c.target_name, c.con_name, d.dbid, d.con_dbid, d.disk_name, d.disk_free_gb, d.disk_dtf, d.disk_dtf_worst, d.newest_day, d.n_growing
+               FROM capr_disk_s d JOIN capr_container_s c ON c.dbid = d.dbid AND c.con_dbid = d.con_dbid WHERE d.n_growing_ok > 0`;
+
 export async function metrics({ store, db, poller }: Services): Promise<string> {
   const out = new Exposition();
   await Promise.all(store.connections().filter((c) => c.hasPassword).map(async (c) => {
@@ -42,6 +47,17 @@ export async function metrics({ store, db, poller }: Services): Promise<string> 
           out.gauge("series_days_to_full", "Days until the forecast reaches the limit; absent when it does not", l, r.days_to_full);
           out.gauge("series_days_to_full_worst", "The same at the worst case of the forecast band", l, r.days_to_full_lo);
         }
+      }
+      for (const r of await s.query(DISKS)) {
+        const l = { repository, target: r.target_name, disk: r.disk_name };
+        out.gauge("disk_free_gib", "Free space of the disk a database's datafiles share", l, r.disk_free_gb);
+        out.gauge("disk_days_to_full", "Days until the growing tablespaces use it up", l, r.disk_dtf);
+        out.gauge("disk_days_to_full_worst", "The same at the worst case of the forecast band", l, r.disk_dtf_worst);
+      }
+      const last = new Map((await jobRuns(s, null, 200)).reverse().map((r) => [r.jobName, r.status]));
+      for (const j of await listJobs(s)) {
+        out.gauge("job_enabled", "1 when a scheduler job of the suite is on", { repository, job: j.jobName }, Number(j.enabled));
+        if (last.has(j.jobName)) out.gauge("job_last_run_ok", "1 when its last finished run succeeded", { repository, job: j.jobName }, Number(last.get(j.jobName) === "SUCCEEDED"));
       }
       for (const r of await s.query("SELECT severity, kind, COUNT(*) AS n FROM capr_alerts_latest GROUP BY severity, kind")) out.gauge("alerts_open", "Open alerts that nobody acknowledged", { repository, severity: r.severity, kind: r.kind }, r.n);
       for (const r of await s.query("SELECT target_name, dbid, age_hours, DECODE(enabled, 'Y', 1, 0) AS en FROM capr_targets")) {
@@ -86,11 +102,21 @@ export interface FillDate {
   text: string;
 }
 
+const uid = (connection: ConnectionInfo, r: Row, kind: string, series: string) =>
+  createHash("sha256").update([connection.id, r.dbid, r.con_dbid, kind, series].join("|")).digest("hex").slice(0, 32);
+
+function diskDate(connection: ConnectionInfo, r: Row): FillDate {
+  return {
+    uid: uid(connection, r, "DISK", String(r.disk_name)), day: String(r.full_day).slice(0, 10), title: `Disk ${r.disk_name} is full`,
+    text: `${r.target_name}. ${Math.round(Number(r.disk_free_gb))} GiB free now, tablespaces growing: ${r.n_growing}.${r.worst_day ? ` Worst case ${String(r.worst_day).slice(0, 10)}.` : ""}`,
+  };
+}
+
 export function toFillDate(connection: ConnectionInfo, r: Row): FillDate {
   const what = r.kind === "TBSPC" ? "is full" : r.kind === "CPU" ? "is saturated" : "reaches its limit";
   const need = Number(r.need_gib_90) > 0 ? ` Add ${Math.ceil(Number(r.need_gib_90))} GiB to stay clear for 90 days.` : "";
   return {
-    uid: createHash("sha256").update([connection.id, r.dbid, r.con_dbid, r.kind, r.series].join("|")).digest("hex").slice(0, 32),
+    uid: uid(connection, r, String(r.kind), String(r.series)),
     day: String(r.full_day).slice(0, 10), title: `${r.series} ${what}`,
     text: `${r.target_name}, ${r.con_name}. ${r.pct === null ? "" : `${Math.round(Number(r.pct))}% used now.`}${r.worst_day ? ` Worst case ${String(r.worst_day).slice(0, 10)}.` : ""}${need}`,
   };
@@ -102,7 +128,9 @@ export async function fillDates(s: Session, connection: ConnectionInfo, days: nu
             CASE WHEN f.days_to_full_lo IS NOT NULL THEN f.last_day + FLOOR(f.days_to_full_lo) END AS worst_day
      FROM capr_fit_s f JOIN capr_container_s c ON c.dbid = f.dbid AND c.con_dbid = f.con_dbid
      WHERE f.quality = 'OK' AND f.is_current = 1 AND f.days_to_full <= :days ORDER BY f.days_to_full`, { days });
-  return rows.map((r) => toFillDate(connection, r));
+  const disks = await s.query(`SELECT d.*, newest_day + FLOOR(disk_dtf) AS full_day, CASE WHEN disk_dtf_worst IS NOT NULL THEN newest_day + FLOOR(disk_dtf_worst) END AS worst_day
+                               FROM (${DISKS}) d WHERE disk_dtf <= :days`, { days });
+  return [...rows.map((r) => toFillDate(connection, r)), ...disks.map((r) => diskDate(connection, r))];
 }
 
 export function calendar(events: readonly FillDate[], now: Date): string {

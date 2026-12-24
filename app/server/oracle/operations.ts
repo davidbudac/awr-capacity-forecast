@@ -1,5 +1,6 @@
 import oracledb, { type BindParameters } from "oracledb";
 import type { Session } from "./gateway.ts";
+import { notFound } from "../errors.ts";
 
 /** Writes to the repository: the operator tables and the suite's own packages. Input is validated at the route. */
 
@@ -101,7 +102,12 @@ export async function pingTarget(sess: Session, name: string): Promise<{ error: 
 }
 
 export const setTargetEnabled = (sess: Session, name: string, on: boolean) => call(sess, "cap_repo.set_enabled(:name, :en);", { name, en: flag(on) });
-export const setTargetPassword = (sess: Session, name: string, password: string) => call(sess, "cap_repo.set_link_password(:name, :pw);", { name, pw: password });
+/** Through set_address: it tries the password on a second link first, so a wrong one leaves the working link alone. set_link_password replaces it at once. */
+export async function setTargetPassword(sess: Session, name: string, password: string) {
+  const target = await sess.one("SELECT connect_string FROM cap_target WHERE target_name = UPPER(:name)", { name });
+  if (!target) throw notFound(`target ${name}`);
+  return moveTarget(sess, name, String(target.connect_string ?? ""), password, null);
+}
 export const moveTarget = (sess: Session, name: string, connect: string, password: string, globalName: string | null) =>
   call(sess, "cap_repo.set_address(p_name => :name, p_connect => :conn, p_password => :pw, p_global_name => :gn);", { name, conn: connect, pw: password, gn: s(globalName) });
 export const rewindTarget = (sess: Session, name: string, dbid: number, snapId: number) =>
