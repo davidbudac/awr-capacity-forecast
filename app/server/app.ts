@@ -2,7 +2,7 @@ import { serve, type ServerType } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 import { compress } from "hono/compress";
-import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { relative, join } from "node:path";
 import type { Config } from "./config.ts";
@@ -87,10 +87,14 @@ export function createHttp(sv: Services): Hono {
 
   if (config.webRoot) {
     const root = relative(process.cwd(), config.webRoot) || ".";
-    const index = readFileSync(join(config.webRoot, "index.html"), "utf8");
+    const index = join(config.webRoot, "index.html");
     app.use("/assets/*", serveStatic({ root, onFound: (_p, c) => { c.header("cache-control", "public, max-age=31536000, immutable"); } }));
+    app.get("/assets/*", () => {
+      throw new AppError(404, "not_found", "there is no such file in this version of the app");
+    });
     app.use("*", serveStatic({ root }));
-    app.get("*", (c) => c.html(index, 200, { "cache-control": "no-cache" }));
+    // Read each time: an upgrade replaces it, and the assets it names, under a running server.
+    app.get("*", async (c) => c.html(await readFile(index, "utf8"), 200, { "cache-control": "no-cache" }));
   }
   return app;
 }

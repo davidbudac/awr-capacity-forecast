@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ADMIN, signedIn, testServer, type Client } from "../support/server.ts";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ADMIN, signedIn, tempDir, testServer, type Client } from "../support/server.ts";
 
 const CONNECTION = { name: "Production", connectString: "db.example.com/pdb1", username: "awrcap", password: "a-db-password", schema: null, readOnly: false };
 async function withRole(admin: Client, role: "viewer" | "operator"): Promise<Client> {
@@ -175,4 +177,19 @@ test("the desktop door opens only for the shell's token", async (t) => {
   assert.equal((await c.call("GET", "/desktop?token=shell-token")).status, 302);
   assert.equal((await c.call("GET", "session")).body.user.role, "admin");
   assert.equal((await testServer(t).call("GET", "/desktop?token=")).status, 403);
+});
+test("an upgrade under a running server: pages come from the new build, assets of the old one are gone", async (t) => {
+  const webRoot = tempDir(t);
+  mkdirSync(join(webRoot, "assets"));
+  const build = (n: number) => {
+    writeFileSync(join(webRoot, "index.html"), `<script src="/assets/index-${n}.js"></script>`);
+    writeFileSync(join(webRoot, "assets", `index-${n}.js`), "");
+  };
+  build(1);
+  const c = testServer(t, { webRoot });
+  assert.match((await c.call("GET", "/alerts")).body, /index-1/);
+  rmSync(join(webRoot, "assets", "index-1.js"));
+  build(2);
+  assert.match((await c.call("GET", "/alerts")).body, /index-2/);
+  assert.deepEqual([(await c.call("GET", "/assets/index-2.js")).status, (await c.call("GET", "/assets/index-1.js")).status], [200, 404]);
 });

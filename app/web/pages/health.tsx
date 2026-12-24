@@ -32,10 +32,14 @@ export function Doctor({ file }: { file: ArtifactInfo }) {
   if (!data) return <section className="panel"><SkeletonRows /></section>;
   const all = sections.flatMap((s) => s.items);
   const n = (s: CheckStatus) => all.filter((i) => i.status === s).length;
+  const quiet = (items: readonly CheckItem[]) => {
+    const fine = items.filter((i) => i.status === "PASS").length;
+    return [fine && `${fine} fine`, items.length > fine && plural(items.length - fine, "note")].filter(Boolean).join(", ");
+  };
   const loud = (i: CheckItem) => i.status === "WARN" || i.status === "FAIL";
   return (
     <div className="stack loose">
-      <div className="row wrap"><Tag tone={n("FAIL") ? "crit" : undefined}>{n("FAIL")} failed</Tag><Tag tone={n("WARN") ? "warn" : undefined}>{n("WARN")} to look at</Tag><Tag tone="ok">{n("PASS")} fine</Tag></div>
+      <div className="row wrap"><Tag tone={n("FAIL") ? "crit" : undefined}>{n("FAIL")} failed</Tag><Tag tone={n("WARN") ? "warn" : undefined}>{n("WARN")} to look at</Tag><Tag tone="ok">{n("PASS")} fine</Tag><Tag>{plural(n("INFO"), "note")}</Tag></div>
       <section className="panel sections">
         {sections.filter((s) => s.items.length > 0).map((s) => {
           const bad = s.items.filter(loud);
@@ -45,7 +49,7 @@ export function Doctor({ file }: { file: ArtifactInfo }) {
               <h3>{TITLE[s.no ?? 0] ?? s.title}</h3>
               <div className="stack">
                 {bad.length > 0 && <Items items={bad} />}
-                {rest.length > 0 && <details><summary>{plural(rest.length, "check")} {bad.length ? "without a finding" : "fine"}</summary><Items items={rest} /></details>}
+                {rest.length > 0 && <details><summary>{quiet(rest)}</summary><Items items={rest} /></details>}
                 {s.text.length > 0 && <details open={bad.length > 0}><summary>Details</summary><pre className="log">{s.text.join("\n")}</pre></details>}
               </div>
             </div>
