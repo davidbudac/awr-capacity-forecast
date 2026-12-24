@@ -1191,7 +1191,9 @@
   var nOk = present.reduce(function (n, s) { return n + s.ms.filter(function (m) { return m.sev === 'OK'; }).length; }, 0);
 
   var html = [];
-  var dbName = (D.containers && D.containers[0] && D.containers[0].db) || M.db || '';
+  // One database gives its name; a fleet report gives the driver's "4 targets: ...".
+  var dbNames = (D.containers || []).map(function (c) { return c.db; }).filter(function (d, i, a) { return d && a.indexOf(d) === i; });
+  var dbName = (dbNames.length === 1 ? dbNames[0] : M.db) || '';
   document.title = 'Capacity · ' + dbName + ' · ' + (M.lastDay || '');
   var nCon = (D.containers || []).length;
   var esmLine = M.esm && M.esm.ok != null ? 'ESM models ' + M.esm.ok + ' ok, ' + (M.esm.failed || 0) + ' failed, ' + (M.esm.stale || 0) + ' stale' : '';

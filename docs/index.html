@@ -290,6 +290,7 @@
             <tr><td><code>CREATE DATABASE LINK</code></td><td>one link per target, created by <span class="inline">cap_repo.add_target</span></td></tr>
             <tr><td><code>QUOTA</code> on the default permanent tablespace (1G by hand, <code>UNLIMITED</code> from quickstart and the profiles)</td><td>the tables and models</td></tr>
           </tbody>
+            <tr><td><code>CREATE SEQUENCE</code></td><td>the identity columns of <span class="inline">CAP_TARGET</span> and <span class="inline">CAP_COLLECT_LOG</span></td></tr>
         </table>
       </div>
       <p>In CDB$ROOT the grants are <code>CONTAINER=ALL</code>. No <code>ANY</code> privileges, no

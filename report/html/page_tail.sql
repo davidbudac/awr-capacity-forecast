@@ -1202,15 +1202,17 @@ BEGIN
   DBMS_OUTPUT.PUT_LINE(q'~  var nOk = present.reduce(function (n, s) { return n + s.ms.filter(function (m) { return m.sev === 'OK'; }).length; }, 0);~');
   DBMS_OUTPUT.PUT_LINE(NULL);
   DBMS_OUTPUT.PUT_LINE(q'~  var html = [];~');
-  DBMS_OUTPUT.PUT_LINE(q'~  var dbName = (D.containers && D.containers[0] && D.containers[0].db) || M.db || '';~');
+  DBMS_OUTPUT.PUT_LINE(q'~  // One database gives its name; a fleet report gives the driver's "4 targets: ...".~');
+  DBMS_OUTPUT.PUT_LINE(q'~  var dbNames = (D.containers || []).map(function (c) { return c.db; }).filter(function (d, i, a) { return d && a.indexOf(d) === i; });~');
+  DBMS_OUTPUT.PUT_LINE(q'~  var dbName = (dbNames.length === 1 ? dbNames[0] : M.db) || '';~');
   DBMS_OUTPUT.PUT_LINE(q'~  document.title = 'Capacity \u00b7 ' + dbName + ' \u00b7 ' + (M.lastDay || '');~');
   DBMS_OUTPUT.PUT_LINE(q'~  var nCon = (D.containers || []).length;~');
   DBMS_OUTPUT.PUT_LINE(q'~  var esmLine = M.esm && M.esm.ok != null ? 'ESM models ' + M.esm.ok + ' ok, ' + (M.esm.failed || 0) + ' failed, ' + (M.esm.stale || 0) + ' stale' : '';~');
-  DBMS_OUTPUT.PUT_LINE(q'~  html.push('<div class="page"><header class="mast"><span><b>' + esc(dbName) + '</b>' + esc(M.host || '') +~');
-  DBMS_OUTPUT.PUT_LINE(q'~    (nCon > 1 ? ', ' + nCon + ' containers' : '') + (FIRST != null ? ', data ' + fDayY(FIRST) + ' \u2013 ' + fDayY(LAST) + ' (' + (LAST - FIRST + 1) + ' d)' : '') +~');
 END;
 /
 BEGIN
+  DBMS_OUTPUT.PUT_LINE(q'~  html.push('<div class="page"><header class="mast"><span><b>' + esc(dbName) + '</b>' + esc(M.host || '') +~');
+  DBMS_OUTPUT.PUT_LINE(q'~    (nCon > 1 ? ', ' + nCon + ' containers' : '') + (FIRST != null ? ', data ' + fDayY(FIRST) + ' \u2013 ' + fDayY(LAST) + ' (' + (LAST - FIRST + 1) + ' d)' : '') +~');
   DBMS_OUTPUT.PUT_LINE(q'~    '</span><span>Capacity report' + (LAST != null ? ' for ' + fDayY(LAST) : '') + '</span></header>');~');
   DBMS_OUTPUT.PUT_LINE(q'~  html.push('<p class="gen"><span>Generated ' + esc((M.generated || '').slice(0, 16)) + (M.schema ? ' from schema ' + esc(M.schema) : '') +~');
   DBMS_OUTPUT.PUT_LINE(q'~    (M.source && M.source !== 'LIVE' ? ' \u00b7 <b>' + esc(M.source) + '</b>' : '') + ' \u00b7 ' + present.length + ' metrics' + (esmLine ? ' \u00b7 ' + esmLine : '') + '</span>' +~');

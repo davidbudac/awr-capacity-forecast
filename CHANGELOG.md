@@ -4,6 +4,16 @@ User-visible changes per release. The suite records its release in the
 knob `suite_version` (`doctor.sql` prints it). The milestone log behind
 each release is `dev/PLAN.md`.
 
+## 27.2 (unreleased)
+
+### Fixed
+
+- `create_owner.sql` grants CREATE SEQUENCE. A new owner without it could not
+  install in repository mode (`CAP_TARGET` has an identity column:
+  ORA-01031). `doctor.sql` checks it. An existing owner has it already.
+- The HTML report over a fleet named itself after its first database. It now
+  says how many databases it covers.
+
 ## 27.1 (2026-12-17): fixes after a review of 27.0
 
 A review of 27.0 before a wider announcement found defects in every layer.
