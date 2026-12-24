@@ -19,8 +19,21 @@ const ITEM = /^ {2}\[(PASS|WARN|FAIL|INFO)\s*\] (.{1,30})(?: (.*))?$/;
 const NEED = /^ {2}(\S.*?) {2,}(\d+) +(\d+) +(PASS|WARN|FAIL)\s*$/;
 const RULE = /^-{20,}\s*$/;
 
+/** The LINESIZE of doctor.sql: a longer line goes on in the next one, mid-word. A blank at the break is trimmed. */
+const WIDTH = 200;
+function unwrap(printed: string[]): string[] {
+  const lines: string[] = [];
+  let open = false;
+  for (const line of printed) {
+    const text = line.length === WIDTH - 1 ? `${line} ` : line;
+    lines.push(open && line.trim() !== "" && !line.startsWith("  ") ? lines.pop()! + text : text);
+    open = text.length >= WIDTH;
+  }
+  return lines;
+}
+
 export function parseDoctor(output: string): CheckSection[] {
-  const lines = output.split(/\r?\n/);
+  const lines = unwrap(output.split(/\r?\n/));
   const sections: CheckSection[] = [];
   let at: CheckSection | null = null;
   for (let i = 0; i < lines.length; i++) {

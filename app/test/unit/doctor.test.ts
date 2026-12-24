@@ -22,3 +22,13 @@ test("tables and advice are kept as text beside the verdict", () => {
   assert.equal(s.items.length, 1);
   assert.ok(s.text.some((l) => l.includes("UPDATE cap_config SET cfg_value = 29")));
 });
+test("a finding longer than the script's line is read whole, a blank at the break included", () => {
+  const print = (text: string) => text.match(/.{1,200}/g)!.map((l) => l.trimEnd()).join("\n");
+  const detail = "memory history not collected (no rows in " + Array.from({ length: 30 }, (_, i) => `CAP_H_COPY_${i}`).join(", ") + ")";
+  for (const pad of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+    const long = "x".repeat(pad) + detail;
+    const [s] = parseDoctor(["11. Repository targets", "-".repeat(40), print(`  [WARN] ${"memory CRMPRD".padEnd(30)} ${long}`), `  [PASS] ${"link CRMPRD".padEnd(30)} answers`].join("\n"));
+    assert.deepEqual(s!.items.map((i) => i.detail), [long, "answers"]);
+    assert.deepEqual(s!.text, []);
+  }
+});
