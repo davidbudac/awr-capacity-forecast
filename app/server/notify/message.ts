@@ -44,12 +44,12 @@ export function sortAlerts(alerts: readonly AlertItem[]): AlertItem[] {
     a.target.localeCompare(b.target) || Number(a.event === "RESOLVED") - Number(b.event === "RESOLVED") || rank[a.severity] - rank[b.severity] || a.series.localeCompare(b.series));
 }
 
-/** "2 critical, 1 warning, 1 resolved on ECOMPRD, CRMPRD" */
+/** "2 critical, 3 warnings, 1 resolved on CRMPRD, ECOMPRD" */
 export function alertTitle(alerts: readonly AlertItem[]): string {
   const open = alerts.filter((a) => a.event !== "RESOLVED");
   const count = (s: Severity) => open.filter((a) => a.severity === s).length;
   const parts = [
-    ...(["CRIT", "WARN", "INFO"] as const).filter((s) => count(s)).map((s) => `${count(s)} ${SEVERITY_WORDS[s].toLowerCase()}`),
+    ...(["CRIT", "WARN", "INFO"] as const).filter((s) => count(s)).map((s) => `${count(s)} ${SEVERITY_WORDS[s].toLowerCase()}${s === "WARN" && count(s) > 1 ? "s" : ""}`),
     ...(open.length < alerts.length ? [`${alerts.length - open.length} resolved`] : []),
   ];
   const targets = [...new Set(alerts.map((a) => a.target))].sort();

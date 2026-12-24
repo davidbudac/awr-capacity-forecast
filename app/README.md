@@ -122,7 +122,10 @@ The pages, the scheduler, the API and the command palette read those tables.
 npm run dev            # server on 7820, pages on 7821 with hot reload
 npm run check          # types and unit tests
 npm run test:ui        # the built app in Chrome, without a database
+npm run check:live -- http://127.0.0.1:7820 <API token>   # every read against its real repositories
 ```
 
-`npm run test:ui` needs `npm run build` first. `dev/demo_fleet.sql` fills a
-throwaway schema with four designed databases; the screenshots show it.
+`npm run test:ui` needs `npm run build` first. None of the tests has an Oracle, so
+run `check:live` after a change to any SQL of the server. A viewer token is enough.
+`dev/demo_fleet.sql` fills a throwaway schema with four designed databases; the
+screenshots show it.

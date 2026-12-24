@@ -4,8 +4,9 @@ import { useState } from "react";
 import { useLocation } from "wouter";
 import { useRepo, useRows, useRun, useTaskKinds } from "./lib/repo.tsx";
 import { seriesName } from "./lib/format.ts";
+import { setTheme, useTheme } from "./lib/theme.ts";
 import { seriesPath } from "./lib/words.ts";
-import { NAV } from "./shell.tsx";
+import { NAV, THEMES } from "./shell.tsx";
 import { RunDialog } from "./ui/run.tsx";
 
 /** Every word typed must start a word of the entry, or at least be in it. Loose letters in order match too much here. */
@@ -31,6 +32,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose(): void }) {
   const [asking, setAsking] = useState<string | null>(null);
   const { rows: fits } = useRows("fit", {}, { enabled: open, optional: true });
   const { rows: containers } = useRows("containers", {}, { allDatabases: true, optional: true });
+  const theme = useTheme();
   const run = useRun((t) => go(`/tasks/${t.id}`));
   const close = () => { setQ(""); onClose(); };
   const then = (f: () => void) => () => { close(); f(); };
@@ -61,6 +63,9 @@ export function Palette({ open, onClose }: { open: boolean; onClose(): void }) {
               {fits.map((f) => <Command.Item key={`${f.kind}${f.dbid}${f.con_dbid}${f.series}`} value={`${seriesName(f.kind, f.series)} ${f.db_name} ${f.con_name} ${f.series}`} onSelect={then(() => go(seriesPath(f)))}>{f.kind === "TBSPC" ? <HardDrive /> : <LineChart />}{seriesName(f.kind, f.series)}<span className="muted">{f.db_name}, {f.con_name}</span></Command.Item>)}
             </Command.Group>
           )}
+          <Command.Group heading="Theme">
+            {THEMES.filter(([t]) => t !== theme).map(([t, label, icon]) => <Command.Item key={t} value={`${label} theme`} onSelect={then(() => setTheme(t))}>{icon}{label}</Command.Item>)}
+          </Command.Group>
         </Command.List>
         <div className="hint"><CornerDownLeft /> to open, Esc to close</div>
       </Command.Dialog>

@@ -21,11 +21,11 @@ interface Line {
 /** The registry files the DB CPU models under a kind of their own; every other view calls them CPU. */
 const kindIn = (k: string) => (k === "DBCPU" ? "CPU" : k);
 
-/** Two errors on one scale: the shorter bar forecast the held-back days better. */
+/** Two errors on one scale: the shorter bar forecast the held-back days better. A broken bar goes past the scale. */
 function Duel({ regr, esm, top }: { regr: number | null; esm: number | null; top: number }) {
   if (regr === null && esm === null) return <span className="muted">not measured</span>;
   const bar = (v: number | null, c: string, name: string) => (
-    <div className="duel-line"><span className="muted">{name}</span><span className="bar">{v !== null && <i className={cx(c, v === Math.min(regr ?? Infinity, esm ?? Infinity) && "best")} style={{ inlineSize: `${Math.max(1.5, Math.min(100, (v / top) * 100))}%` }} />}</span><span className="num">{v === null ? DASH : pct(v, 1)}</span></div>
+    <div className="duel-line"><span className="muted">{name}</span><span className="bar">{v !== null && <i className={cx(c, v === Math.min(regr ?? Infinity, esm ?? Infinity) && "best", v > top && "past")} style={{ inlineSize: `${Math.max(1.5, Math.min(100, (v / top) * 100))}%` }} />}</span><span className="num" title={v !== null && v >= 1000 ? pct(v) : undefined}>{v !== null && v >= 1000 ? ">999%" : pct(v, 1)}</span></div>
   );
   return <div className="duel">{bar(regr, "regr", "regression")}{bar(esm, "esm", "model")}</div>;
 }
@@ -65,7 +65,7 @@ export function Models() {
   const place = (l: Line) => { const c = where.get(`${l.dbid}|${l.con_dbid}`); return c ? (scope === null ? `${c.target_name}, ${c.con_name}` : c.con_name) : ""; };
   const rows = all.filter((l) => (show === "all" || (show === "bad" ? bad(l) : verdict(l) === show)) && (text === "" || `${l.series} ${place(l)}`.toLowerCase().includes(text.toLowerCase())));
   const errors = all.flatMap((l) => [l.back?.regr_mape, l.back?.esm_mape]).filter((v): v is number => typeof v === "number").sort((a, b) => a - b);
-  const top = Math.max(1, errors[Math.floor(errors.length * 0.9)] ?? 1);
+  const top = Math.min(100, Math.max(1, errors[Math.floor(errors.length * 0.9)] ?? 1));
   const kindOf = (k: string) => kinds.find((x) => x.kind === k);
   const failed = all.filter((l) => l.model?.status === "FAILED").length;
   const measured = all.filter((l) => verdict(l) !== null).length;

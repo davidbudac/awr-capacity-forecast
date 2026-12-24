@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ConnectionInfo } from "../shared/domain.ts";
 import type { Row, Session } from "./oracle/gateway.ts";
+import { AppError } from "./errors.ts";
 import type { Services } from "./services.ts";
 
 // ---- Prometheus -----------------------------------------------------------
@@ -30,9 +31,8 @@ export async function metrics({ store, db, poller }: Services): Promise<string> 
   await Promise.all(store.connections().filter((c) => c.hasPassword).map(async (c) => {
     const repository = c.name;
     const status = await poller.status(c.id, 60_000);
-    out.gauge("repository_up", "1 when the repository answers and the suite is installed", { repository }, Number(status.reachable && status.installed));
-    if (!status.installed) return;
-    await db.use(c.id, "metrics", async (s) => {
+    let up = status.reachable && status.installed;
+    if (up) await db.use(c.id, "metrics", async (s) => {
       for (const r of await s.query(FITS)) {
         const l = { repository, target: r.target_name, database: r.db, kind: r.kind, series: r.series };
         out.gauge("series_value", "Newest value of a series, in its unit", { ...l, unit: r.unit }, r.value);
@@ -52,7 +52,12 @@ export async function metrics({ store, db, poller }: Services): Promise<string> 
       out.gauge("refresh_age_hours", "Hours since the last good refresh", { repository }, run?.age);
       out.gauge("refresh_duration_seconds", "How long the last good refresh took", { repository }, run?.sec);
       for (const r of await s.query("SELECT status, purpose, COUNT(*) AS n FROM cap_ml_model GROUP BY status, purpose")) out.gauge("models", "Registered models by status and purpose", { repository, status: r.status, purpose: r.purpose }, r.n);
-    }).catch(() => out.gauge("repository_up", "1 when the repository answers and the suite is installed", { repository, part: "metrics" }, 0));
+    }).catch((e: Error) => {
+      up = false;
+      console.error(`${repository}: metrics could not be read: ${e.message}`);
+    });
+    out.gauge("repository_up", "1 when the repository answers, the suite is installed and its figures can be read", { repository }, Number(up));
+    out.gauge("repository_watched", "1 when new alerts and changes are noticed", { repository }, Number(up && status.watchError === null));
   }));
   return out.toString();
 }
@@ -111,9 +116,14 @@ export function calendar(events: readonly FillDate[], now: Date): string {
   return `${[...lines, "END:VCALENDAR"].map(fold).join("\r\n")}\r\n`;
 }
 
-export async function fillCalendar({ store, db }: Services, connectionId: string | null, days: number): Promise<string> {
+/** All or nothing: a calendar that lacks a repository's dates would make every subscriber delete them. */
+export async function fillCalendar({ store, db, poller }: Services, connectionId: string | null, days: number): Promise<string> {
   const wanted = store.connections().filter((c) => c.hasPassword && (connectionId === null || c.id === connectionId));
-  const lists = await Promise.all(wanted.map((c) => db.use(c.id, "calendar", (s) => fillDates(s, c, days)).catch(() => [])));
+  const lists = await Promise.all(wanted.map(async (c) => {
+    const status = await poller.status(c.id, 60_000);
+    if (!status.reachable) throw new AppError(503, "unreachable", `${c.name} does not answer: ${status.error}`);
+    return status.installed ? db.use(c.id, "calendar", (s) => fillDates(s, c, days)) : [];
+  }));
   return calendar(lists.flat(), new Date());
 }
 

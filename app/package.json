@@ -17,6 +17,7 @@
     "dev": "node dev/dev.mjs",
     "build": "node dev/build.mjs",
     "start": "node --disable-warning=ExperimentalWarning dist/server/main.js",
+    "check:live": "node dev/live_check.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test 'test/unit/**/*.test.ts'",
     "test:ui": "node --test 'test/ui/**/*.test.ts'",

@@ -26,7 +26,7 @@ export async function probeStatus(s: Session): Promise<RepositoryStatus> {
     reachable: true, error: null, schema: str(id.schema_name), dbName: str(id.db_name), containerName: str(id.con_name),
     dbVersion: s.raw.oracleServerVersionString, dbNow: str(id.db_now), installed, suiteVersion: null, deployMode: null,
     hasRepo: has("CAP_REPO"), hasJobs: has("CAP_NIGHTLY"), invalidObjects: objects.filter((o) => o.status === "INVALID").length,
-    lastRun: null, lastOkRun: null, snapshotRunId: null, latencyMs,
+    lastRun: null, lastOkRun: null, snapshotRunId: null, latencyMs, watchError: null,
   };
   if (!installed) return status;
   const cfg = await s.one("SELECT cfg_value AS v, cap_results.deploy_mode AS m FROM cap_config WHERE cfg_name = 'suite_version'");
@@ -43,7 +43,7 @@ export async function probeStatus(s: Session): Promise<RepositoryStatus> {
 
 export const unreachable = (error: string): RepositoryStatus => ({
   reachable: false, error, schema: null, dbName: null, containerName: null, dbVersion: null, dbNow: null, installed: false, suiteVersion: null,
-  deployMode: null, hasRepo: false, hasJobs: false, invalidObjects: 0, lastRun: null, lastOkRun: null, snapshotRunId: null, latencyMs: null,
+  deployMode: null, hasRepo: false, hasJobs: false, invalidObjects: 0, lastRun: null, lastOkRun: null, snapshotRunId: null, latencyMs: null, watchError: null,
 });
 
 // ---- scheduler ------------------------------------------------------------

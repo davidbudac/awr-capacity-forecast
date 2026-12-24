@@ -167,7 +167,7 @@ function Freshness() {
   );
 }
 
-const THEMES: [Theme, string, ReactNode][] = [["system", "Match the system", <Monitor key="m" />], ["light", "Light", <Sun key="s" />], ["dark", "Dark", <Moon key="d" />]];
+export const THEMES: [Theme, string, ReactNode][] = [["system", "Match the system", <Monitor key="m" />], ["light", "Light", <Sun key="s" />], ["dark", "Dark", <Moon key="d" />]];
 
 function PersonMenu() {
   const { session } = useRepo();

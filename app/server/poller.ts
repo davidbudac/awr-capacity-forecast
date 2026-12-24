@@ -14,7 +14,8 @@ const FINGERPRINTS: Partial<Record<ChangeTopic, string>> = {
          WHERE owner = SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AND job_name ${IN_SUITE_JOBS}`,
   models: "SELECT COUNT(*) || ':' || TO_CHAR(MAX(trained_at), 'YYYYMMDDHH24MISS') || ':' || TO_CHAR(MAX(failed_at), 'YYYYMMDDHH24MISS') AS v FROM cap_ml_model",
 };
-const REPO_FINGERPRINT = "SELECT MAX(log_id) || ':' || (SELECT LISTAGG(target_name || enabled, ',') WITHIN GROUP (ORDER BY target_name) FROM cap_target) AS v FROM cap_collect_log";
+const REPO_FINGERPRINT = `SELECT (SELECT MAX(log_id) FROM cap_collect_log) || ':'
+         || (SELECT LISTAGG(target_name || enabled, ',') WITHIN GROUP (ORDER BY target_name) FROM cap_target) AS v FROM dual`;
 const EVENT_BATCH = 500;
 
 export class Poller {
@@ -26,6 +27,8 @@ export class Poller {
   readonly #seen = new Map<string, Map<string, string>>();
   readonly #status = new Map<string, { at: number; status: RepositoryStatus }>();
   readonly #busy = new Set<string>();
+  /** Why the last look failed, though the repository answered. */
+  readonly #trouble = new Map<string, string>();
   /** Moves when a connection's settings change, so an answer that was on its way from the old address is dropped. */
   readonly #epoch = new Map<string, number>();
   #timer: NodeJS.Timeout | null = null;
@@ -51,6 +54,9 @@ export class Poller {
 
   /** What is known about a repository, probed when older than `maxAgeMs`. Never throws: unreachable is an answer. */
   async status(id: string, maxAgeMs = 15_000): Promise<RepositoryStatus> {
+    return { ...(await this.#probe(id, maxAgeMs)), watchError: this.#trouble.get(id) ?? null };
+  }
+  async #probe(id: string, maxAgeMs: number): Promise<RepositoryStatus> {
     const have = this.#status.get(id);
     if (have && Date.now() - have.at < maxAgeMs) return have.status;
     const epoch = this.#epoch.get(id);
@@ -58,38 +64,48 @@ export class Poller {
     if (this.#epoch.get(id) === epoch) this.#status.set(id, { at: Date.now(), status });
     return status;
   }
-  lastStatus = (id: string): RepositoryStatus | null => this.#status.get(id)?.status ?? null;
   forget(id: string) {
     this.#epoch.set(id, (this.#epoch.get(id) ?? 0) + 1);
     this.#status.delete(id);
     this.#seen.delete(id);
+    this.#trouble.delete(id);
   }
 
+  /** Delivers what is new and tells the open pages what changed. One failing does not stop the other. */
   async look(id: string): Promise<void> {
     if (this.#busy.has(id)) return;
     this.#busy.add(id);
     const epoch = this.#epoch.get(id);
     try {
-      const status = await this.status(id, 0);
+      const status = await this.#probe(id, 0);
       if (!status.reachable || !status.installed) return;
-      const fresh = await this.#db.use(id, "poll", async (s) => {
-        await this.#compare(id, s, status.hasRepo);
-        return this.#newEvents(id, s);
-      }, { timeoutMs: 30_000 });
-      const connection = this.#store.connection(id);
-      if (!connection || this.#epoch.get(id) !== epoch) return;
-      this.#store.db.transaction(() => {
-        this.#dispatcher.queueAlerts(connection, fresh.events);
-        this.#store.setAlertCursor(id, fresh.upTo);
-      });
-      this.#dispatcher.flush();
-      for (const { item: e, acked } of fresh.events) {
-        if (!acked) this.#bus.emit({ type: "alert", connectionId: id, severity: e.severity, event: e.event, title: `${e.target}: ${e.series}`, message: e.message, stateKey: e.stateKey });
-      }
-    } catch {
-      this.#status.delete(id);
+      const results = await Promise.allSettled([this.#deliver(id, epoch), this.#db.use(id, "poll", (s) => this.#compare(id, s, status.hasRepo), { timeoutMs: 30_000 })]);
+      if (this.#epoch.get(id) !== epoch) return;
+      this.#report(id, [...new Set(results.flatMap((r) => (r.status === "rejected" ? [String((r.reason as Error).message)] : [])))].join(" "));
     } finally {
       this.#busy.delete(id);
+    }
+  }
+
+  #report(id: string, trouble: string) {
+    if (trouble === (this.#trouble.get(id) ?? "")) return;
+    if (trouble) this.#trouble.set(id, trouble);
+    else this.#trouble.delete(id);
+    this.#bus.emit({ type: "changed", connectionId: id, topics: [] });
+    if (trouble) console.error(`${this.#store.connection(id)?.name ?? id}: new alerts and changes are not noticed: ${trouble}`);
+  }
+
+  async #deliver(id: string, epoch: number | undefined) {
+    const fresh = await this.#db.use(id, "alerts", (s) => this.#newEvents(id, s), { timeoutMs: 30_000 });
+    const connection = this.#store.connection(id);
+    if (!connection || this.#epoch.get(id) !== epoch) return;
+    this.#store.db.transaction(() => {
+      this.#dispatcher.queueAlerts(connection, fresh.events);
+      this.#store.setAlertCursor(id, fresh.upTo);
+    });
+    this.#dispatcher.flush();
+    for (const { item: e, acked } of fresh.events) {
+      if (!acked) this.#bus.emit({ type: "alert", connectionId: id, severity: e.severity, event: e.event, title: `${e.target}: ${e.series}`, message: e.message, stateKey: e.stateKey });
     }
   }
 

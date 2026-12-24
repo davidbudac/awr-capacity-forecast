@@ -37,7 +37,6 @@ export const DATASETS = {
   forecast_points: d("capr_forecast_points", "forecast", "Forecast line and band per horizon and method", "dbid con_dbid kind series method", "kind, series, method, horizon_days"),
   hourly_points: d("capr_hourly_points", "forecast", "Hourly CPU history with its hour-of-week baseline", "dbid con_dbid series", "series, ts"),
   track: d("capr_fit_track", "forecast", "How past forecasts turned out", "dbid con_dbid kind series reliability", "rank_track NULLS LAST, kind, series", false),
-  accuracy: d("capr_forecast_accuracy", "forecast", "Stored forecasts against what happened", "dbid con_dbid kind series", "kind, series, day_then", false),
   digest: d("capr_weekly_digest", "forecast", "What changed since a week ago", "dbid kind", "kind, series", false),
   anomalies: d("capr_anomalies", "anomaly", "Flagged days and hours, with baseline and message", "dbid con_dbid kind series alert_kind baseline_mode alerting", "ts DESC, sev_rank"),
   anomaly_volume: d("capr_anom_volume", "anomaly", "How noisy each series and baseline is", "dbid con_dbid alert_kind series noisy", "flagged_pct DESC NULLS LAST"),

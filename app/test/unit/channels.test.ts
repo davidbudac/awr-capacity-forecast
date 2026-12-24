@@ -19,6 +19,7 @@ const send = (type: Parameters<typeof parseChannelConfig>[0], config: unknown, m
 
 test("a title counts by severity and names at most three databases", () => {
   assert.equal(alertTitle([item(), item({ severity: "WARN", target: "CRMPRD" }), item({ event: "RESOLVED", severity: "WARN" })]), "1 critical, 1 warning, 1 resolved on CRMPRD, ECOMPRD");
+  assert.equal(alertTitle([item({ severity: "WARN" }), item({ severity: "WARN" })]).split(" on ")[0], "2 warnings");
   assert.match(alertTitle(["A", "B", "C", "D"].map((target) => item({ target }))), /on 4 databases$/);
 });
 test("a resolved alert is not loud", () => {

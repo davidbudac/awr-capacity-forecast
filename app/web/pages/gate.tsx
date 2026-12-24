@@ -111,6 +111,10 @@ function Stale() {
   return error && <div className="page stale"><Notice tone="crit" action={<Button small onClick={() => void queryClient.invalidateQueries({ queryKey: ["c", id] })}>Try again</Button>}>These figures may be out of date, reading them again failed. {error.message}</Notice></div>;
 }
 
+function NotWatched({ status }: { status: RepositoryStatus }) {
+  return status.watchError && <div className="page stale"><Notice tone="crit">New alerts are not delivered and pages do not update by themselves, reading what changed fails. {status.watchError}</Notice></div>;
+}
+
 const FREE = ["/settings", "/integrations", "/tasks", "/jobs/tasks"];
 
 /** Pages about a repository need one that answers. The others do not. */
@@ -129,5 +133,5 @@ export function Gate({ children }: { children: ReactNode }) {
   if (installing) return <Installing task={installing} />;
   if (!status.installed) return <NotInstalled />;
   if (notComputed(at, status)) return <NotComputed status={status} />;
-  return <><Stale />{children}</>;
+  return <><NotWatched status={status} /><Stale />{children}</>;
 }

@@ -53,6 +53,8 @@ export interface RepositoryStatus {
   lastOkRun: { runId: string; startedAt: string; durationSec: number | null } | null;
   snapshotRunId: string | null;
   latencyMs: number | null;
+  /** The repository answers, but its new alerts and changes could not be read. */
+  watchError: string | null;
 }
 
 export interface TaskInfo {

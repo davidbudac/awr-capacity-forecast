@@ -443,28 +443,6 @@ export interface Rows {
     summary: string;
     rank_track: number | null;
   };
-  accuracy: {
-    run_id: string;
-    as_of_day: string | null;
-    kind: string;
-    dbid: number;
-    con_dbid: number;
-    db: string;
-    series: string;
-    unit: string;
-    method: string;
-    quality_then: string | null;
-    day_then: string | null;
-    value_then: number | null;
-    slope_then: number | null;
-    day_now: string | null;
-    elapsed_days: number | null;
-    projected: number | null;
-    actual: number | null;
-    error: number | null;
-    error_pct: number | null;
-    quality_now: string | null;
-  };
   digest: {
     run_then: string | null;
     day_then: string | null;
