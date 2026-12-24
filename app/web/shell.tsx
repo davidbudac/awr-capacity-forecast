@@ -156,7 +156,7 @@ function Freshness() {
   if (!status?.installed) return null;
   const last = status.lastOkRun;
   const refreshing = status.lastRun?.status === "RUNNING" || busy.some((t) => t.kind === "op.refresh" || t.kind === "op.update");
-  const age = last && now ? now.getTime() - dbDate(last.startedAt).getTime() : null;
+  const age = last && now ? now.getTime() - dbDate(last.endedAt ?? last.startedAt).getTime() : null;
   return (
     <span className="row">
       <Tip side="bottom" text={last ? `Every page shows refresh run ${last.runId}` : "Nothing has been computed yet"}>

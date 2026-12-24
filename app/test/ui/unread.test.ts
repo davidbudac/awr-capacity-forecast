@@ -7,7 +7,7 @@ import { newApp, notBuilt } from "../support/browser.ts";
 const connection: ConnectionInfo = { id: "00000000-0000-4000-8000-000000000001", name: "Fleet", connectString: "db", username: "U", schema: null, readOnly: false, hasPassword: true, createdAt: "2026-01-01T00:00:00Z" };
 const status: RepositoryStatus = {
   reachable: true, error: null, schema: "U", dbName: "DB", containerName: "PDB1", dbVersion: "19.27", dbNow: "2026-01-02T03:04:05", installed: true, suiteVersion: "27.1", deployMode: "repository", hasRepo: true, hasJobs: true, invalidObjects: 0,
-  lastRun: { runId: "1", status: "OK", startedAt: "2026-01-02T01:00:00", endedAt: "2026-01-02T01:05:00", asOfDay: "2026-01-01" }, lastOkRun: { runId: "1", startedAt: "2026-01-02T01:00:00", durationSec: 300 }, snapshotRunId: "1", latencyMs: 2, watchError: null,
+  lastRun: { runId: "1", status: "OK", startedAt: "2026-01-02T01:00:00", endedAt: "2026-01-02T01:05:00", asOfDay: "2026-01-01" }, lastOkRun: { runId: "1", status: "OK", startedAt: "2026-01-02T01:00:00", endedAt: "2026-01-02T01:05:00", asOfDay: "2026-01-01" }, snapshotRunId: "1", latencyMs: 2, watchError: null,
 };
 const install: TaskInfo = {
   id: "00000000-0000-4000-8000-000000000002", connectionId: connection.id, kind: "setup.install", title: "Install or upgrade the suite", params: {}, state: "running", trigger: "manual", scheduleId: null, actor: "admin",

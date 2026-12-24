@@ -3,7 +3,7 @@ import { Fragment, useState } from "react";
 import { Link, Redirect, useLocation, useRoute } from "wouter";
 import { isDone, type JobInfo, type JobRun, type TaskInfo } from "../../shared/domain.ts";
 import { api, query, useAction, useApi } from "../lib/api.ts";
-import { ago, dbDate, dbDateTime, duration, instant, instantAgo, plural } from "../lib/format.ts";
+import { ago, dbDate, dbDateTime, duration, instant, instantAgo } from "../lib/format.ts";
 import { useDbNow, useRepo, useRun, useTasks } from "../lib/repo.tsx";
 import { describe, fromCalendar, toCalendar, type When } from "../lib/when.ts";
 import { TaskProgress, useElapsed } from "../shell.tsx";
@@ -56,7 +56,7 @@ function JobRow({ job, last }: { job: JobInfo; last: JobRun | undefined }) {
         <span className="muted small">{job.running ? <span className="t-ok">Running for {duration(job.running.elapsedSec)}</span> : !job.enabled ? "Off" : next !== null && next > 0 ? `Next in ${duration(next / 1000)}` : "Due now"}</span>
       </div>
       <div className="cell">
-        {last ? <Status tone={last.status === "SUCCEEDED" ? "ok" : last.status === "STOPPED" ? "off" : "crit"}>{last.status === "SUCCEEDED" ? "Last run went well" : last.status === "STOPPED" ? "Last run was stopped" : "Last run failed"}</Status> : <span className="muted">Has not run</span>}
+        {last ? <Status tone={last.status === "SUCCEEDED" ? "ok" : last.status === "STOPPED" ? "off" : "crit"}>{last.status === "SUCCEEDED" ? "Last run went well" : last.status === "STOPPED" ? "Last run was stopped" : "Last run failed"}</Status> : <span className="muted">{job.running ? "First run" : "Has not run"}</span>}
         <span className="muted small">{last ? `${last.startedAt && now ? ago(now.getTime() - dbDate(last.startedAt).getTime()) : ""}, took ${duration(last.durationSec)}` : ""}</span>
       </div>
       {canWrite && <div className="row">
@@ -72,7 +72,7 @@ function Runs({ runs, loading }: { runs: JobRun[]; loading: boolean }) {
   const [open, setOpen] = useState<number | null>(null);
   const { canWrite } = useRepo();
   if (loading) return <SkeletonRows />;
-  if (runs.length === 0) return <Empty title="No run yet">{canWrite ? "Turn a job on, or run it now." : "Each run is listed here with what it printed."}</Empty>;
+  if (runs.length === 0) return <Empty title="No finished run yet">{canWrite ? "Turn a job on, or run it now." : "Each run is listed here with what it printed."}</Empty>;
   const longest = Math.max(...runs.map((r) => r.durationSec ?? 0), 1);
   return (
     <div className="scroll-x"><table className="table">
@@ -137,7 +137,7 @@ export function Jobs() {
           <section className="panel"><Empty title="The scheduler jobs are not installed" actions={may("admin") && !connection?.readOnly && <Button kind="primary" icon={<CirclePlay />} busy={setup.isPending} onClick={() => setup.mutate({ kind: "setup.jobs" })}>Create the jobs</Button>}>An hourly collect and a nightly run that purges, trains and refreshes. They start switched off.</Empty></section>
         ) : jobs.data && <section className="panel"><ul className="jobs">{jobs.data.map((j) => <JobRow key={j.jobName} job={j} last={runs.data?.find((r) => r.jobName === j.jobName)} />)}</ul></section>}
         {off.length > 0 && jobs.data && off.length === jobs.data.length && <Notice tone="warn">{off.length === 1 ? "The job is" : "Both jobs are"} off, so nothing arrives and nothing is recomputed unless someone starts it.</Notice>}
-        <Panel title="Runs" flush about={runs.data?.length ? `The last ${plural(runs.data.length, "run")}` : undefined}><Runs runs={runs.data ?? []} loading={jobs.isPending || (jobs.isSuccess && runs.isPending)} /></Panel>
+        <Panel title="Runs" flush about={runs.data && runs.data.length > 1 ? `The last ${runs.data.length}, newest first` : undefined}><Runs runs={runs.data ?? []} loading={jobs.isPending || (jobs.isSuccess && runs.isPending)} /></Panel>
       </>}
     </div>
   );

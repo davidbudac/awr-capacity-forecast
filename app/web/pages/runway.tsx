@@ -130,7 +130,7 @@ export function Pipeline() {
   const failed = models.filter((m) => m.status === "FAILED").length;
   const collected = last(targets.map((t) => t.last_ok_at));
   const trained = last(models.map((m) => m.trained_at));
-  const refreshed = status?.lastOkRun?.startedAt ?? null;
+  const refreshed = status?.lastOkRun?.endedAt ?? null;
   const button = (kind: string, label: string) => {
     if (!canWrite || !kinds.some((k) => k.kind === kind)) return null;
     const busy = live.some((t) => t.kind === kind || (t.kind === "op.update" && kind !== "model.train_all"));

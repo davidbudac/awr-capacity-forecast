@@ -32,11 +32,11 @@ export async function probeStatus(s: Session): Promise<RepositoryStatus> {
   const cfg = await s.one("SELECT cfg_value AS v, cap_results.deploy_mode AS m FROM cap_config WHERE cfg_name = 'suite_version'");
   status.suiteVersion = cfg ? String(cfg.v) : null;
   status.deployMode = (cfg?.m as RepositoryStatus["deployMode"]) ?? "unknown";
-  const runs = await s.query("SELECT * FROM (SELECT run_id, status, started_at, ended_at, as_of_day, duration_sec FROM capr_runs ORDER BY run_id DESC) WHERE ROWNUM <= 20");
+  const runs = await s.query("SELECT * FROM (SELECT run_id, status, started_at, ended_at, as_of_day FROM capr_runs ORDER BY run_id DESC) WHERE ROWNUM <= 20");
   const run = (r: Row) => ({ runId: String(r.run_id), status: String(r.status), startedAt: String(r.started_at), endedAt: str(r.ended_at), asOfDay: String(r.as_of_day) });
   if (runs[0]) status.lastRun = run(runs[0]);
   const ok = runs.find((r) => r.status === "OK");
-  if (ok) status.lastOkRun = { runId: String(ok.run_id), startedAt: String(ok.started_at), durationSec: num(ok.duration_sec) };
+  if (ok) status.lastOkRun = run(ok);
   if (has("CAPR_FIT_S")) status.snapshotRunId = str((await s.one("SELECT MAX(snap_run_id) AS run_id FROM capr_container_s"))?.run_id);
   return status;
 }

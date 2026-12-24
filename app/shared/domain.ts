@@ -35,6 +35,13 @@ export interface ConnectionInfo {
 }
 
 /** What the server learned about a repository the last time it probed it. */
+export interface RefreshRun {
+  runId: string;
+  status: string;
+  startedAt: string;
+  endedAt: string | null;
+  asOfDay: string;
+}
 export interface RepositoryStatus {
   reachable: boolean;
   error: string | null;
@@ -49,8 +56,8 @@ export interface RepositoryStatus {
   hasRepo: boolean;
   hasJobs: boolean;
   invalidObjects: number;
-  lastRun: { runId: string; status: string; startedAt: string; endedAt: string | null; asOfDay: string } | null;
-  lastOkRun: { runId: string; startedAt: string; durationSec: number | null } | null;
+  lastRun: RefreshRun | null;
+  lastOkRun: RefreshRun | null;
   snapshotRunId: string | null;
   latencyMs: number | null;
   /** The repository answers, but its new alerts and changes could not be read. */
