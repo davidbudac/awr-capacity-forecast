@@ -6,6 +6,17 @@ each release is `dev/PLAN.md`.
 
 ## 27.2 (unreleased)
 
+### Added
+
+- Control center: a web app and a desktop app over the repository
+  ([docs/app.html](docs/app.html), [app/README.md](app/README.md)). It shows
+  the forecasts, alerts, anomalies, memory verdicts, models, targets and
+  knobs, runs and schedules the reports, the drill-downs, the health check,
+  collect, refresh and training, and sends alerts and reports to mail, Slack,
+  Teams, PagerDuty, a webhook or a folder. HTTP API, Prometheus and calendar
+  feeds. Opt-in, outside `install.sql`, no object in the database;
+  `suite_version` stays 27.1.
+
 ### Fixed
 
 - `create_owner.sql` grants CREATE SEQUENCE. A new owner without it could not

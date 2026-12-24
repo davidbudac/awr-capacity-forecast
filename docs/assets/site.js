@@ -19,6 +19,7 @@
     { file: "concepts.html",  label: "How it works" },
     { file: "architecture.html", label: "Architecture" },
     { file: "usage.html",     label: "Usage" },
+    { file: "app.html",       label: "Control center" },
     { file: "testing.html",   label: "Testing" },
     { file: "reference.html", label: "Reference" }
   ];

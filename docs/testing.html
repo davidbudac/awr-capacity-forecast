@@ -36,9 +36,10 @@
       <a class="nav-page" href="concepts.html"><span class="n">04</span> How it works</a>
       <a class="nav-page" href="architecture.html"><span class="n">05</span> Architecture</a>
       <a class="nav-page" href="usage.html"><span class="n">06</span> Usage</a>
-      <a class="nav-page" href="testing.html"><span class="n">07</span> Testing</a>
+      <a class="nav-page" href="app.html"><span class="n">07</span> Control center</a>
+      <a class="nav-page" href="testing.html"><span class="n">08</span> Testing</a>
       <div class="nav__group">Reference</div>
-      <a class="nav-page" href="reference.html"><span class="n">08</span> Reference</a>
+      <a class="nav-page" href="reference.html"><span class="n">09</span> Reference</a>
     </nav>
     <div class="sidebar__foot">
       <button class="theme-toggle" id="themeBtn" type="button">◐ System</button>
@@ -1094,7 +1095,10 @@ All fixture assertions passed.</pre>
               and exits 1 when any failed. It runs from any directory and needs bash, git, python3 and
               node. A NAME runs only the checks whose name contains it; <span class="inline">-v</span> also prints
               the output of the passing checks. The harness runs it first, and the GitHub workflow
-              <span class="inline">.github/workflows/check.yml</span> runs it on every push and pull request.</p>
+              <span class="inline">.github/workflows/check.yml</span> runs it on every push and pull request.
+              A second job of that workflow checks the <a href="app.html">control center</a>: types, unit
+              tests, the build and the built app in Chrome
+              (<span class="inline">cd app &amp;&amp; npm run check &amp;&amp; npm run build &amp;&amp; npm run test:ui</span>).</p>
               <p>The lints and the docs lint judge the repository: in a git checkout they read tracked
               files only (<span class="inline">test/repo_files.sh</span>), so a spooled report under
               <span class="inline">reports/</span> or an ad-hoc probe script does not fail them. A new file is

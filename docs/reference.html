@@ -36,9 +36,10 @@
       <a class="nav-page" href="concepts.html"><span class="n">04</span> How it works</a>
       <a class="nav-page" href="architecture.html"><span class="n">05</span> Architecture</a>
       <a class="nav-page" href="usage.html"><span class="n">06</span> Usage</a>
-      <a class="nav-page" href="testing.html"><span class="n">07</span> Testing</a>
+      <a class="nav-page" href="app.html"><span class="n">07</span> Control center</a>
+      <a class="nav-page" href="testing.html"><span class="n">08</span> Testing</a>
       <div class="nav__group">Reference</div>
-      <a class="nav-page" href="reference.html"><span class="n">08</span> Reference</a>
+      <a class="nav-page" href="reference.html"><span class="n">09</span> Reference</a>
     </nav>
     <div class="sidebar__foot">
       <button class="theme-toggle" id="themeBtn" type="button">◐ System</button>
@@ -589,8 +590,8 @@
             <tr><td><span class="k">CREATE MINING MODEL</span></td><td class="def">Optional, Tier 2 only; everything else installs without it. Must be granted <b>directly</b> to the owner: <span class="inline">cap_forecast_ml</span> is definer's rights and creates models with the owner's own privileges.</td></tr>
             <tr><td><span class="k">CREATE JOB</span></td><td class="def">Optional, <span class="inline">install_jobs.sql</span> only.</td></tr>
             <tr><td><span class="k">CREATE DATABASE LINK</span></td><td class="def">Every install but fixture, granted directly: <span class="inline">cap_repo.add_target</span> creates the link to each target.</td></tr>
-          </tbody>
             <tr><td><span class="k">CREATE SEQUENCE</span></td><td class="def">Every install but fixture, when the owner itself runs <span class="inline">install.sql</span>: <span class="inline">CAP_TARGET</span> and <span class="inline">CAP_COLLECT_LOG</span> have identity columns, and Oracle creates their sequences with the session user's privileges.</td></tr>
+          </tbody>
         </table>
       </div>
 

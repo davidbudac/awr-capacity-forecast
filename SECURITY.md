@@ -21,6 +21,8 @@ The suite runs inside Oracle Database with the privileges listed in
 | The ORDS OAuth client id and secret (Grafana path) | Printed once by `grafana/ords/awrcap_client.sql`; you keep them in the gitignored `grafana/.env` | Anyone who can read that file or the Grafana data source |
 | Elasticsearch and Kibana passwords (ELK path) | Environment variables of `elk/setup.sh` and of Logstash | The OS users that run them |
 | A webhook URL (`report/notify.sh`) | `AWRCAP_WEBHOOK_URL` or a file named by `--webhook-file`; passed to curl on standard input, never printed | The OS user that runs it |
+| Control center (`app/`): the owner's password per repository, channel secrets | In `control-center.db` of its data folder, encrypted with AES-256-GCM. The key is `AWRCAP_SECRET_KEY`, or `secret.key` in the same folder (mode 600) | The OS user that runs it |
+| Control center: passwords of its users, API tokens, sessions | The same file, as scrypt and SHA-256 hashes | Nobody can read them back |
 | Copied AWR (`CAP_H_*`) | The owner's schema | The owner, SYS, and anyone the owner grants |
 
 No `CAP_*` table stores a password. The copied AWR holds performance
@@ -41,6 +43,11 @@ the owner's schema as you treat the AWR it copies.
 - The ORDS module answers only with a bearer token of a client that holds
   the role `awrcap_reader`. Over plain HTTP the secret and the token travel
   unencrypted: put ORDS behind TLS outside a lab.
+- The control center acts as the suite's owner in the database, whoever is
+  signed in; its own roles (viewer, operator, administrator) decide who may
+  start what. It binds to 127.0.0.1 and speaks HTTP: put a TLS proxy in front
+  of it for others. On a wider address the first administrator needs the setup
+  code from the server's log.
 - The Grafana compose file binds to 127.0.0.1 and has anonymous access off
   by default.
 

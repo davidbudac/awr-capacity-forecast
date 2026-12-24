@@ -22,6 +22,7 @@ reports; no agent, no external ML service. Release 27.1
 · [one-page briefing](https://davidbudac.github.io/awr-capacity-forecast/demo/cap_brief_demo.html)
 · [documentation](https://davidbudac.github.io/awr-capacity-forecast/)
 · [15-minute tutorial](https://davidbudac.github.io/awr-capacity-forecast/tutorial.html)
+· [control center](https://davidbudac.github.io/awr-capacity-forecast/app.html)
 
 The samples are real output from a fictional database with 150 days of test AWR history.
 
@@ -186,6 +187,24 @@ monitoring tool. See [`standalone/tbspc_monitor.md`](standalone/tbspc_monitor.md
 Step by step: [Getting started](https://davidbudac.github.io/awr-capacity-forecast/start.html).
 Manual install, modes, privileges: [Reference](https://davidbudac.github.io/awr-capacity-forecast/reference.html#installer).
 
+## Control center
+
+A web app and a desktop app over the repository: forecasts, alerts, jobs,
+models, targets, knobs, every report, schedules, and delivery to mail, Slack,
+Teams, PagerDuty, webhooks, Prometheus and calendars.
+
+![The Runway page: every limit of four databases on one time line, ordered by the day it is reached](docs/assets/app-runway.png)
+
+```sh
+cd app && npm ci && npm run build && npm start     # http://127.0.0.1:7820, Node.js 24
+docker compose -f app/compose.yml up -d --build    # or in a container
+npm run desktop                                    # or as a desktop app, from app/
+```
+
+It connects as the suite's owner, needs no Oracle client and creates nothing in
+the database. Tour: [Control center](https://davidbudac.github.io/awr-capacity-forecast/app.html).
+Settings, roles, API: [app/README.md](app/README.md).
+
 ## Reports and integrations
 
 ![Every consumer reads the CAPR_ views: the SQL*Plus reports, ORDS for Grafana, the ELK export and the APEX app](docs/diagrams/readme/consumers.svg)
@@ -294,8 +313,8 @@ DEFINE deploy_mode = 'fixture'
 `test/check.sh` runs every check that needs no database: the generated-file
 checks, the lints, `test/docs_lint.sh` (the docs against the DDL) and the
 offline tests. The GitHub workflow
-`.github/workflows/check.yml` runs it on every push and pull request. CI
-runs no SQL: the fixture suite (about 100 minutes) and the other database
+`.github/workflows/check.yml` runs it on every push and pull request. A second job
+checks the control center (`app/`). CI runs no SQL: the fixture suite (about 100 minutes) and the other database
 levers run on the maintainer's 19.27 test database before a release, and
 [Testing](https://davidbudac.github.io/awr-capacity-forecast/testing.html#own-db)
 says how to run them on yours.
