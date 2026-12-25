@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { cpSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -60,20 +61,22 @@ test("the store and its journals are readable by their owner only", async (t) =>
 });
 
 test("a task's files are found after the data directory moved", (t) => {
+  // Ids are UUIDs, as the store makes them: a short one can also occur in the path of the temporary directory.
+  const id = randomUUID();
   const from = tempDir(t);
   const to = join(tempDir(t), "data");
   const open = (dir: string) => new Store(new Database(dir), SecretBox.open(dir, null));
   const old = open(from);
-  old.db.run("INSERT INTO tasks (id, kind, title, params, state, trigger, actor, created_at) VALUES ('t1', 'k', 't', '{}', 'ok', 'manual', 'a', '2026-12-25')");
-  const file = (name: string) => ({ taskId: "t1", name, mime: "text/plain", path: join(from, "tasks", "t1", "reports", name), bytes: 1 });
+  old.db.run("INSERT INTO tasks (id, kind, title, params, state, trigger, actor, created_at) VALUES (?, 'k', 't', '{}', 'ok', 'manual', 'a', '2026-12-25')", id);
+  const file = (name: string) => ({ taskId: id, name, mime: "text/plain", path: join(from, "tasks", id, "reports", name), bytes: 1 });
   assert.equal(old.addArtifact(file("a.txt")).path, file("a.txt").path);
   // As version 1 stored them.
-  old.db.run("INSERT INTO artifacts VALUES ('b', 't1', 'b.txt', 'text/plain', ?, 1, '2026-12-25')", file("b.txt").path);
-  old.db.run("INSERT INTO artifacts VALUES ('c', 't1', 'c.txt', 'text/plain', 'C:\\data\\tasks\\t1\\reports\\c.txt', 1, '2026-12-25')");
+  old.db.run("INSERT INTO artifacts VALUES ('b', ?, 'b.txt', 'text/plain', ?, 1, '2026-12-25')", id, file("b.txt").path);
+  old.db.run("INSERT INTO artifacts VALUES ('c', ?, 'c.txt', 'text/plain', ?, 1, '2026-12-25')", id, `C:\\data\\tasks\\${id}\\reports\\c.txt`);
   old.db.run("PRAGMA user_version = 1");
   old.db.close();
   cpSync(from, to, { recursive: true });
   const moved = open(to);
   t.after(() => moved.db.close());
-  assert.deepEqual(moved.artifacts("t1").map((a) => a.path), ["a.txt", "b.txt", "c.txt"].map((n) => join(to, "tasks", "t1", "reports", n)));
+  assert.deepEqual(moved.artifacts(id).map((a) => a.path), ["a.txt", "b.txt", "c.txt"].map((n) => join(to, "tasks", id, "reports", n)));
 });
