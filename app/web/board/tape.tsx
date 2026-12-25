@@ -8,7 +8,7 @@ import { api, query } from "../lib/api.ts";
 import { dbDate, duration, instant } from "../lib/format.ts";
 import { useRepo } from "../lib/repo.tsx";
 import { cx, Tip } from "../ui/kit.tsx";
-import { collects, jobInk, nightSteps, taskInk, type Ink } from "./ink.ts";
+import { collects, jobInk, nightSteps, runInk, taskInk, type Ink } from "./ink.ts";
 import { COLLECT, NIGHTLY } from "./model.ts";
 
 export interface Lane {
@@ -58,7 +58,7 @@ export function Tape({ lanes, from, to, now, label, rich, onInk }: { lanes: read
           {here > 0 && <i className="now-line" style={{ insetInlineStart: `${here}%` }} />}
           {l.past.filter((p) => (p.end ?? now) >= from && p.start <= to).map((p) => (
             <Tip key={p.key} text={<>{p.text}<br />{instant(new Date(p.start).toISOString())}, {p.end === null ? `running for ${duration((now - p.start) / 1000)}` : `took ${duration((p.end - p.start) / 1000)}`}</>}>
-              <Link href={p.href} {...(onInk ? { onClick: (e: MouseEvent) => { e.preventDefault(); onInk(p); } } : {})} className={cx("ink", p.tone)} aria-label={`${p.text}, ${instant(new Date(p.start).toISOString())}`} style={{ insetInlineStart: `${x(p.start)}%`, inlineSize: `${Math.max(0, x(p.end ?? now) - x(p.start))}%` }} />
+              <Link href={p.href} {...(onInk ? { onClick: (e: MouseEvent) => { e.preventDefault(); onInk(p); } } : {})} className={cx("ink", p.tone)} aria-label={`${p.text}, ${instant(new Date(p.start).toISOString())}`} style={{ ...(p.end === null ? { insetInlineEnd: `${100 - x(now)}%` } : { insetInlineStart: `${x(p.start)}%` }), inlineSize: `${Math.max(0, x(p.end ?? now) - x(p.start))}%` }} />
             </Tip>
           ))}
           {l.plan.filter((p) => p.at > now && p.at <= to).map((p) => <Tip key={p.at} text={<>{p.text}<br />{instant(new Date(p.at).toISOString())}, in {duration((p.at - now) / 1000)}</>}><i className="plan" style={{ insetInlineStart: `${x(p.at)}%` }} /></Tip>)}
@@ -97,10 +97,11 @@ export function useStageLanes({ jobs, jobRuns, log, runs, tasks, schedules }: { 
     const over = (list: readonly Ink[], i: Ink) => list.some((o) => i.start < (o.end ?? Infinity) + 60_000 && (i.end ?? Infinity) > o.start - 60_000);
     const copied = collects(log, ahead ?? 0);
     const collecting = own((k) => k === "op.collect" || k === "op.update").filter((t) => t.end === null || !over(copied, t));
-    const refreshes = runs.filter((r) => r.started_at).map((r): Ink => ({ key: `run ${r.run_id}`, start: db(r.started_at!), end: r.ended_at ? db(r.ended_at) : r.status === "RUNNING" ? null : db(r.started_at!), tone: r.status === "OK" ? "" : r.status === "RUNNING" ? "live" : "crit", text: r.status === "OK" ? `Refresh, ${r.n_alert ?? 0} alerts` : r.status === "RUNNING" ? "Refresh" : `Refresh failed. ${r.error_text ?? ""}`, href: "/jobs/tasks" }));
+    const mine = own((k) => k === "op.refresh");
+    const refreshes = runs.map((r) => runInk(r, ahead ?? 0)).filter((r) => r !== null).filter((r) => r.tone !== "off" || !over(mine, r));
     return {
       nightly: job(NIGHTLY, "Nightly run"), collect: [...copied, ...collecting, ...job(COLLECT, "Collect").filter((j) => !over(copied, j))],
-      train: [...own((k) => k.startsWith("model.")), ...jobRuns.filter((r) => r.jobName === NIGHTLY).flatMap((r) => nightSteps(r, ahead ?? 0).filter((s) => s.step === "RETRAIN").map((s): Ink => ({ key: `train ${r.logId}`, start: s.start, end: s.end, tone: s.ok ? "" : "crit", text: s.ok ? "Trained in the nightly run" : "Training failed in the nightly run", href: "/models" })))], refresh: [...refreshes, ...own((k) => k === "op.refresh").filter((t) => !over(refreshes, t))], report: own((k) => /^(report|drill|export)\./.test(k)),
+      train: [...own((k) => k.startsWith("model.")), ...jobRuns.filter((r) => r.jobName === NIGHTLY).flatMap((r) => nightSteps(r, ahead ?? 0).filter((s) => s.step === "RETRAIN").map((s): Ink => ({ key: `train ${r.logId}`, start: s.start, end: s.end, tone: s.ok ? "" : "crit", text: s.ok ? "Trained in the nightly run" : "Training failed in the nightly run", href: "/models" })))], refresh: [...refreshes, ...mine.filter((t) => !over(refreshes, t))], report: own((k) => /^(report|drill|export)\./.test(k)),
     };
   }, [jobs, jobRuns, log, runs, tasks, ahead]);
   const planned = (match: (s: ScheduleInfo) => boolean) => schedules.filter(match).flatMap((s) => (plans.schedule.get(s.id) ?? []).map((at) => ({ at, text: s.name })));

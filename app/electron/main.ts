@@ -159,7 +159,7 @@ nativeTheme.on("updated", () => {
 
 // ---- menu, tray, notifications ---------------------------------------------
 
-const PLACES: [string, string][] = [["Runway", "/"], ["Alerts", "/alerts"], ["Tablespaces", "/tablespaces"], ["Workload", "/workload"], ["Jobs", "/jobs"], ["Models", "/models"], ["Reports", "/reports"], ["Schedules", "/schedules"], ["Configuration", "/configuration"]];
+const PLACES: [string, string][] = [["Control room", "/"], ["Runway", "/runway"], ["Alerts", "/alerts"], ["Tablespaces", "/tablespaces"], ["Workload", "/workload"], ["Jobs", "/jobs"], ["Models", "/models"], ["Reports", "/reports"], ["Schedules", "/schedules"], ["Configuration", "/configuration"]];
 
 function buildMenu() {
   const items: MenuItemConstructorOptions[] = [

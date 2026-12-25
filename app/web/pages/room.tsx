@@ -5,7 +5,7 @@ import type { RepositoryStatus, TaskInfo } from "../../shared/domain.ts";
 import { useWidth } from "../charts/size.ts";
 import { BoardView } from "../board/board.tsx";
 import type { Board } from "../board/model.ts";
-import { useBoard, useControls, useJobRuns, useJobs, useSchedules, type Controls } from "../board/state.ts";
+import { useBoard, useControls, useJobRuns, useJobs, useRuns, useSchedules, type Controls } from "../board/state.ts";
 import { RANGES, Tape, useStageLanes, type Lane } from "../board/tape.tsx";
 import { duration, instant } from "../lib/format.ts";
 import { useLog } from "../lib/log.ts";
@@ -33,12 +33,15 @@ function Now({ board, tasks, lanes, now, c }: { board: Board; tasks: readonly Ta
   const next = lanes.flatMap((l) => l.plan).filter((p) => p.at > now).sort((a, b) => a.at - b.at).slice(0, 5);
   const drivers = [board.collect, board.nightly].filter((d) => d?.running);
   const off = [board.collect, board.nightly].filter((d) => d !== null && !d.job.enabled);
-  const running = tasks.length > 0 || drivers.length > 0;
+  /** Started from a shell, or by another control center: seen in the database, not to be stopped from here. */
+  const foreign = Object.values(board.stages).filter((s) => s.flow === "live" && !s.task && !s.job);
+  const running = tasks.length > 0 || drivers.length > 0 || foreign.length > 0;
   return (
     <aside className="now">
       <h2>{running ? "Running now" : "Up next"}</h2>
       {running ? <ul className="stack" style={{ gap: 12 }}>
         {drivers.map((d) => d && <li key={d.job.jobName} className="run-card"><div className="spread"><h3>{d.name}</h3>{canWrite && <Button small icon={<CircleStop />} aria-label={`Stop ${d.name}`} busy={c.job.isPending} onClick={() => c.job.mutate({ job: d.job.jobName, verb: "stop" })}>Stop</Button>}</div><span className="muted small">{d.note}, in the database</span></li>)}
+        {foreign.map((s) => <li key={s.id} className="run-card"><h3>{s.title}</h3><span className="muted small">{s.note}. Started outside this control center.</span></li>)}
         {tasks.map((t) => <RunCard key={t.id} task={t} c={c} />)}
       </ul> : next.length > 0 ? <ul className="next">{next.map((p) => <li key={`${p.at}${p.text}`}><span className="in">{duration((p.at - now) / 1000)}</span><span className="truncate">{p.text}</span><span className="muted small nowrap">{instant(new Date(p.at).toISOString())}</span></li>)}</ul>
         : <div className="stack loose"><p className="soft">{off.length > 0 ? "Nothing is planned. With both jobs on, the repository collects every hour and refreshes every night." : "Nothing is planned."}</p>
@@ -53,7 +56,7 @@ function Timeline({ board, tasks, now, c }: { board: Board; tasks: readonly Task
   const jobRuns = useJobRuns(jobs).data ?? [];
   const { status } = useRepo();
   const { rows: log } = useRows("collect_log", {}, { allDatabases: true, limit: 2000, enabled: status?.hasRepo === true });
-  const { rows: runs } = useRows("runs", {}, { allDatabases: true });
+  const runs = useRuns();
   const recent = useTasks({ limit: 200 }).data ?? [];
   const lanes = useStageLanes({ jobs: jobs ?? [], jobRuns, log, runs, tasks: recent, schedules: useSchedules() });
   const [ref, width] = useWidth<HTMLElement>();

@@ -182,10 +182,12 @@ export function boardOf(i: BoardInput): Board {
   const took = i.runs.filter((r) => r.status === "OK" && r.duration_sec).slice(0, 5).map((r) => r.duration_sec!).sort((a, b) => a - b);
   const refreshPace = pace(refreshStart ?? (refreshTask?.startedAt ? Date.parse(refreshTask.startedAt) : null), took[Math.floor(took.length / 2)] ?? refreshTask?.expectedSec);
   const refreshed = time(i.status.lastOkRun?.endedAt ?? i.status.lastOkRun?.startedAt);
-  const broke = !refreshing && i.status.lastRun !== null && i.status.lastRun.status !== "OK";
+  const broke = !refreshing && i.status.lastRun?.status === "FAILED";
+  const cut = !refreshing && i.status.lastRun?.status === "STOPPED";
+  const fits = i.runs.find((r) => r.status === "OK")?.n_fit;
   const refresh = stage("refresh", "Refresh", {
     flow: refreshing ? "live" : "idle", face: refreshing ? (refreshPace.progress === null ? "now" : `${Math.round(refreshPace.progress * 100)}%`) : shortAge(age(refreshed)), tone: broke ? "crit" : overdue(age(refreshed), 36),
-    note: refreshing ? refreshPace.note : broke ? "The last run failed" : i.runs[0]?.n_fit ? `${i.runs[0].n_fit} forecasts` : refreshed === null ? "Never" : "Forecasts are current",
+    note: refreshing ? refreshPace.note : broke ? "The last run failed" : cut ? "The last run was stopped" : fits ? `${fits} forecasts` : refreshed === null ? "Never" : "Forecasts are current",
     progress: refreshing ? refreshPace.progress : null, task: refreshTask, job: !refreshTask && refreshing && nightStart !== null ? NIGHTLY : null, queued: waiting("op.refresh", "op.update"),
   });
 

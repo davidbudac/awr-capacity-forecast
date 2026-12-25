@@ -7,6 +7,18 @@ const OWNER = "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')";
 const str = (v: unknown) => (v === null || v === undefined ? null : String(v));
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
+/**
+ * A refresh holds CAP_FIT_HIST exclusively from before its RUNNING row to its last commit, so a free table means
+ * its session is gone: a stopped job, a killed session, a restart. Whoever may not lock the table hears "alive".
+ */
+async function refreshIsDead(s: Session, runId: unknown): Promise<boolean> {
+  try {
+    await s.exec("LOCK TABLE cap_fit_hist IN ROW SHARE MODE NOWAIT");
+    await s.rollback();
+  } catch { return false; }
+  return (await s.one("SELECT status FROM capr_runs WHERE run_id = :id", { id: String(runId) }))?.status === "RUNNING";
+}
+
 export async function probeStatus(s: Session): Promise<RepositoryStatus> {
   const t0 = performance.now();
   const id = (await s.one(`
@@ -34,7 +46,7 @@ export async function probeStatus(s: Session): Promise<RepositoryStatus> {
   status.deployMode = (cfg?.m as RepositoryStatus["deployMode"]) ?? "unknown";
   const runs = await s.query("SELECT * FROM (SELECT run_id, status, started_at, ended_at, as_of_day FROM capr_runs ORDER BY run_id DESC) WHERE ROWNUM <= 20");
   const run = (r: Row) => ({ runId: String(r.run_id), status: String(r.status), startedAt: String(r.started_at), endedAt: str(r.ended_at), asOfDay: String(r.as_of_day) });
-  if (runs[0]) status.lastRun = run(runs[0]);
+  if (runs[0]) status.lastRun = run(runs[0].status === "RUNNING" && (await refreshIsDead(s, runs[0].run_id)) ? { ...runs[0], status: "STOPPED" } : runs[0]);
   const ok = runs.find((r) => r.status === "OK");
   if (ok) status.lastOkRun = run(ok);
   if (has("CAPR_FIT_S")) status.snapshotRunId = str((await s.one("SELECT MAX(snap_run_id) AS run_id FROM capr_container_s"))?.run_id);

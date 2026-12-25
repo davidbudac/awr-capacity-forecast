@@ -526,6 +526,16 @@ server. Read `app/README.md` first. What bites:
   them. A view that gains a column: rerun `dev/gen_rows.ts` (`shared/rows.ts`).
 - **A new top-level folder a driver includes** joins `SUITE` in `dev/build.mjs`,
   the list of files bundled with the app, else the built app lacks it.
+- **The control room is a pure function:** `web/board/model.ts` turns what was read
+  into sources, stages, drivers and outlets with a flow (idle / live / fault /
+  off), and the title that says the situation; `layout.ts` places it, `board.tsx`
+  draws it. A new state is a case there plus one in `test/unit/board.test.ts`,
+  never a condition in the drawing. Colour is reserved: blue runs, amber and red
+  are trouble, everything else is ink.
+- **A killed refresh leaves `CAP_RUN.status` RUNNING for good.** `probeStatus`
+  (`server/oracle/repository.ts`) takes `CAP_FIT_HIST` in ROW SHARE NOWAIT: free
+  means dead, and the app says STOPPED. `refresh` must keep that exclusive lock
+  from before the RUNNING row to its last commit.
 - **Long database work outlives the app:** collect, refresh and training are
   one-off jobs `CAP_CC_<hex>`; `runner.resume()` picks them up at start. A script
   task (a LIVE drill, doctor) dies with the server, and `npm run dev` restarts

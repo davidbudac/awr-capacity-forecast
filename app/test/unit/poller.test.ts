@@ -14,19 +14,20 @@ function repository(t: TestContext) {
   const id = store.saveConnection(null, { name: "Production", connectString: "db.example.com/pdb1", username: "awrcap", password: "secret", schema: null, readOnly: false });
   const seen: ServerEvent[] = [];
   bus.subscribe((e) => seen.push(e));
-  const db = { newest: "400001", rows: [] as Row[], log: 1, broken: null as RegExp | null };
+  const db = { newest: "400001", rows: [] as Row[], log: 1, broken: null as RegExp | null, refresh: "none" as "none" | "running" | "killed" };
   const query = async (sql: string): Promise<Row[]> => {
     if (db.broken?.test(sql)) throw new Error("ORA-00937: not a single-group group function");
     if (/all_objects/.test(sql)) return ["CAP_CONFIG", "CAPR_RUNS", "CAP_RESULTS", "CAP_REPO"].map((object_name) => ({ object_name, object_type: "VIEW", status: "VALID" }));
     if (/MAX\(event_id\)/.test(sql)) return [{ event_id: db.newest }];
     if (/capr_alert_events/.test(sql)) return db.rows;
     if (/cap_collect_log/.test(sql)) return [{ v: `${db.log}:ECOMPRDY` }];
-    if (/capr_runs/.test(sql)) return [];
+    if (/capr_runs/.test(sql)) return db.refresh === "none" ? [] : [{ run_id: "7", status: "RUNNING", started_at: "2026-12-24T01:00:00", ended_at: null, as_of_day: "2026-12-24T00:00:00" }];
     return [{ v: "1", schema_name: "AWRCAP" }];
   };
-  const session = { query, one: async (sql: string) => (await query(sql))[0] ?? null, raw: { oracleServerVersionString: "19.27.0.0.0" } } as unknown as Session;
+  const exec = async () => { if (db.refresh === "running") throw new Error("ORA-00054: resource busy"); };
+  const session = { query, exec, rollback: async () => {}, one: async (sql: string) => (await query(sql))[0] ?? null, raw: { oracleServerVersionString: "19.27.0.0.0" } } as unknown as Session;
   const gateway = { use: (_id: string, _action: string, fn: (s: Session) => Promise<unknown>) => fn(session) } as unknown as OracleGateway;
-  return { id, db, store, seen, poller: new Poller(store, gateway, bus, dispatcher) };
+  return { id, db, store, seen, bus, poller: new Poller(store, gateway, bus, dispatcher) };
 }
 
 test("a new connection starts at the present, later events are delivered once", async (t) => {
@@ -55,4 +56,26 @@ test("alerts are delivered while the change check fails, and the failure is told
   db.broken = null;
   await poller.look(id);
   assert.equal((await poller.status(id)).watchError, null);
+});
+
+test("a refresh killed from outside is noticed, though its row stays as it was", async (t) => {
+  const { id, db, seen, poller } = repository(t);
+  db.refresh = "running";
+  await poller.look(id);
+  await poller.look(id);
+  assert.equal(seen.length, 0);
+  db.refresh = "killed";
+  await poller.look(id);
+  assert.deepEqual(seen.filter((e) => e.type === "changed").map((e) => e.topics), [["run"]]);
+  assert.equal((await poller.status(id)).lastRun?.status, "STOPPED");
+});
+
+test("after a change nobody is told the status from before it", async (t) => {
+  const { id, db, bus, poller } = repository(t);
+  db.refresh = "running";
+  assert.equal((await poller.status(id)).lastRun?.status, "RUNNING");
+  db.refresh = "killed";
+  assert.equal((await poller.status(id)).lastRun?.status, "RUNNING");
+  bus.emit({ type: "changed", connectionId: id, topics: ["run"] });
+  assert.equal((await poller.status(id)).lastRun?.status, "STOPPED");
 });

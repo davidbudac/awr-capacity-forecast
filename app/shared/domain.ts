@@ -37,6 +37,7 @@ export interface ConnectionInfo {
 /** What the server learned about a repository the last time it probed it. */
 export interface RefreshRun {
   runId: string;
+  /** CAP_RUN's own status (RUNNING, OK, FAILED), or STOPPED: it was ended from outside and its row never closed. */
   status: string;
   startedAt: string;
   endedAt: string | null;

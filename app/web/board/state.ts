@@ -1,8 +1,10 @@
+import { useMemo } from "react";
 import type { AlertRuleInfo, ChannelInfo, JobInfo, JobRun, ScheduleInfo, TaskInfo } from "../../shared/domain.ts";
 import { api, query, Unread, useAction, useApi } from "../lib/api.ts";
 import { dbDate } from "../lib/format.ts";
 import { useNow, useRepo, useRows, useTasks } from "../lib/repo.tsx";
 import { jobName } from "../lib/words.ts";
+import { settled } from "./ink.ts";
 import { boardOf, type Board, type Stage } from "./model.ts";
 
 const NONE: never[] = [];
@@ -22,6 +24,12 @@ export const useSchedules = () => {
 };
 export const useChannels = () => useApi<ChannelInfo[]>(["channels"], "/channels", { refetchInterval: 60_000 }).data ?? (NONE as ChannelInfo[]);
 
+export const useRuns = (optional = false) => {
+  const { status } = useRepo();
+  const { rows } = useRows("runs", {}, { allDatabases: true, optional });
+  return useMemo(() => settled(rows, status?.lastRun), [rows, status?.lastRun]);
+};
+
 /** Everything the board draws, as of now. Null until the parts that would change its shape have arrived. */
 export function useBoard(): { board: Board; now: number; tasks: TaskInfo[] } | null {
   const { status, ahead, connection } = useRepo();
@@ -30,7 +38,7 @@ export function useBoard(): { board: Board; now: number; tasks: TaskInfo[] } | n
   const log = useRows("collect_log", {}, { ...all, limit: 400, enabled: status?.hasRepo === true });
   const models = useRows("models", {}, all);
   const alerts = useRows("alerts", {}, all);
-  const runs = useRows("runs", {}, all);
+  const runs = useRuns();
   const jobs = useJobs();
   const tasks = useTasks({ state: "queued,running", limit: 50 }).data ?? NONE;
   const lastReport = useTasks({ kind: "report.*", state: "ok", limit: 1 }).data?.[0] ?? null;
@@ -42,7 +50,7 @@ export function useBoard(): { board: Board; now: number; tasks: TaskInfo[] } | n
   if (jobs.error && !jobs.data) throw new Unread(jobs.error.message, ["c", connection?.id, "jobs"]);
   if (!status?.installed || ahead === null || targets.loading || jobs.isPending) return null;
   const board = boardOf({
-    now, at: (s) => dbDate(s).getTime() + ahead, status, targets: targets.rows, log: log.rows, models: models.rows, alerts: alerts.rows, runs: runs.rows, jobs: jobs.data ?? NONE, tasks, lastReport, schedules, channels,
+    now, at: (s) => dbDate(s).getTime() + ahead, status, targets: targets.rows, log: log.rows, models: models.rows, alerts: alerts.rows, runs, jobs: jobs.data ?? NONE, tasks, lastReport, schedules, channels,
     rules: rules.filter((r) => r.connectionId === null || r.connectionId === connection?.id),
   });
   return { board, now, tasks };

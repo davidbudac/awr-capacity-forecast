@@ -41,6 +41,8 @@ export class Poller {
     this.#bus = bus;
     this.#dispatcher = dispatcher;
     this.#everyMs = everyMs;
+    // Whoever hears of a change asks for the status next, and must not get the one from before it.
+    bus.subscribe((e) => { if (e.type === "changed") this.#status.delete(e.connectionId); });
   }
 
   /** The first look waits a moment: the desktop shell joins the stream right after the start and must hear it. */
@@ -83,7 +85,7 @@ export class Poller {
     try {
       const status = await this.#probe(id, 0);
       if (!status.reachable || !status.installed) return;
-      const results = await Promise.allSettled([this.#deliver(id, epoch), this.#db.use(id, "poll", (s) => this.#compare(id, s, status.hasRepo), { timeoutMs: 30_000 })]);
+      const results = await Promise.allSettled([this.#deliver(id, epoch), this.#db.use(id, "poll", (s) => this.#compare(id, s, status), { timeoutMs: 30_000 })]);
       if (this.#epoch.get(id) !== epoch) return;
       this.#report(id, [...new Set(results.flatMap((r) => (r.status === "rejected" ? [String((r.reason as Error).message)] : [])))].join(" "));
     } finally {
@@ -112,10 +114,12 @@ export class Poller {
     if (loud) this.#bus.emit({ type: "alert", connectionId: id, ...loud });
   }
 
-  async #compare(id: string, s: Session, hasRepo: boolean) {
+  async #compare(id: string, s: Session, status: RepositoryStatus) {
     const before = this.#seen.get(id);
     const now = new Map<string, string>();
-    for (const [topic, sql] of Object.entries({ ...FINGERPRINTS, ...(hasRepo ? { targets: REPO_FINGERPRINT } : {}) })) now.set(topic, String((await s.one(sql))?.v ?? ""));
+    for (const [topic, sql] of Object.entries({ ...FINGERPRINTS, ...(status.hasRepo ? { targets: REPO_FINGERPRINT } : {}) })) now.set(topic, String((await s.one(sql))?.v ?? ""));
+    // A killed refresh leaves its row as it was: only the probe knows.
+    now.set("run", `${now.get("run")}:${status.lastRun?.status}`);
     this.#seen.set(id, now);
     if (!before) return;
     const topics = [...now].filter(([t, v]) => before.get(t) !== v).map(([t]) => t as ChangeTopic);

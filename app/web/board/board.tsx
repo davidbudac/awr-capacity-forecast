@@ -11,7 +11,7 @@ import { IntervalDialog } from "../pages/jobs.tsx";
 import { Button, cx, Dot, Menu, MenuItem, Notice, Pop, severityTone, Status, Switch } from "../ui/kit.tsx";
 import { elbow, MOST_OUTLETS, MOST_SOURCES, planOf, WIDE_ENOUGH, type Plan } from "./layout.ts";
 import type { Board, Driver, Flow, Outlet, Source, Stage, StageId } from "./model.ts";
-import { useControls, type Controls } from "./state.ts";
+import { useControls, useRuns, type Controls } from "./state.ts";
 
 const CHANNEL: Record<Outlet["channel"]["type"], string> = { email: "E-mail", slack: "Slack", teams: "Teams", pagerduty: "PagerDuty", webhook: "Webhook", folder: "Folder" };
 const at = (x: number, y: number, more: CSSProperties = {}): CSSProperties => ({ insetInlineStart: x, insetBlockStart: y, ...more });
@@ -47,7 +47,7 @@ function StageBody({ s, board, now }: { s: Stage; board: Board; now: number }) {
   const { status } = useRepo();
   const { rows: alerts } = useRows("alerts", {}, { allDatabases: true, optional: true });
   const { rows: models } = useRows("models", {}, { allDatabases: true, optional: true });
-  const { rows: runs } = useRows("runs", {}, { allDatabases: true, optional: true });
+  const runs = useRuns(true);
   switch (s.id) {
     case "collect": {
       const bad = board.sources.filter((x) => x.flow === "fault");
@@ -58,8 +58,8 @@ function StageBody({ s, board, now }: { s: Stage; board: Board; now: number }) {
       return <><Facts rows={[["Models", num(models.length)], ["Failed", num(bad.length)], ["Last training", s.face === "–" ? "never" : s.flow === "live" ? "running now" : `${s.face === "now" ? "just now" : `${s.face} ago`}`]]} />{bad[0] && <Notice tone="warn">{bad[0].series_key}: {bad[0].last_error}</Notice>}</>;
     }
     case "refresh": {
-      const last = runs[0];
-      return <><Facts rows={[["Shown on every page", status?.lastOkRun ? `run ${status.lastOkRun.runId}` : "nothing yet"], last?.n_fit != null && ["Forecasts", num(last.n_fit)], last?.n_alert != null && ["Alerts", num(last.n_alert)], last?.duration_sec != null && ["The last one took", duration(last.duration_sec)]]} />{s.tone === "crit" && last?.error_text && <Notice tone="crit">{last.error_text}</Notice>}</>;
+      const last = runs.find((r) => r.status === "OK");
+      return <><Facts rows={[["Shown on every page", status?.lastOkRun ? `run ${status.lastOkRun.runId}` : "nothing yet"], last?.n_fit != null && ["Forecasts", num(last.n_fit)], last?.n_alert != null && ["Alerts", num(last.n_alert)], last?.duration_sec != null && ["The last one took", duration(last.duration_sec)]]} />{s.tone === "crit" && runs[0]?.error_text && <Notice tone="crit">{runs[0].error_text}</Notice>}</>;
     }
     case "report":
       return <Facts rows={[["Last one", s.note], ["Schedules on", `${board.schedules.on} of ${board.schedules.all.length}`], board.schedules.next && ["Next", `${board.schedules.next.name}, in ${duration((Date.parse(board.schedules.next.nextRunAt!) - now) / 1000)}`]]} />;

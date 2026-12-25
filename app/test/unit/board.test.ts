@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChannelInfo, JobInfo, JobRun, RepositoryStatus, ScheduleInfo, TaskInfo } from "../../shared/domain.ts";
 import type { Rows } from "../../shared/rows.ts";
-import { collects, jobInk, nightSteps, taskInk } from "../../web/board/ink.ts";
+import { collects, jobInk, nightSteps, runInk, settled, taskInk } from "../../web/board/ink.ts";
 import { boardOf, COLLECT, NIGHTLY, shortAge, type BoardInput } from "../../web/board/model.ts";
 import { inWindow, windowOf, windowState, type State } from "../../web/board/windows.ts";
 import { along, flagLevels, type Flag } from "../../web/charts/lines.ts";
@@ -86,6 +86,18 @@ test("the next schedule is the one of the schedules that are on", () => {
   const b = board({ schedules: [s("Late", 90), s("Off", 1, false), s("Soon", 3)] });
   assert.deepEqual([b.schedules.next?.name, b.schedules.note, b.schedules.on], ["Soon", "Next in 3 min", 2]);
   assert.match(b.lead, /Next is Soon, in 3 min\.$/);
+});
+
+test("a refresh ended from outside is neither running nor a failure", () => {
+  const row = (run_id: string, status: string) => ({ run_id, status, started_at: db(NOW - HOUR), ended_at: null, n_fit: status === "OK" ? 36 : null }) as Rows["runs"];
+  const runs = [row("3", "RUNNING"), row("2", "RUNNING"), row("1", "OK")];
+  const last = { ...run("RUNNING", NOW - HOUR, null), runId: "3" };
+  assert.deepEqual(settled(runs, last).map((r) => r.status), ["RUNNING", "STOPPED", "OK"]);
+  const stopped = settled(runs, { ...last, status: "STOPPED" });
+  assert.deepEqual(stopped.map((r) => r.status), ["STOPPED", "STOPPED", "OK"]);
+  const b = board({ runs: stopped }, { lastRun: { ...last, status: "STOPPED" } });
+  assert.deepEqual([b.stages.refresh.flow, b.stages.refresh.tone, b.stages.refresh.note, b.title], ["idle", "", "The last run was stopped", "All quiet"]);
+  assert.deepEqual([runInk(runs[0]!, 0)!.end, runInk(stopped[0]!, 0)!.end], [null, NOW - HOUR]);
 });
 
 test("ages that fit in a circle", () => assert.deepEqual([null, 10_000, 12 * MIN, 47 * HOUR, 49 * HOUR].map(shortAge), ["–", "now", "12 m", "47 h", "2 d"]));

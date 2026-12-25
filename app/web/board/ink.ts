@@ -1,5 +1,5 @@
 /** Runs as marks on a strip chart, from what the database and the server wrote down about them. */
-import { isDone, type JobRun, type TaskInfo } from "../../shared/domain.ts";
+import { isDone, type JobRun, type RefreshRun, type TaskInfo } from "../../shared/domain.ts";
 import type { Rows } from "../../shared/rows.ts";
 import { dbDate } from "../lib/format.ts";
 
@@ -30,6 +30,23 @@ export function collects(log: readonly Rows["collect_log"][], ahead: number): In
   const said = (s: Set<string>) => (s.size > 3 ? `${s.size} databases` : [...s].join(", "));
   return out.map((b) => ({ key: `collect ${b.start}`, start: b.start, end: b.end, tone: b.bad.size === 0 ? "" as const : b.ok.size ? "part" as const : "crit" as const, text: [b.ok.size ? `Copied ${said(b.ok)}` : "", b.bad.size ? `${b.ok.size ? "no" : "No"} answer from ${said(b.bad)}` : ""].filter(Boolean).join(", "), href: "/targets" }));
 }
+
+const RUN: Record<string, { tone: Ink["tone"]; text: (r: Rows["runs"]) => string }> = {
+  OK: { tone: "", text: (r) => `Refresh, ${r.n_alert ?? 0} alerts` },
+  RUNNING: { tone: "live", text: () => "Refresh" },
+  STOPPED: { tone: "off", text: () => "Refresh, stopped" },
+  FAILED: { tone: "crit", text: (r) => `Refresh failed. ${r.error_text ?? ""}` },
+};
+export function runInk(r: Rows["runs"], ahead: number): Ink | null {
+  if (!r.started_at) return null;
+  const at = (s: string) => dbDate(s).getTime() + ahead;
+  const { tone, text } = RUN[r.status!] ?? RUN.FAILED!;
+  return { key: `run ${r.run_id}`, start: at(r.started_at), end: tone === "live" ? null : at(r.ended_at ?? r.started_at), tone, text: text(r), href: "/jobs/tasks" };
+}
+
+/** Runs still marked RUNNING although the repository's probe says that none of them is: they were stopped. */
+export const settled = (runs: readonly Rows["runs"][], last: RefreshRun | null | undefined): Rows["runs"][] =>
+  runs.map((r) => (r.status === "RUNNING" && !(last?.status === "RUNNING" && last.runId === r.run_id) ? { ...r, status: "STOPPED" } : r));
 
 /** The steps a nightly run printed, one after the other from its start. */
 export function nightSteps(r: JobRun, ahead: number): { step: string; ok: boolean; start: number; end: number }[] {

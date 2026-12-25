@@ -99,6 +99,9 @@ server/     Hono over HTTP, node:sqlite for the store, node-oracledb (thin)
   tasks/      everything that runs, with its log and files
   notify/     channels, alert rules, deliveries
 web/        React, no component library beyond Radix and cmdk
+  board/      the control room: model.ts turns the reads into a state (pure, tested),
+              layout.ts places it, board.tsx draws and switches it; tank, dial, alert panel, tape
+  charts/     time series, stacked areas, runway
 electron/   the window, tray and notifications around the same server
 dev/        build scripts, the engine's parity check, the demo fleet
 ```
@@ -115,6 +118,10 @@ when it starts.
 A new report or operation is a row in `server/tasks/kinds.ts`, a new channel one
 in `server/notify/channels.ts`, a new view one in `server/oracle/datasets.ts`.
 The pages, the scheduler, the API and the command palette read those tables.
+
+A refresh whose session was killed leaves its `CAP_RUN` row at RUNNING. The
+server tells the two apart by the lock a live refresh holds on `CAP_FIT_HIST`
+and calls the dead one `STOPPED`.
 
 ## Develop
 
