@@ -7,6 +7,10 @@ each release is `dev/PLAN.md`.
 
 ## Unreleased
 
+### Changed
+
+- Control center: a new icon for the desktop app.
+
 ### Fixed
 
 - Control center: a schedule that keeps its last N runs could delete the newest
