@@ -28,6 +28,7 @@ test("two first visitors at once make one administrator", async (t) => {
   assert.equal(c.services.store.userCount(), 1);
 });
 test("a server others can reach asks for the code in its log", async (t) => {
+  assert.equal((await testServer(t, { publicUrl: "https://awr.example.com" }).call("GET", "session")).body.setup, "code", "behind a proxy");
   const c = testServer(t, { host: "0.0.0.0" });
   assert.equal((await c.call("GET", "session")).body.setup, "code");
   assert.equal((await c.call("POST", "setup", ADMIN)).body.error.code, "wrong_code");

@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { readFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { relative, join } from "node:path";
+import { join } from "node:path";
 import type { Config } from "./config.ts";
 import { AppError, oracleMessage } from "./errors.ts";
 import { EventBus } from "./events.ts";
@@ -86,7 +86,8 @@ export function createHttp(sv: Services): Hono {
   });
 
   if (config.webRoot) {
-    const root = relative(process.cwd(), config.webRoot) || ".";
+    // Absolute: Electron opens no file inside its package through a path with "..".
+    const root = config.webRoot;
     const index = join(config.webRoot, "index.html");
     app.use("/assets/*", serveStatic({ root, onFound: (_p, c) => { c.header("cache-control", "public, max-age=31536000, immutable"); } }));
     app.get("/assets/*", () => {
