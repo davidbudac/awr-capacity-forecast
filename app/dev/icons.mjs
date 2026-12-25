@@ -1,4 +1,4 @@
-// Draws the app and tray icons from web/public/icon.svg. Rerun after a change of the mark; the PNGs are committed.
+// Draws the app icons from electron/icon.svg and the tray icons from web/public/icon.svg. Rerun after a change of either; the PNGs are committed.
 import { chromium } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -7,11 +7,12 @@ const mark = readFileSync(new URL("../web/public/icon.svg", import.meta.url), "u
 const strokes = (line, limit) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2 28 28"><g fill="none" stroke-width="3.6" stroke-linecap="round"><path d="M6 23.5 17.5 12M20.2 9.3 23 6.5" stroke="${line}"/><path d="M26.4 5v22" stroke="${limit}"/></g></svg>`;
 const tray = mark;
 const trayCrit = mark.replace('fill="#28493f"', 'fill="#c8142c"').replace('stroke="#8fb4ff"', 'stroke="#ffffff"').replace('stroke="#ff6a61"', 'stroke="#ffffff"');
-/** macOS draws icons on an 824 px plate inside 1024. */
-const plate = mark.replace('viewBox="0 0 32 32"', 'viewBox="-3.9 -3.9 39.8 39.8"');
+/** macOS draws icons on an 824 px plate inside 1024; elsewhere the plate fills the icon and casts no shadow. */
+const plate = readFileSync(new URL("../electron/icon.svg", import.meta.url), "utf8");
+const full = plate.replace('viewBox="0 0 1024 1024"', 'viewBox="100 100 824 824"').replace(' filter="url(#drop)"', "");
 
 const icons = [
-  ["icon.png", mark, 512], ["icon-1024.png", plate, 1024],
+  ["icon.png", full, 512], ["icon-1024.png", plate, 1024],
   ["tray.png", tray, 22], ["tray@2x.png", tray, 44], ["tray-crit.png", trayCrit, 22], ["tray-crit@2x.png", trayCrit, 44],
   ["trayTemplate.png", strokes("#000", "#000"), 16], ["trayTemplate@2x.png", strokes("#000", "#000"), 32],
 ];

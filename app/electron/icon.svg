@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<!-- The app icon, on the 824 px plate macOS expects: measured usage, its forecast, the limit. dev/icons.mjs draws the PNGs. -->
+<defs>
+<linearGradient id="plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f7261"/><stop offset=".5" stop-color="#28493f"/><stop offset="1" stop-color="#172c25"/></linearGradient>
+<radialGradient id="light" cx=".3" cy="0" r=".9"><stop offset="0" stop-color="#bfe8d2" stop-opacity=".28"/><stop offset="1" stop-color="#bfe8d2" stop-opacity="0"/></radialGradient>
+<linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".42"/><stop offset=".35" stop-color="#fff" stop-opacity=".06"/><stop offset="1" stop-color="#fff" stop-opacity=".04"/></linearGradient>
+<linearGradient id="paper" gradientUnits="userSpaceOnUse" x1="0" y1="430" x2="0" y2="760"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#d9e6d8"/></linearGradient>
+<linearGradient id="blue" gradientUnits="userSpaceOnUse" x1="0" y1="290" x2="0" y2="480"><stop offset="0" stop-color="#b4ccff"/><stop offset="1" stop-color="#7ba4ff"/></linearGradient>
+<linearGradient id="coral" gradientUnits="userSpaceOnUse" x1="0" y1="220" x2="0" y2="800"><stop offset="0" stop-color="#ff8d80"/><stop offset="1" stop-color="#f04f4a"/></linearGradient>
+<radialGradient id="glow"><stop offset="0" stop-color="#ff6a61" stop-opacity=".6"/><stop offset="1" stop-color="#ff6a61" stop-opacity="0"/></radialGradient>
+<filter id="soft" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="12" stdDeviation="13" flood-color="#07130f" flood-opacity=".5"/></filter>
+<filter id="drop" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#000" flood-opacity=".3"/></filter>
+<clipPath id="in"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#plate)" filter="url(#drop)"/>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#light)"/>
+<g stroke="#dff5e8" stroke-opacity=".13" stroke-width="8" stroke-linecap="round"><path d="M212 332H650M212 472H650M212 612H650M212 752H650"/></g>
+<circle cx="770" cy="318" r="200" fill="url(#glow)" clip-path="url(#in)"/>
+<g fill="none" stroke-linecap="round" filter="url(#soft)">
+<path d="M252 712C366 700 452 624 524 512" stroke="url(#paper)" stroke-width="80"/><path d="M594 402 636 336" stroke="url(#blue)" stroke-width="80"/><path d="M772 262v500" stroke="url(#coral)" stroke-width="80"/></g>
+<rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#rim)" stroke-width="6"/></svg>
