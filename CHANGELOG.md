@@ -4,6 +4,28 @@ User-visible changes per release. The suite records its release in the
 knob `suite_version` (`doctor.sql` prints it). The milestone log behind
 each release is `dev/PLAN.md`.
 
+## 27.2 (unreleased)
+
+### Added
+
+- Control center: a web app and a desktop app over the repository
+  ([docs/app.html](docs/app.html), [app/README.md](app/README.md)). Its control
+  room draws what runs, where, and what is due, and is where databases, jobs and
+  channels are switched, started and stopped. The other pages show the
+  forecasts, alerts, anomalies, memory verdicts, models, targets and knobs, run
+  and schedule the reports, the drill-downs, the health check, collect, refresh
+  and training, and send alerts and reports to mail, Slack, Teams, PagerDuty, a
+  webhook or a folder. HTTP API, Prometheus and calendar feeds. Opt-in, outside
+  `install.sql`, no object in the database; `suite_version` stays 27.1.
+
+### Fixed
+
+- `create_owner.sql` grants CREATE SEQUENCE. A new owner without it could not
+  install in repository mode (`CAP_TARGET` has an identity column:
+  ORA-01031). `doctor.sql` checks it. An existing owner has it already.
+- The HTML report over a fleet named itself after its first database. It now
+  says how many databases it covers.
+
 ## 27.1 (2026-12-17): fixes after a review of 27.0
 
 A review of 27.0 before a wider announcement found defects in every layer.

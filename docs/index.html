@@ -36,9 +36,10 @@
       <a class="nav-page" href="concepts.html"><span class="n">04</span> How it works</a>
       <a class="nav-page" href="architecture.html"><span class="n">05</span> Architecture</a>
       <a class="nav-page" href="usage.html"><span class="n">06</span> Usage</a>
-      <a class="nav-page" href="testing.html"><span class="n">07</span> Testing</a>
+      <a class="nav-page" href="app.html"><span class="n">07</span> Control center</a>
+      <a class="nav-page" href="testing.html"><span class="n">08</span> Testing</a>
       <div class="nav__group">Reference</div>
-      <a class="nav-page" href="reference.html"><span class="n">08</span> Reference</a>
+      <a class="nav-page" href="reference.html"><span class="n">09</span> Reference</a>
     </nav>
     <div class="sidebar__foot">
       <button class="theme-toggle" id="themeBtn" type="button">◐ System</button>
@@ -130,7 +131,8 @@
       </section>
 
       <p>Output is a set of <span class="inline">CAPR_</span> views, read by SQL*Plus reports (text,
-        HTML, CSV) and, optionally, Kibana, Grafana or an APEX app.</p>
+        HTML, CSV), by the <a href="app.html">control center</a> (a web and desktop app that also runs
+        and schedules everything) and, optionally, Kibana, Grafana or an APEX app.</p>
 
       <!-- ===================== WHAT IT ANSWERS ===================== -->
       <div class="section-head" id="what">
@@ -288,6 +290,7 @@
             <tr><td><code>CREATE MINING MODEL</code></td><td>Tier 2 only</td></tr>
             <tr><td><code>CREATE JOB</code></td><td>the optional scheduler jobs</td></tr>
             <tr><td><code>CREATE DATABASE LINK</code></td><td>one link per target, created by <span class="inline">cap_repo.add_target</span></td></tr>
+            <tr><td><code>CREATE SEQUENCE</code></td><td>the identity columns of <span class="inline">CAP_TARGET</span> and <span class="inline">CAP_COLLECT_LOG</span></td></tr>
             <tr><td><code>QUOTA</code> on the default permanent tablespace (1G by hand, <code>UNLIMITED</code> from quickstart and the profiles)</td><td>the tables and models</td></tr>
           </tbody>
         </table>
@@ -366,14 +369,20 @@
           <p>Reports, knobs, Tier 2, and the Kibana, Grafana and APEX paths.</p>
           <div class="go">Usage →</div>
         </a>
-        <a class="card" href="testing.html">
+        <a class="card" href="app.html">
           <div class="k">07 · Guide</div>
+          <h3>Control center</h3>
+          <p>The web and desktop app: forecasts, alerts, jobs, models, reports, schedules.</p>
+          <div class="go">Control center →</div>
+        </a>
+        <a class="card" href="testing.html">
+          <div class="k">08 · Guide</div>
           <h3>Testing</h3>
           <p>The fixture self-check against known answers.</p>
           <div class="go">Testing →</div>
         </a>
         <a class="card" href="reference.html">
-          <div class="k">08 · Reference</div>
+          <div class="k">09 · Reference</div>
           <h3>Reference</h3>
           <p>Every knob, every object, the advanced install and the caveats.</p>
           <div class="go">Reference →</div>

@@ -1,0 +1,179 @@
+[
+ {
+  "call": "execute",
+  "text": "SELECT INTERVAL '8' HOUR a, NUMTODSINTERVAL(8, 'HOUR') b, CAST(NUMTODSINTERVAL(90, 'MINUTE') AS INTERVAL DAY(3) TO SECOND(0)) c, NUMTODSINTERVAL(-1.5, 'DAY') d FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "timestamp",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "timestamp",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "timestamp",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "timestamp",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "+00 08:00:00",
+    "+000000000 08:00:00.000000000",
+    "+000 01:30:00",
+    "-000000001 12:00:00.000000000"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT CAST(NUMTODSINTERVAL(1.25, 'SECOND') AS INTERVAL DAY(2) TO SECOND(2)) e, CAST(NUMTODSINTERVAL(-1.25, 'SECOND') AS INTERVAL DAY(2) TO SECOND(1)) f, NUMTOYMINTERVAL(14, 'MONTH') g, CAST(NUMTOYMINTERVAL(-3, 'MONTH') AS INTERVAL YEAR(4) TO MONTH) h FROM dual",
+  "columns": [
+   {
+    "name": "E",
+    "kind": "timestamp",
+    "size": 0
+   },
+   {
+    "name": "F",
+    "kind": "timestamp",
+    "size": 0
+   },
+   {
+    "name": "G",
+    "kind": "timestamp",
+    "size": 0
+   },
+   {
+    "name": "H",
+    "kind": "timestamp",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "+00 00:00:01.25",
+    "-00 00:00:01.3",
+    "+000000001-02",
+    "-0000-03"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 x, CAST(NUMTODSINTERVAL(480, 'MINUTE') AS INTERVAL DAY(3) TO SECOND(0)) c, CAST(NULL AS INTERVAL DAY TO SECOND) n FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "timestamp",
+    "size": 0
+   },
+   {
+    "name": "N",
+    "kind": "timestamp",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "+000 08:00:00",
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 x, CAST(NUMTODSINTERVAL(480, 'MINUTE') AS INTERVAL DAY(3) TO SECOND(0)) c, CAST(NULL AS INTERVAL DAY TO SECOND) n FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "timestamp",
+    "size": 0
+   },
+   {
+    "name": "N",
+    "kind": "timestamp",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "+000 08:00:00",
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 x, CAST(NUMTODSINTERVAL(480, 'MINUTE') AS INTERVAL DAY(3) TO SECOND(0)) c, CAST(NULL AS INTERVAL DAY TO SECOND) n FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "timestamp",
+    "size": 0
+   },
+   {
+    "name": "N",
+    "kind": "timestamp",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "+000 08:00:00",
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ }
+]

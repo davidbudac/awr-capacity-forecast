@@ -353,8 +353,9 @@ BEGIN
     END IF;
     v_check_mode := COALESCE(v_intended, v_deploy_mode, 'repository');
     IF v_check_mode = 'repository' THEN
-        v_privs.EXTEND;
-        v_privs(v_privs.LAST) := 'CREATE DATABASE LINK';
+        v_privs.EXTEND(2);
+        v_privs(v_privs.LAST - 1) := 'CREATE DATABASE LINK';
+        v_privs(v_privs.LAST)     := 'CREATE SEQUENCE';     -- identity columns of repository/cap_repo.sql
     END IF;
     add_need('trend fit (min_train_days)',                       v_min_train);
     add_need('full training window (train_days)',                v_train);

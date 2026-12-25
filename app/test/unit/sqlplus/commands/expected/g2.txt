@@ -1,0 +1,105 @@
+A
+
+
+
+
+B
+
+
+
+C
+
+
+
+
+
+D
+DEFINE V               =          1 (NUMBER)
+
+
+
+DEFINE V               = "2020-01-01" (CHAR)
+
+
+
+DEFINE V               = "" (CHAR)
+
+
+
+DEFINE V               = "a  " (CHAR)
+
+
+
+DEFINE V               =        1.5 (NUMBER)
+
+
+
+DEFINE V               = 1.2346E+13 (NUMBER)
+
+
+
+DEFINE V               = "l
+m" (CHAR)
+
+
+
+DEFINE V               = "abcdef" (CHAR)
+
+
+
+DEFINE V               =          5 (NUMBER)
+DEFINE V               =          5 (NUMBER)
+DEFINE VY              = "" (CHAR)
+
+         Y
+----------
+         5
+DEFINE OY              =          5 (NUMBER)
+
+         N
+----------
+         7
+
+E
+
+         7
+
+         7
+
+         7
+
+         7
+F
+
+         7
+SELECT foo FROM dual
+       *
+ERROR at line 1:
+ORA-00904: "FOO": invalid identifier
+
+
+G
+
+H
+         7
+
+1 row selected.
+
+
+no rows selected
+
+I
+
+
+
+
+1 row selected.
+
+J
+
+         Y
+----------
+         2
+
+1 row selected.
+

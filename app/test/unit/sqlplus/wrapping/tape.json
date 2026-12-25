@@ -1,0 +1,1779 @@
+[
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('q        b                c     '||chr(9)||'z'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "q        b                c     \tz"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a        b                c     '||chr(9)||'z' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 34
+   }
+  ],
+  "rows": [
+   [
+    "a        b                c     \tz"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a, 2 b, 'x' c, rpad('y',100,'y') d, 3 e FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 100
+   },
+   {
+    "name": "E",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "2",
+    "x",
+    "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "3"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a, 2 b, 'x' c, rpad('y',30,'y') d, 3 e FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 30
+   },
+   {
+    "name": "E",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "2",
+    "x",
+    "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "3"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' x, 3 e FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "E",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "abc",
+    "3"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' x, 3 e FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "E",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "abc",
+    "3"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' x, 3 e FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "E",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "abc",
+    "3"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' x, 3 e, rpad('y',30,'y') d, 3 f, 'z' z, rpad('u',25,'u') uu, 5 g FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "E",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 30
+   },
+   {
+    "name": "F",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Z",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "UU",
+    "kind": "text",
+    "size": 25
+   },
+   {
+    "name": "G",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "abc",
+    "3",
+    "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "3",
+    "z",
+    "uuuuuuuuuuuuuuuuuuuuuuuuu",
+    "5"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT rpad('u',130,'uvwxyz123') uu, 5 g FROM dual",
+  "columns": [
+   {
+    "name": "UU",
+    "kind": "text",
+    "size": 130
+   },
+   {
+    "name": "G",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "uuvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz123uvw",
+    "5"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT rpad('u',130,'uvwx yz123') uu, 5 g FROM dual CONNECT BY LEVEL<3",
+  "columns": [
+   {
+    "name": "UU",
+    "kind": "text",
+    "size": 130
+   },
+   {
+    "name": "G",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "uuvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz12",
+    "5"
+   ],
+   [
+    "uuvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz123uvwx yz12",
+    "5"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT rpad('u',33,'uvwx yz123') uu, 5 g, 'abcdefghi' d FROM dual CONNECT BY LEVEL<3",
+  "columns": [
+   {
+    "name": "UU",
+    "kind": "text",
+    "size": 33
+   },
+   {
+    "name": "G",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 9
+   }
+  ],
+  "rows": [
+   [
+    "uuvwx yz123uvwx yz123uvwx yz123uv",
+    "5",
+    "abcdefghi"
+   ],
+   [
+    "uuvwx yz123uvwx yz123uvwx yz123uv",
+    "5",
+    "abcdefghi"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT rpad('u',13,'uvwx yz123') uu, 5 g, 'abcdefghi' d FROM dual CONNECT BY LEVEL<3",
+  "columns": [
+   {
+    "name": "UU",
+    "kind": "text",
+    "size": 13
+   },
+   {
+    "name": "G",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 9
+   }
+  ],
+  "rows": [
+   [
+    "uuvwx yz123uv",
+    "5",
+    "abcdefghi"
+   ],
+   [
+    "uuvwx yz123uv",
+    "5",
+    "abcdefghi"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT rpad('u',9,'uvwx yz123') uu, 5 g, 'abcdefghi' d FROM dual CONNECT BY LEVEL<3",
+  "columns": [
+   {
+    "name": "UU",
+    "kind": "text",
+    "size": 9
+   },
+   {
+    "name": "G",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 9
+   }
+  ],
+  "rows": [
+   [
+    "uuvwx yz1",
+    "5",
+    "abcdefghi"
+   ],
+   [
+    "uuvwx yz1",
+    "5",
+    "abcdefghi"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa bbb ccc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 11
+   }
+  ],
+  "rows": [
+   [
+    "aaa bbb ccc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaaaaa bbb ccc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 18
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaaaaa bbb ccc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaaaaa  bbb ccc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 19
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaaaaa  bbb ccc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaaaaaaaaaaaaaaaaaaa bbb ccc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 32
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaaaaaaaaaaaaaaaaaaa bbb ccc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT '  aaa bbbbbbb cc ' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 17
+   }
+  ],
+  "rows": [
+   [
+    "  aaa bbbbbbb cc "
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa'||chr(10)||'bbb ccc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 11
+   }
+  ],
+  "rows": [
+   [
+    "aaa\nbbb ccc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa'||chr(10)||chr(10)||'bbb ccc'||chr(10) w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 13
+   }
+  ],
+  "rows": [
+   [
+    "aaa\n\nbbb ccc\n"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa bbb,ccc-ddd/eee' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 19
+   }
+  ],
+  "rows": [
+   [
+    "aaa bbb,ccc-ddd/eee"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa        bbb' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 14
+   }
+  ],
+  "rows": [
+   [
+    "aaa        bbb"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaaaaa'||chr(10)||'bbb ccc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 18
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaaaaa\nbbb ccc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa'||chr(9)||'bbb ccc dd' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 14
+   }
+  ],
+  "rows": [
+   [
+    "aaa\tbbb ccc dd"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT '          bbb' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 13
+   }
+  ],
+  "rows": [
+   [
+    "          bbb"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT '           ' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 11
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "           ",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a             b' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 15
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "a             b",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaa    b' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 12
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaa    b",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaa bbbbb   ' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 13
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaaa bbbbb   ",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa bbb ccc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 11
+   }
+  ],
+  "rows": [
+   [
+    "aaa bbb ccc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaaaaa bbb ccc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 18
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaaaaa bbb ccc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa'||chr(10)||'bbb ccc' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 11
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaa\nbbb ccc",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa'||chr(10)||chr(10)||'bbb ccc'||chr(10) w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 13
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaa\n\nbbb ccc\n",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaaaaa'||chr(10)||'bbb ccc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 18
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaaaaa\nbbb ccc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa'||chr(9)||'bbb ccc dd' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 14
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaa\tbbb ccc dd",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa'||chr(13)||chr(10)||'bbb ccc dd' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 15
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaa\r\nbbb ccc dd",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaaaaa   ' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 13
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaaaaa   ",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa'||chr(10)||'bbb ccc' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 11
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaa\nbbb ccc",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaaaaaaaaaaaa'||chr(10)||'bbb ccc' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 25
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaaaaaaaaaaaa\nbbb ccc",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaaaaaaaaaaaaaaa' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 17
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaaaaaaaaaaaaaaaa",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaa",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaa' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "aaa",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 12345 w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "12345"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 3
+   }
+  ],
+  "rows": [
+   [
+    "abc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "abc",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "abc",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' w, 'x' y FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "abc",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' W, 'x' \"MiXed|case\" FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "text",
+    "size": 3
+   },
+   {
+    "name": "MiXed|case",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "abc",
+    "x"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 w, NULL y, NULL longname FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 0
+   },
+   {
+    "name": "LONGNAME",
+    "kind": "text",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    null,
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'aaaa' FROM dual",
+  "columns": [
+   {
+    "name": "'AAAA'",
+    "kind": "text",
+    "size": 4
+   }
+  ],
+  "rows": [
+   [
+    "aaaa"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1+1, 'ab'||'cd', dummy FROM dual",
+  "columns": [
+   {
+    "name": "1+1",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "'AB'||'CD'",
+    "kind": "text",
+    "size": 4
+   },
+   {
+    "name": "DUMMY",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "2",
+    "abcd",
+    "X"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT TO_NUMBER(NULL) a, CAST(NULL AS VARCHAR2(10)) b, CAST(NULL AS VARCHAR2(1)) c FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 10
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    null,
+    null,
+    null
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 w FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 w, 'x' y, 3 z FROM dual",
+  "columns": [
+   {
+    "name": "W",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "Z",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "x",
+    "3"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ }
+]

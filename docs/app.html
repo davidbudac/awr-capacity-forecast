@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Control center — AWR Capacity Forecast</title>
+<meta name="description" content="A web app and a desktop app over the repository: forecasts, alerts, jobs, models, reports, schedules and integrations.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23b06a0d'/><path d='M16 8L24 23L8 23Z' fill='%23fff'/></svg>">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="assets/style.css">
+<script>
+  // No-FOUC: apply the persisted theme before first paint.
+  (function(){try{var t=localStorage.getItem("cap-theme");
+    if(t){document.documentElement.setAttribute("data-theme",t);
+      var m=document.querySelector('meta[name="color-scheme"]');if(m)m.content=t;}}catch(e){}})();
+</script>
+</head>
+<body>
+<a class="skip-link visually-hidden" href="#content">Skip to content</a>
+<div class="shell">
+  <aside class="sidebar">
+    <a class="brand" href="index.html">
+      <div class="brand__mark" aria-hidden="true">▲</div>
+      <div>
+        <div class="brand__name">AWR Capacity<br>Forecast</div>
+        <div class="brand__sub">Documentation</div>
+      </div>
+    </a>
+    <nav class="nav" aria-label="Documentation pages">
+      <div class="nav__group">Start</div>
+      <a class="nav-page" href="index.html"><span class="n">01</span> Introduction</a>
+      <a class="nav-page" href="start.html"><span class="n">02</span> Getting started</a>
+      <a class="nav-page" href="tutorial.html"><span class="n">03</span> Tutorial</a>
+      <div class="nav__group">Guides</div>
+      <a class="nav-page" href="concepts.html"><span class="n">04</span> How it works</a>
+      <a class="nav-page" href="architecture.html"><span class="n">05</span> Architecture</a>
+      <a class="nav-page" href="usage.html"><span class="n">06</span> Usage</a>
+      <a class="nav-page" href="app.html"><span class="n">07</span> Control center</a>
+      <a class="nav-page" href="testing.html"><span class="n">08</span> Testing</a>
+      <div class="nav__group">Reference</div>
+      <a class="nav-page" href="reference.html"><span class="n">09</span> Reference</a>
+    </nav>
+    <div class="sidebar__foot">
+      <button class="theme-toggle" id="themeBtn" type="button">◐ System</button>
+      <a class="sidebar__link" href="demo/cap_report_demo.html" target="_blank" rel="noopener">Sample report ↗</a>
+      <a class="sidebar__link" href="https://github.com/davidbudac/awr-capacity-forecast">Source on GitHub ↗</a>
+    </div>
+  </aside>
+
+  <main class="main" id="content" tabindex="-1">
+    <div class="wrap">
+
+      <!-- ===================== HERO ===================== -->
+      <section class="hero" id="app">
+        <h1>Control center</h1>
+        <p class="lead">A web app and a desktop app over the repository database. It shows what the
+          views compute, runs what the scripts and packages do, and sends the results on. It lives in
+          <span class="inline">app/</span>, outside <span class="inline">install.sql</span>, and it
+          creates no object in the database.</p>
+      </section>
+
+      <figure class="figure">
+        <img src="assets/app-control-room.png" alt="The control room: four measured databases on the left, each on a line with a switch, joined at the collector; the line runs on through training and refresh to reports, alerts and delivery. One database is red because it sends nothing, the refresh is running" loading="eager">
+        <figcaption>The control room, the first page. The refresh is running, and HRTEST has stopped
+          answering. The data is the designed fleet of
+          <span class="inline">app/dev/demo_fleet.sql</span>.</figcaption>
+      </figure>
+
+      <!-- ===================== RUN IT ===================== -->
+      <div class="section-head" id="run">
+        <h2>Run it</h2>
+      </div>
+      <p>It needs the repository's listener on the network and the password of the suite's owner. It
+        needs no Oracle client: it speaks to the database through node-oracledb in thin mode.</p>
+
+      <div class="tablewrap">
+        <table>
+          <caption>Three ways to run it</caption>
+          <thead><tr><th scope="col">What</th><th scope="col">Commands</th><th scope="col">For</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><b>Web app</b></td>
+              <td><code>cd app &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; npm start</code></td>
+              <td class="def">A team, on a server with Node.js 24. Opens at <code>http://127.0.0.1:7820</code>.</td>
+            </tr>
+            <tr>
+              <td><b>Container</b></td>
+              <td><code>docker compose -f app/compose.yml up -d --build</code></td>
+              <td class="def">The same web app without Node.js on the host. The log prints the setup code.</td>
+            </tr>
+            <tr>
+              <td><b>Desktop app</b></td>
+              <td><code>cd app &amp;&amp; npm ci &amp;&amp; npm run desktop</code></td>
+              <td class="def">One person. <code>npm run dist</code> builds an AppImage and a deb on Linux, a dmg on macOS, an installer on Windows.
+                Only the Linux builds were run.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="steps">
+        <div class="step">
+          <div class="snum">1</div>
+          <div class="sbody">
+            <h4>Create the administrator</h4>
+            <p>A server that listens on more than its own machine asks for a setup code first. It
+              stands in the server's log, so only someone with access to the server can claim it. The
+              desktop app has one local user and skips this step.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="snum">2</div>
+          <div class="sbody">
+            <h4>Add the repository</h4>
+            <p>Host, port, service, the owner (<code>AWRCAP</code> by default) and its password. The
+              password is stored encrypted. More than one repository is fine; the picker at the top
+              left switches between them.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="snum">3</div>
+          <div class="sbody">
+            <h4>Let it install the suite, when the schema is empty</h4>
+            <p>The app runs <span class="inline">install.sql</span> and
+              <span class="inline">install_jobs.sql</span> itself. The owner has to exist:
+              <a href="start.html">Getting started</a> creates it with SYSDBA, which the app never
+              asks for.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="callout warn">
+        <span class="ico">!</span>
+        <p><strong>Network.</strong> The server speaks HTTP and binds to 127.0.0.1. Put a TLS proxy in
+          front of it before others use it, and set <code>AWRCAP_PUBLIC_URL</code> to the address they
+          open. All variables: <a href="https://github.com/davidbudac/awr-capacity-forecast/blob/main/app/README.md">app/README.md</a>.</p>
+      </div>
+
+      <!-- ===================== CONTROL ROOM ===================== -->
+      <div class="section-head" id="room">
+        <h2>Read and use the control room</h2>
+      </div>
+      <p>The picture is the path of the data, from left to right: a measured database, the collect that
+        copies its AWR, training, the refresh, then reports and alerts, and the channels they leave
+        by. The dotted lines separate the machines: the measured databases, the repository, the app.
+        Everything is dark green until it runs or fails, so what is lit is what to look at.</p>
+      <div class="tablewrap">
+        <table>
+          <caption>What the picture says and what you can do there</caption>
+          <thead><tr><th scope="col">You see</th><th scope="col">It means</th><th scope="col">Click it to</th></tr></thead>
+          <tbody>
+            <tr><td><b>A round switch on a line</b></td><td class="def">Its bar lies along the line: open. Across the line: shut, nothing passes</td><td>pause or resume a database, a scheduler job, a channel</td></tr>
+            <tr><td><b>A moving blue line</b></td><td class="def">Data passes now. The ring around the circle fills with the time the last runs took</td><td>stop it, with the button under the circle</td></tr>
+            <tr><td><b>A circle with an age</b></td><td class="def">When this step last finished</td><td>see what it did and open its page, or start it with the button under it</td></tr>
+            <tr><td><b>A red plate</b></td><td class="def">A database that does not answer, a channel that refuses</td><td>read the error and collect it again; Targets tests the link and moves it</td></tr>
+            <tr><td><b>A plate above the line</b></td><td class="def">What starts the step by itself, and when next</td><td>run the job now or change its time</td></tr>
+            <tr><td><b>The strip below</b></td><td class="def">What ran today or this week, and the runs that are due. A red mark failed</td><td>open what ran, with its log when the app ran it</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A refresh or a scheduler job that someone started outside the app lights up here too: the
+        picture shows the state of the database, not the clicks made in the app.</p>
+
+      <!-- ===================== PAGES ===================== -->
+      <div class="section-head" id="pages">
+        <h2>What is where</h2>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <caption>The pages and what they stand on</caption>
+          <thead><tr><th scope="col">Page</th><th scope="col">Shows and does</th><th scope="col">Reads and calls</th></tr></thead>
+          <tbody>
+            <tr><td><b>Control room</b></td><td class="def">What runs, where, and what is due; switches and buttons for all of it</td><td><span class="inline">CAPR_TARGETS</span>, <span class="inline">CAPR_RUNS</span>, <span class="inline">DBMS_SCHEDULER</span>, the app</td></tr>
+            <tr><td><b>Runway</b></td><td class="def">Every limit by the day it is reached: tablespaces, shared disks, CPU, sessions, FRA</td><td><span class="inline">CAPR_FIT</span>, <span class="inline">CAPR_DISK</span></td></tr>
+            <tr><td><b>Alerts</b></td><td class="def">A panel with one window per database and condition, lit when one is open; acknowledge with a note and a time, history of each</td><td><span class="inline">CAP_ALERT_STATE</span>, <span class="inline">cap_results.ack</span></td></tr>
+            <tr><td><b>Tablespaces</b></td><td class="def">A tank per tablespace, filled to what it uses; forecasts, the shared disk, families, the track record; one page per tablespace with chart, bands, anomalies and the size to add</td><td><span class="inline">CAPR_FIT</span>, <span class="inline">CAPR_TBSPC_SHARED</span>, <span class="inline">CAPR_TBSPC_FAMILY</span>, <span class="inline">CAPR_FIT_TRACK</span></td></tr>
+            <tr><td><b>Workload</b></td><td class="def">A dial per load with a limit, with needles for now and for 90 days on; CPU, sessions, redo, I/O and size series with their trend</td><td><span class="inline">CAPR_SERIES_POINTS</span>, <span class="inline">CAPR_FORECAST_POINTS</span></td></tr>
+            <tr><td><b>Anomalies</b></td><td class="def">Flagged days per series and the series that alert too often, with the knob change that quiets them</td><td><span class="inline">CAPR_ANOMALIES</span>, <span class="inline">CAPR_ANOM_VOLUME</span></td></tr>
+            <tr><td><b>Memory</b></td><td class="def">A grade per SGA and PGA area, the suggested size and the evidence</td><td><span class="inline">CAPR_MEM_VERDICT</span>, <span class="inline">CAPR_MEM_EVIDENCE</span></td></tr>
+            <tr><td><b>Jobs</b></td><td class="def">Each scheduler job as a line of its steps: enable, run, stop, change the interval; run history; everything the app ran</td><td><span class="inline">DBMS_SCHEDULER</span>, <span class="inline">CAPR_RUNS</span></td></tr>
+            <tr><td><b>Models</b></td><td class="def">The ESM models against the regression on days neither has seen, their age; train all, one or none</td><td><span class="inline">CAP_ML_MODEL</span>, <span class="inline">cap_forecast_ml</span></td></tr>
+            <tr><td><b>Targets</b></td><td class="def">A card per measured database with the last 24 hours of its collects; register, test, pause, move, rewind and remove one; collect now</td><td><span class="inline">CAPR_TARGETS</span>, <span class="inline">cap_repo</span></td></tr>
+            <tr><td><b>Health</b></td><td class="def">A lamp per check of the doctor, grouped by section; click one to read it</td><td><span class="inline">doctor.sql</span></td></tr>
+            <tr><td><b>Reports</b></td><td class="def">Interactive report, briefing, text, CSV and the three drill-downs, kept with their history</td><td><span class="inline">report/*.sql</span></td></tr>
+            <tr><td><b>Schedules</b></td><td class="def">Any report or operation at a time, with a preview of the next runs and delivery to channels</td><td>the app</td></tr>
+            <tr><td><b>Integrations</b></td><td class="def">Channels, alert rules, deliveries, API, Prometheus, calendar, Elasticsearch</td><td>the app</td></tr>
+            <tr><td><b>Configuration</b></td><td class="def">Every knob with its range, default and meaning; ceilings, family rules, disks</td><td><span class="inline">CAP_CONFIG</span>, <span class="inline">CAP_CFG_CHECK</span>, the operator tables</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><kbd>Ctrl</kbd> <kbd>K</kbd> opens the command palette. It finds a tablespace, a page or a
+        report, and it runs things: type <em>train</em> or <em>briefing</em>.</p>
+
+      <figure class="figure">
+        <img src="assets/app-runway.png" alt="The Runway page: one line per database, with a flag for every limit on the day it is reached, red inside 30 days and amber inside 90" loading="lazy">
+        <figcaption>Runway. One line per database, with a flag for each limit on the day it is reached:
+          red inside 30 days, amber inside 90.</figcaption>
+      </figure>
+
+      <figure class="figure">
+        <img src="assets/app-tablespaces.png" alt="The Tablespaces page: one tank per tablespace, filled to the share of its limit it uses, the ones that fill first in front" loading="lazy">
+        <figcaption>Tablespaces. A tank is filled to what the tablespace uses of its limit, and the ones
+          that run full first stand in front.</figcaption>
+      </figure>
+
+      <figure class="figure">
+        <img src="assets/app-series.png" alt="One tablespace: its history with the flagged days marked, the forecast with its band crossing the limit on a named day" loading="lazy">
+        <figcaption>One tablespace. The page answers when, how sure, and how much to add by which day.</figcaption>
+      </figure>
+
+      <figure class="figure">
+        <img src="assets/app-reports.png" alt="The Reports page: the interactive report, the briefing, the text report, the CSV files and the drill-downs" loading="lazy">
+        <figcaption>Reports. The files are the ones <a href="usage.html">the scripts</a> write.</figcaption>
+      </figure>
+
+      <!-- ===================== REPORTS ===================== -->
+      <div class="section-head" id="engine">
+        <h2>The reports are the suite's own</h2>
+      </div>
+      <p>The app rewrites no report. It runs <span class="inline">report/*.sql</span>,
+        <span class="inline">doctor.sql</span>, the drill scripts and
+        <span class="inline">elk/export_capacity.sql</span> through a SQL*Plus engine of its own
+        (<span class="inline">app/server/sqlplus</span>). Its output equals SQL*Plus 19c byte for byte,
+        clock values aside; <span class="inline">app/dev/sqlplus_parity.sh</span> runs both against one
+        schema and compares them. A script cannot leave the task's folder or start a program.</p>
+      <p>Reports read the <code>SNAPSHOT</code> tables by default and take seconds. The drill-downs, the
+        health check and any report on <code>LIVE</code> read the views themselves and take minutes, as
+        they do from the command line. Two of them run at a time per repository, the rest wait: see
+        <a href="reference.html#memory">Memory</a> for why.</p>
+      <p>Collect, refresh and training run in the database as one-off scheduler jobs named
+        <code>CAP_CC_&lt;id&gt;</code>. They go on when the app stops, and it picks them up when it
+        starts again.</p>
+
+      <!-- ===================== ROLES ===================== -->
+      <div class="section-head" id="roles">
+        <h2>Who may do what</h2>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th scope="col">Role</th><th scope="col">May</th></tr></thead>
+          <tbody>
+            <tr><td><b>Viewer</b></td><td class="def">read everything, run reports, drill-downs and the health check</td></tr>
+            <tr><td><b>Operator</b></td><td class="def">also collect, refresh, train, acknowledge alerts, change knobs and jobs, manage schedules</td></tr>
+            <tr><td><b>Administrator</b></td><td class="def">also connections, targets, channels, users, install and purge</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The role is checked by the app. In the database every action runs as the suite's owner, and
+        Settings keeps a log of who changed what.</p>
+
+      <!-- ===================== INTEGRATIONS ===================== -->
+      <div class="section-head" id="integrations">
+        <h2>Integrations</h2>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th scope="col">To</th><th scope="col">What arrives</th></tr></thead>
+          <tbody>
+            <tr><td><b>Email</b></td><td class="def">Alerts as a readable mail, scheduled reports attached</td></tr>
+            <tr><td><b>Slack, Microsoft Teams</b></td><td class="def">One message per batch of alerts, with a link to the app</td></tr>
+            <tr><td><b>PagerDuty</b></td><td class="def">One incident per alert, resolved when the suite resolves the alert</td></tr>
+            <tr><td><b>Webhook</b></td><td class="def">The message as JSON, signed with HMAC-SHA256 when you set a secret</td></tr>
+            <tr><td><b>Folder</b></td><td class="def">Report files into a share or a web root, alerts as JSON lines</td></tr>
+            <tr><td><b>Elasticsearch</b></td><td class="def">The documents of the <a href="usage.html#kibana">ELK export</a>, on a schedule, into a folder Filebeat reads</td></tr>
+            <tr><td><b>Prometheus</b></td><td class="def"><code>/metrics</code>: values, limits and days left per series and disk, open alerts, job, refresh and target health</td></tr>
+            <tr><td><b>Calendars</b></td><td class="def"><code>/calendar.ics</code>: the day each tablespace and disk fills and each CPU or workload limit is reached</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Alert rules choose by severity, kind and target what goes to which channel. An event goes out
+        once. A message a channel does not take is tried again for a day, in order, across restarts of
+        the app, and Deliveries lists the ones that never arrived. The rules read <span class="inline">CAPR_ALERT_EVENTS</span>, the same list
+        <a href="usage.html#alerts"><span class="inline">report/notify.sh</span></a> reads: use one of
+        the two for a repository, not both.</p>
+      <p>Every page stands on an HTTP API under <code>/api/v1</code>, described by
+        <code>/api/v1/openapi.json</code>. Create a token under Settings:</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">shell</span><span class="term__tag in">you run</span></div>
+<pre><span class="c-cmt"># every tablespace with its days to full, as CSV</span>
+curl -H "Authorization: Bearer $TOKEN" \
+  "$APP/api/v1/connections/$ID/data/tablespaces?format=csv"
+
+<span class="c-cmt"># a briefing, now</span>
+curl -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"connectionId":"'$ID'","kind":"report.brief","params":{}}' "$APP/api/v1/tasks"</pre>
+      </div>
+
+      <figure class="figure">
+        <img src="assets/app-desktop-dark.png" alt="The desktop app in its dark theme on the control room" loading="lazy">
+        <figcaption>The desktop app, dark. Closing the window keeps it in the tray, where it watches for
+          new alerts.</figcaption>
+      </figure>
+
+      <!-- ===================== STORES ===================== -->
+      <div class="section-head" id="stores">
+        <h2>What it stores</h2>
+      </div>
+      <p>One folder on the machine that runs it (<code>AWRCAP_DATA_DIR</code>): users, connections,
+        schedules, channels, the task history, report files. Passwords and channel secrets are
+        encrypted with AES-256-GCM. The key is <code>AWRCAP_SECRET_KEY</code>, or a key file in the same
+        folder, which then has to be protected with it. In the database it leaves what its actions
+        leave: knob values, alert states, runs, models.</p>
+
+      <nav class="pager" id="pager" aria-label="Previous and next page"></nav>
+
+      <footer class="foot">
+        AWR Capacity Forecast · in-database capacity forecasting · Oracle Database 19c<br>
+        Hand-maintained documentation. Design rationale lives in
+        <span class="inline">docs/design.md</span>.
+      </footer>
+
+    </div><!-- /wrap -->
+  </main>
+  <aside class="rail"><nav class="toc" id="toc" aria-label="On this page"></nav></aside>
+</div>
+<script src="assets/site.js"></script>
+</body>
+</html>

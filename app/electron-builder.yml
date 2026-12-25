@@ -1,0 +1,22 @@
+appId: io.github.davidbudac.awrcap
+productName: AWR Capacity Control Center
+copyright: MIT licensed
+directories: { output: release }
+# dist/ is complete on its own (dev/build.mjs): no node_modules in the package.
+files: ["dist/**", "!dist/server/**", "!**/*.map", "!node_modules/**"]
+artifactName: awrcap-control-center-${version}-${os}-${arch}.${ext}
+linux:
+  target: [AppImage, deb]
+  category: Database
+  icon: electron/assets/icon.png
+  maintainer: AWR Capacity Forecast contributors
+  syncDesktopName: true
+  synopsis: Control center for the AWR Capacity Forecast repository
+mac:
+  target: [dmg, zip]
+  category: public.app-category.developer-tools
+  icon: electron/assets/icon-1024.png
+win:
+  target: [nsis]
+  icon: electron/assets/icon.png
+nsis: { oneClick: false, allowToChangeInstallationDirectory: true }

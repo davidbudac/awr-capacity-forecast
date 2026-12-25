@@ -1,0 +1,146 @@
+old   1: SELECT '&v' x -- comment &v
+new   1: SELECT 'abc' x -- comment abc
+SELECT 'abc' x -- comment abc
+                             *
+ERROR at line 1:
+ORA-00923: FROM keyword not found where expected
+
+
+SP2-0042: unknown command "FROM dual" - rest of line ignored.
+old   1: SELECT '&v.x' x /* c; &v
+new   1: SELECT 'abcx' x /* c; abc
+SELECT 'abcx' x /* c; abc
+                *
+ERROR at line 1:
+ORA-01742: comment not terminated properly
+
+
+SP2-0042: unknown command "FROM foo" - rest of line ignored.
+old   1: SELECT '&v.x' x /* c; &v
+new   1: SELECT 'abcx' x /* c; abc
+SELECT 'abcx' x /* c; abc
+                *
+ERROR at line 1:
+ORA-01742: comment not terminated properly
+
+
+SP2-0734: unknown command beginning "*/ FROM du..." - rest of line ignored.
+
+         X
+----------
+         2
+
+
+         X
+----------
+         1
+
+
+         X
+----------
+         3
+
+SELECT 4 x FROM dual; -- trailing
+                    *
+ERROR at line 1:
+ORA-00933: SQL command not properly ended
+
+
+after dot
+
+         X
+----------
+         6
+
+
+         X
+----------
+         7
+
+abcdef abc xabc.y "abc"
+a  continued
+ends semi
+ends semi
+
+lead
+tab
+lower 'quote' "dq"
+ERROR:
+ORA-01756: quoted string not properly terminated
+
+
+SP2-0734: unknown command beginning "b' x FROM ..." - rest of line ignored.
+
+X
+------
+it's;
+
+
+X Y
+- -
+x y
+
+
+         X
+----------
+         8
+
+
+         X
+----------
+         1
+
+
+         X
+----------
+         9
+
+
+         X
+----------
+        10
+
+
+X
+----
+a;'b
+
+
+X
+---
+abc
+
+
+X
+--
+&v
+
+
+X
+-----------
+&v abc abcx
+
+
+X
+------
+abc ~v
+
+
+X
+--
+&v
+
+Enter value for b: 
+SP2-0546: User requested Interrupt or EOF detected.
+
+X
+--
+a&
+
+
+X
+----
+a&%b
+
+Enter value for _x: 
+SP2-0546: User requested Interrupt or EOF detected.

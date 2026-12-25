@@ -1,0 +1,493 @@
+[
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('  aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm'||chr(10)||'  second  line'||chr(10)||chr(10)||'x'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "  aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm\n  second  line\n\nx"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(''); dbms_output.put_line('   '); dbms_output.put_line(null); dbms_output.put_line('z   '); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "",
+   "   ",
+   "",
+   "z   "
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('  aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm'||chr(10)||'  second  line'||chr(10)||chr(10)||'x'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "  aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm\n  second  line\n\nx"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(''); dbms_output.put_line('   '); dbms_output.put_line(null); dbms_output.put_line('z   '); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "",
+   "   ",
+   "",
+   "z   "
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('a'||chr(9)||'b'||chr(9)||'  '||chr(13)||'c'||chr(0)||'d'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "a\tb\t  \rc\u0000d"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('  aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm'||chr(10)||'  second  line'||chr(10)||chr(10)||'x'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "  aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm\n  second  line\n\nx"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put('no newline'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(rpad('x',40,'x')); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(rpad('x',40,'x')); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(rpad('x',40,'x')||' y'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx y"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(rpad('x',39,'x')||'  y'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  y"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(rpad('x',90,'x')||'  y'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx  y"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(rpad('x',35,'x')||'          yyyy'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx          yyyy"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('1  ');dbms_output.put_line('2'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "1  ",
+   "2"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 FROM dual",
+  "columns": [
+   {
+    "name": "1",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('before err'); raise_application_error(-20005,'e'); END;",
+  "error": {
+   "message": "ORA-20005: e\nORA-06512: at line 1",
+   "code": 20005,
+   "offset": 0,
+   "fetching": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "before err"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "DECLARE\n x NUMBER;\nBEGIN\n x := 1/0;\nEND;",
+  "error": {
+   "message": "ORA-01476: divisor is equal to zero\nORA-06512: at line 4",
+   "code": 1476,
+   "offset": 0,
+   "fetching": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN\n x := 1/0;\n y := 1;\nEND;",
+  "error": {
+   "message": "ORA-06550: line 2, column 2:\nPLS-00201: identifier 'X' must be declared\nORA-06550: line 2, column 2:\nPL/SQL: Statement ignored\nORA-06550: line 3, column 2:\nPLS-00201: identifier 'Y' must be declared\nORA-06550: line 3, column 2:\nPL/SQL: Statement ignored",
+   "code": 6550,
+   "offset": 7,
+   "fetching": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "CREATE_BOGUS foo",
+  "error": {
+   "message": "ORA-00900: invalid SQL statement",
+   "code": 900,
+   "offset": 0,
+   "fetching": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "DECLARE\n FUNCTION f RETURN NUMBER IS BEGIN dbms_output.put_line('in f'); RETURN 1; END;\nBEGIN NULL; END;",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('aaa bbb ccc'||chr(10)||'ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "aaa bbb ccc\nddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('aaaaaaaaaaaaaaaaaaaaaaaa ccc'||chr(10)||'ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "aaaaaaaaaaaaaaaaaaaaaaaa ccc\nddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('aaaaaaaaaaaaaaaaaaaaaaaaccc'||chr(10)||'ddd   eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp'||chr(10)); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "aaaaaaaaaaaaaaaaaaaaaaaaccc\nddd   eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp\n"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(chr(10)||chr(10)||'  aaa'||chr(10)||chr(10)||'  b  '); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "\n\n  aaa\n\n  b  "
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(chr(9)||'aaa'||chr(10)); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "\taaa\n"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('aaaaaaaaaaaaaaaaaaaaaaaaccc'||chr(10)||'ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp'||chr(10)); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "aaaaaaaaaaaaaaaaaaaaaaaaccc\nddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp\n"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(rpad('a',30,'a')||chr(10)||'ddd eee'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nddd eee"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(rpad('a',61,'a')); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(rpad('a',60,'a')); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('  aaa bbb ccc ddd eee fff ggg hhh iii jjj '); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "  aaa bbb ccc ddd eee fff ggg hhh iii jjj "
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('  aaa bbb ccc ddd eee fff ggg hhh iii jjj '); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "  aaa bbb ccc ddd eee fff ggg hhh iii jjj "
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('  aaa bbb ccc ddd eee fff ggg hhh iii jjj '); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "  aaa bbb ccc ddd eee fff ggg hhh iii jjj "
+  ]
+ }
+]

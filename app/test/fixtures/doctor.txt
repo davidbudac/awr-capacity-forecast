@@ -1,0 +1,45 @@
+==========================================================================
+ AWR Capacity Forecast -- doctor.sql preflight
+ 2026-12-24 18:34:15
+==========================================================================
+         session user    : AWRCAP
+         current schema  : AWRCAP
+         NOTE: probes and SESSION_PRIVS below are the SESSION USER's. ALTER SESSION
+               SET CURRENT_SCHEMA changes where objects resolve, not what you may do;
+
+ 1. Target schema (where install.sql would create objects)
+--------------------------------------------------------------------------
+  [PASS] current schema                 AWRCAP
+         Sections 2, 3, 5 and 6 check a measured database: run @target/check.sql
+         on each target (as SYSDBA in its CDB$ROOT, or in a non-CDB).
+
+ 4. Privileges to install (SESSION_PRIVS of the session user)
+--------------------------------------------------------------------------
+  [PASS] CREATE TABLE                   granted
+  [FAIL] CREATE MINING MODEL            not granted: Tier 2 cannot train
+
+ 7. Readiness per feature (days of history; best dbid in CAPV_SNAPSHOT; knobs from CAP_CFG)
+--------------------------------------------------------------------------
+  feature                                           need   have   status
+  trend fit (min_train_days)                          14     37   PASS
+  ESM +30 horizon (4 x step, 19c cap 30)             120     37   WARN
+
+10. Results layer and seam coverage
+--------------------------------------------------------------------------
+  [INFO] CAP_NIGHTLY_JOB last run       never ran
+
+12. Alert volume (CAPR_ALERT_VOLUME, evaluated now)
+--------------------------------------------------------------------------
+  KIND                ALERTS  SERIES  NOISY
+  SERIES_ANOM              9       5      3
+
+  noisy: SERIES_ANOM PROCESSES on ECOMPRD, SAME_DOW
+         a) raise that floor, for every series of its unit:
+              UPDATE cap_config SET cfg_value = 29 WHERE cfg_name = 'series_floor_count';
+
+  [WARN] alert volume                   3 noisy series of 9 alerting: tuning advice above, not a fault
+
+ Summary
+--------------------------------------------------------------------------
+  3 PASS / 2 WARN / 1 FAIL
+==========================================================================

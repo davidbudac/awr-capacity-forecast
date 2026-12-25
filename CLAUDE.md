@@ -510,6 +510,43 @@ of the Targets and Memory sizing pages and of the U20 regions are unverified. `a
 a given workspace/schema/app id; `apex/workspace.sql` creates the workspace
 and accounts; `apex/publish.sh` is the lab wrapper for the `23cfree` docker
 instance. Edit the builder, never the generated export.
+`app/` is the control center (opt-in, outside install.sql, no object in the
+database): one npm package, a web app and an Electron app over the same Node 24
+server. Read `app/README.md` first. What bites:
+- **It reuses, never re-implements.** Reports, doctor, drills, the ELK export and
+  install run the repository's own `.sql` files through `app/server/sqlplus`, a
+  SQL\*Plus engine over node-oracledb whose contract is byte parity with
+  sqlplus 19c. A driver that uses a new SQL\*Plus command, `SET` or `COLUMN`
+  option needs a row in the engine's table: `test/unit/sqlplus.statements.test.ts`
+  names what is missing. `app/dev/sqlplus_parity.sh <SCHEMA>` compares both sides
+  on a real schema, `--fixtures` re-records the offline cases.
+- **Tables, not branches:** task kinds `server/tasks/kinds.ts`, datasets (one
+  view each) `server/oracle/datasets.ts`, channels `server/notify/channels.ts`,
+  routes `server/http/routes/*`. The pages, scheduler, API and palette read
+  them. A view that gains a column: rerun `dev/gen_rows.ts` (`shared/rows.ts`).
+- **A new top-level folder a driver includes** joins `SUITE` in `dev/build.mjs`,
+  the list of files bundled with the app, else the built app lacks it.
+- **The control room is a pure function:** `web/board/model.ts` turns what was read
+  into sources, stages, drivers and outlets with a flow (idle / live / fault /
+  off), and the title that says the situation; `layout.ts` places it, `board.tsx`
+  draws it. A new state is a case there plus one in `test/unit/board.test.ts`,
+  never a condition in the drawing. Colour is reserved: blue runs, amber and red
+  are trouble, everything else is ink.
+- **A killed refresh leaves `CAP_RUN.status` RUNNING for good.** `probeStatus`
+  (`server/oracle/repository.ts`) takes `CAP_FIT_HIST` in ROW SHARE NOWAIT: free
+  means dead, and the app says STOPPED. `refresh` must keep that exclusive lock
+  from before the RUNNING row to its last commit.
+- **Long database work outlives the app:** collect, refresh and training are
+  one-off jobs `CAP_CC_<hex>`; `runner.resume()` picks them up at start. A script
+  task (a LIVE drill, doctor) dies with the server, and `npm run dev` restarts
+  the server on every edit under `server/` or `shared/`.
+- Doctor's page parses doctor.sql's output (`web/lib/doctor.ts`, fixture
+  `test/fixtures/doctor.txt`): a new line format there needs a look here.
+- Checks: `npm run check`, `npm run build && npm run test:ui`, and after a change
+  to the server's SQL `npm run check:live -- <address> <token>` (the unit tests
+  mock Oracle: the poller's statement was invalid on 19c and no test saw it); CI job
+  `control-center`. Screenshots in `docs/assets/app-*.png` show
+  `app/dev/demo_fleet.sql`, or a page that names no database, never the lab.
 `oem/` is the Oracle Enterprise Manager hook (opt-in, outside install.sql):
 `oem/awrcap_alerts.sql` is the query of a SQL metric extension, one SELECT
 over the table `CAP_ALERT_STATE` and the view `CAPR_RUNS` (stored rows only):

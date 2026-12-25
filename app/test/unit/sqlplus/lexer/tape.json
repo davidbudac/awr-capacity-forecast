@@ -1,0 +1,1094 @@
+[
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' x -- comment abc ",
+  "error": {
+   "message": "ORA-00923: FROM keyword not found where expected",
+   "code": 923,
+   "offset": 30,
+   "fetching": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abcx' x /* c; abc ",
+  "error": {
+   "message": "ORA-01742: comment not terminated properly",
+   "code": 1742,
+   "offset": 16,
+   "fetching": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abcx' x /* c; abc ",
+  "error": {
+   "message": "ORA-01742: comment not terminated properly",
+   "code": 1742,
+   "offset": 16,
+   "fetching": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 2 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "2"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 3 x\n  FROM dual  ",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "3"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 4 x FROM dual; -- trailing\nSELECT 5 x FROM dual",
+  "error": {
+   "message": "ORA-00933: SQL command not properly ended",
+   "code": 933,
+   "offset": 20,
+   "fetching": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 6 x\nFROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "6"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 7 x\n\nFROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "7"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a",
+  "error": {
+   "message": "ORA-01756: quoted string not properly terminated",
+   "code": 1756,
+   "offset": 7,
+   "fetching": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'it''s; ' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 6
+   }
+  ],
+  "rows": [
+   [
+    "it's; "
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'x' x,   'y' y FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "Y",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "x",
+    "y"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "  SELECT 8 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "8"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "WITH a AS (SELECT 1 x FROM dual)\nSELECT x FROM a",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": " SELECT 9 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "9"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 10 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "10"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT q'[a;'b]' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 4
+   }
+  ],
+  "rows": [
+   [
+    "a;'b"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 3
+   }
+  ],
+  "rows": [
+   [
+    "abc"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT '&v' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "&v"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT '&v abc abcx' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 11
+   }
+  ],
+  "rows": [
+   [
+    "&v abc abcx"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'abc ~v' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 6
+   }
+  ],
+  "rows": [
+   [
+    "abc ~v"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT '&v' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "&v"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a&' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 2
+   }
+  ],
+  "rows": [
+   [
+    "a&"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 'a&%b' x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "text",
+    "size": 4
+   }
+  ],
+  "rows": [
+   [
+    "a&%b"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 5   3 x FROM dual",
+  "error": {
+   "message": "ORA-00923: FROM keyword not found where expected",
+   "code": 923,
+   "offset": 11,
+   "fetching": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 5\n-- -------------\n , 4 y FROM dual",
+  "columns": [
+   {
+    "name": "5---------------",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "Y",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "5",
+    "4"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 5 -- foo   , 4 y FROM dual",
+  "error": {
+   "message": "ORA-00923: FROM keyword not found where expected",
+   "code": 923,
+   "offset": 33,
+   "fetching": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN\n-- ------------\n dbms_output.put_line(5 -\n  3);\n -- foo -\n dbms_output.put_line('x');\nEND;",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "2",
+   "x"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line(   'x'   ); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "x"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 x FROM dual",
+  "columns": [
+   {
+    "name": "X",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('a;b');; END;\n",
+  "error": {
+   "message": "ORA-06550: line 1, column 35:\nPLS-00103: Encountered the symbol \";\" when expecting one of the following:\n\n   ( begin case declare end exception exit for goto if loop mod\n   null pragma raise return select update while with\n   <an identifier> <a double-quoted delimited-identifier>\n   <a bind variable> << continue close current delete fetch lock\n   insert open rollback savepoint set sql execute commit forall\n   merge pipe purge json_exists json_value json_query\n   json_object json_array\nThe symbol \"exit\" was substituted for \";\" to contin",
+   "code": 6550,
+   "offset": 34,
+   "fetching": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN dbms_output.put_line('a'); END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": [
+   "a"
+  ]
+ },
+ {
+  "call": "execute",
+  "text": "BEGIN NULL; END;\n",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a, RPAD('x',29,'x') b FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 29
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a, RPAD('x',28,'x') b FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 28
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT RPAD('x',28,'x') b, 1 a FROM dual",
+  "columns": [
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 28
+   },
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT RPAD('x',29,'x') b, 1 a FROM dual",
+  "columns": [
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 29
+   },
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT RPAD('x',30,'x') b, 1 a FROM dual",
+  "columns": [
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 30
+   },
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a, RPAD('x',38,'x') b, 'z' c, 'w' d FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 38
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "z",
+    "w"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT RPAD('x',38,'x') b, 'z' c, 'w' d FROM dual",
+  "columns": [
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 38
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "z",
+    "w"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT RPAD('x',200,'xyz a') b, 'z' c, 'w' d FROM dual",
+  "columns": [
+   {
+    "name": "B",
+    "kind": "text",
+    "size": 200
+   },
+   {
+    "name": "C",
+    "kind": "text",
+    "size": 1
+   },
+   {
+    "name": "D",
+    "kind": "text",
+    "size": 1
+   }
+  ],
+  "rows": [
+   [
+    "xxyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz axyz ",
+    "z",
+    "w"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a FROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "WITH FUNCTION f RETURN NUMBER IS BEGIN RETURN 1; END;\nSELECT f FROM dual",
+  "columns": [
+   {
+    "name": "F",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "select 1 a from dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "Select 1 a from dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a from dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "begin null; end;",
+  "done": {
+   "query": false,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a, 2 b\nFROM dual",
+  "columns": [
+   {
+    "name": "A",
+    "kind": "number",
+    "size": 0
+   },
+   {
+    "name": "B",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1",
+    "2"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 a, 2 b\nFROM dual\n; foo",
+  "error": {
+   "message": "ORA-00933: SQL command not properly ended",
+   "code": 933,
+   "offset": 26,
+   "fetching": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ },
+ {
+  "call": "execute",
+  "text": "SELECT 1 q FROM\ndual",
+  "columns": [
+   {
+    "name": "Q",
+    "kind": "number",
+    "size": 0
+   }
+  ],
+  "rows": [
+   [
+    "1"
+   ]
+  ],
+  "done": {
+   "query": true,
+   "rowsAffected": 0,
+   "compilationErrors": false
+  }
+ },
+ {
+  "call": "outputLines",
+  "lines": []
+ }
+]

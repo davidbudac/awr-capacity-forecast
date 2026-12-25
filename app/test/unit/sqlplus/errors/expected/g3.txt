@@ -1,0 +1,93 @@
+SELECT foo, 'a very long line that is longer than the line size of sixty characters', bar FROM dual
+                                                                                      *
+ERROR at line 1:
+ORA-00904: "BAR": invalid identifier 
+
+
+SELECT 'a very long line that is longer than the line size of sixty characters', foo FROM dual
+                                                                                 *
+ERROR at line 1:
+ORA-00904: "FOO": invalid identifier 
+
+
+       'a very long line that is longer than the line size of sixty characters', foo FROM dual
+                                                                                 *
+ERROR at line 2:
+ORA-00904: "FOO": invalid identifier 
+
+
+BEGIN raise_application_error(-20001, 'aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz'||rpad('x',70,'y')); END;
+
+*
+ERROR at line 1:
+ORA-20001: aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp 
+qq rr ss tt uu vv ww xx yy 
+zzxyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+yyyyyyyyyyyy 
+ORA-06512: at line 1 
+
+
+SELECT * FROM nonexist
+              *
+ERROR at line 1:
+ORA-00942: table or view does not exist 
+
+
+SELECT TO_NUMBER('x') FROM dual
+                 *
+ERROR at line 1:
+ORA-01722: invalid number 
+
+
+SELECT TO_NUMBER(dummy) FROM dual
+       *
+ERROR at line 1:
+ORA-01722: invalid number 
+
+
+ERROR:
+ORA-01476: divisor is equal to zero 
+
+
+
+no rows selected
+
+  dbms_output.put_line(1) x;
+                          *
+ERROR at line 2:
+ORA-06550: line 2, column 27: 
+PLS-00103: Encountered the symbol "X" when expecting one of 
+the following: 
+:= . ( % ; 
+The symbol ":=" was substituted for "X" to continue. 
+
+
+BEGIN
+*
+ERROR at line 1:
+ORA-01403: no data found 
+ORA-06512: at line 2 
+
+
+BEGIN
+*
+ERROR at line 1:
+ORA-00904: "FOO": invalid identifier 
+ORA-06512: at line 2 
+
+
+DECLARE x NUMBER; BEGIN SELECT foo INTO x FROM dual; END;
+                               *
+ERROR at line 1:
+ORA-06550: line 1, column 32: 
+PL/SQL: ORA-00904: "FOO": invalid identifier 
+ORA-06550: line 1, column 25: 
+PL/SQL: SQL Statement ignored 
+
+
+SELECT * FROM nonexist
+              *
+ERROR at line 1:
+ORA-00942: table or view does not exist
+
+

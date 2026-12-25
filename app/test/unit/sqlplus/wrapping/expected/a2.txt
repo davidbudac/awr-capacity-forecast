@@ -1,0 +1,135 @@
+a        b                c
+q        b                c     	z                                              
+
+PL/SQL procedure successfully completed.
+
+
+X                                                                               
+----------------------------------                                              
+a        b                c     	z                                              
+
+
+         A          B C                                                         
+---------- ---------- -                                                         
+D                                                                               
+--------------------------------------------------------------------------------
+         E                                                                      
+----------                                                                      
+         1          2 x                                                         
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+yyyyyyyyyyyyyyyyyyyy                                                            
+         3                                                                      
+                                                                                
+
+
+         A          B C D                                       E               
+---------- ---------- - ------------------------------ ----------               
+         1          2 x yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy          3               
+
+
+X            E                                                                  
+--- ----------                                                                  
+abc          3                                                                  
+
+trailing
+
+X            E
+--- ----------
+abc          3
+
+
+X            E
+--- ----------
+abc          3
+
+
+X            E
+--- ----------
+D
+------------------------------
+         F Z UU
+---------- - -------------------------
+         G
+----------
+abc          3
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+         3 z uuuuuuuuuuuuuuuuuuuuuuuuu
+         5
+
+
+
+UU
+----------------------------------------
+         G
+----------
+uuvwxyz123uvwxyz123uvwxyz123uvwxyz123uvw
+xyz123uvwxyz123uvwxyz123uvwxyz123uvwxyz1
+23uvwxyz123uvwxyz123uvwxyz123uvwxyz123uv
+wxyz123uvw
+         5
+
+
+
+UU
+----------------------------------------
+         G
+----------
+uuvwx yz123uvwx yz123uvwx yz123uvwx yz12
+3uvwx yz123uvwx yz123uvwx yz123uvwx yz12
+3uvwx yz123uvwx yz123uvwx yz123uvwx yz12
+3uvwx yz12
+         5
+
+uuvwx yz123uvwx yz123uvwx yz123uvwx yz12
+3uvwx yz123uvwx yz123uvwx yz123uvwx yz12
+3uvwx yz123uvwx yz123uvwx yz123uvwx yz12
+
+UU
+----------------------------------------
+         G
+----------
+3uvwx yz12
+         5
+
+
+
+                   n1
+                   n2 two
+UU                 n3 lines
+---------- ---------- -----
+uuvwx               5 abcde
+yz123uvwx
+yz123uvwx
+yz123uv
+
+uuvwx               5 abcde
+yz123uvwx
+yz123uvwx
+yz123uv
+
+                   n1
+                   n2 two
+UU                 n3 lines
+---------- ---------- -----
+
+
+
+                   n1
+                   n2 two
+UU                 n3 lines
+---------- ---------- -----
+uuvwx               5 abcde
+yz123uv
+
+uuvwx               5 abcde
+yz123uv
+
+
+
+                   n1
+                   n2 two
+UU                 n3 lines
+---------- ---------- -----
+uuvwx yz1           5 abcde
+uuvwx yz1           5 abcde
+
