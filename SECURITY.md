@@ -46,8 +46,10 @@ the owner's schema as you treat the AWR it copies.
 - The control center acts as the suite's owner in the database, whoever is
   signed in; its own roles (viewer, operator, administrator) decide who may
   start what. It binds to 127.0.0.1 and speaks HTTP: put a TLS proxy in front
-  of it for others. On a wider address the first administrator needs the setup
-  code from the server's log.
+  of it for others. On a wider address, or with
+  `AWRCAP_PUBLIC_URL` set, the first administrator needs the setup code from
+  the server's log. Behind a proxy without that variable it cannot tell that
+  others reach it: create the administrator before the proxy opens.
 - The Grafana compose file binds to 127.0.0.1 and has anonymous access off
   by default.
 

@@ -12,7 +12,13 @@ import { Button, Empty, Notice, SkeletonRows } from "../ui/kit.tsx";
 
 const OWNER = `sqlplus / as sysdba
 ALTER SESSION SET CONTAINER = pdb1;
+DEFINE owner_pw = <a password>
 @create_owner.sql`;
+
+/** quickstart.sh and install.sh make an owner nobody can log in as, unless they are given a password. */
+const OWNER_PASSWORD = `sqlplus / as sysdba
+ALTER SESSION SET CONTAINER = pdb1;
+ALTER USER awrcap IDENTIFIED BY "<a password>";`;
 
 /** The first connection. Everything after it can be done from here. */
 function FirstConnection() {
@@ -29,6 +35,7 @@ function FirstConnection() {
           <div className="foot row"><Button busy={form.probe.isPending} disabled={!form.ready} onClick={() => form.probe.mutate(undefined)}>Test</Button><span className="grow" /><Button type="submit" kind="primary" busy={save.isPending} disabled={!form.ready}>Connect</Button></div>
         </form>
         <aside className="stack loose">
+          <div className="stack"><h2>Installed with quickstart.sh?</h2><p className="soft">It makes the owner AWRCAP without a password, so nobody can log in as it (ORA-01017). Give it one as SYSDBA, then connect as it here.</p><pre className="command">{OWNER_PASSWORD}</pre></div>
           <div className="stack"><h2>Nothing installed yet?</h2><p className="soft">The suite needs a schema of its own, in a pluggable database or a non-CDB. Create the owner once as SYSDBA from the suite's directory, connect as it here, and install from the next page.</p><pre className="command">{OWNER}</pre></div>
           <div className="stack"><h2>What happens to the databases</h2><p className="soft">The suite reads AWR and writes only to its own tables in this schema. A watched database gets one read-only user.</p></div>
         </aside>

@@ -540,6 +540,35 @@ report/run_report.sh "/ as sysdba" --container PDB1 --schema AWRCAP --html --tar
         reads a target through that reader loses its link.</p>
       </div>
 
+      <!-- ===================== CONTROL CENTER ===================== -->
+      <div class="section-head" id="app">
+        <h2>Open the control center</h2>
+        <p>Optional. A web app that shows the forecasts and alerts of either path and runs the reports,
+          jobs and training from a picture of the whole flow. It needs Node.js 24 on any machine that
+          reaches the repository's listener, and no Oracle client.</p>
+      </div>
+      <p>It logs in as the suite's owner. Both paths create that owner without a password, unless you set
+        <code>CAP_OWNER_PW</code> for <code>install.sh</code>. Give it one:</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">SQL*Plus · the database that holds the suite</span><span class="term__tag in">once</span></div>
+<pre>sqlplus / as sysdba
+<span class="c-prompt">SQL&gt;</span> ALTER SESSION SET CONTAINER = PDB1;
+<span class="c-prompt">SQL&gt;</span> ALTER USER awrcap IDENTIFIED BY "&lt;password&gt;";</pre>
+      </div>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">your machine · shell, from the repository directory</span><span class="term__tag in">you run</span></div>
+<pre>cd app
+npm ci
+npm run build
+npm start      <span class="c-cmt"># http://127.0.0.1:7820</span></pre>
+      </div>
+      <p>Open the address, create the administrator, and connect to
+        <code>//host:port/service</code> of the PDB that holds the suite.
+        <a href="app.html#first">The first start, step by step</a>, also in a container, as a desktop app or
+        as a service for a team.</p>
+
       <!-- ===================== NEXT ===================== -->
       <div class="section-head" id="next">
         <h2>Next</h2>

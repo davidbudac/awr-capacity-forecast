@@ -15,7 +15,9 @@ each release is `dev/PLAN.md`.
   forecasts, alerts, anomalies, memory verdicts, models, targets and knobs, run
   and schedule the reports, the drill-downs, the health check, collect, refresh
   and training, and send alerts and reports to mail, Slack, Teams, PagerDuty, a
-  webhook or a folder. HTTP API, Prometheus and calendar feeds. Opt-in, outside
+  webhook or a folder. HTTP API, Prometheus and calendar feeds. The page also is
+  the guide to start it, run it as a service, open it to a team, update, back up
+  and repair it. Opt-in, outside
   `install.sql`, no object in the database; `suite_version` stays 27.1.
 
 ### Fixed

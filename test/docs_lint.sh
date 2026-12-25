@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test/docs_lint.sh -- catch documentation drift against the DDL.
 # Bash + grep/awk and python3 for check 9. It reads tracked files only
-# (test/repo_files.sh; every file where the copy has no git). Ten
+# (test/repo_files.sh; every file where the copy has no git). Eleven
 # checks, each prints one OK / FAIL summary line (6 and 7 one per document
 # they read):
 #   1. every knob the ddl/05 seed MERGE inserts is named in docs/reference.html;
@@ -29,6 +29,8 @@
 #      (M25): its deploy_mode value, create_owner's owner_mode define or
 #      ddl/10's old file name, except the allow-listed lines that exist to
 #      reject or explain it.
+#  11. every AWRCAP_ variable the control center reads (app/server/config.ts) is
+#      in the settings table of docs/app.html (id="settings" up to id="care").
 # Exit 1 when any check fails.
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -166,5 +168,15 @@ local_ok=(
 hits=$(grep_live "deploy_mode[\"']? *= *[\"']?local\b|owner_mode|10_seam_local" \
        | grep -v -E "$(IFS='|'; echo "${local_ok[*]}")")
 report "tracked files without a retired local-mode token" "$(printf '%s\n' "$live" | grep -c .)" "$hits"
+
+# ---- 11. settings of the control center ------------------------------------------
+# AWRCAP_APP_VERSION is no setting: the build writes it in (app/dev/build.mjs).
+vars=$(grep -oE 'AWRCAP_[A-Z_]+' app/server/config.ts | sort -u | grep -v '^AWRCAP_APP_VERSION$')
+table=$(awk '/id="settings"/{on=1} /id="care"/{on=0} on' docs/app.html)
+miss=""
+for v in $vars; do
+  printf '%s' "$table" | grep -q "<td><code>$v</code></td>" || miss="$miss$v"$'\n'
+done
+report "settings read by app/server/config.ts in the docs/app.html table" "$(echo "$vars" | grep -c .)" "$miss"
 
 exit $rc

@@ -540,6 +540,12 @@ server. Read `app/README.md` first. What bites:
   one-off jobs `CAP_CC_<hex>`; `runner.resume()` picks them up at start. A script
   task (a LIVE drill, doctor) dies with the server, and `npm run dev` restarts
   the server on every edit under `server/` or `shared/`.
+- **How to run it is in `docs/app.html`** (start, first start, service, proxy,
+  settings, update, backup, lost password, errors); `app/README.md` links there. A
+  new `AWRCAP_` variable joins its settings table (`test/docs_lint.sh`).
+- **Electron opens no packaged file through a path with `..`**: hand it absolute
+  paths. The checkout (`npm run desktop`) does not show the difference;
+  `npm run dist && xvfb-run -a npm run test:desktop` starts the package.
 - Doctor's page parses doctor.sql's output (`web/lib/doctor.ts`, fixture
   `test/fixtures/doctor.txt`): a new line format there needs a look here.
 - Checks: `npm run check`, `npm run build && npm run test:ui`, and after a change

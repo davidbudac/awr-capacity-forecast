@@ -57,7 +57,8 @@
         <p class="lead">A web app and a desktop app over the repository database. It shows what the
           views compute, runs what the scripts and packages do, and sends the results on. It lives in
           <span class="inline">app/</span>, outside <span class="inline">install.sql</span>, and it
-          creates no object in the database.</p>
+          creates no object in the database. New here? <a href="#run">Start it</a>, then
+          <a href="#first">connect it</a>.</p>
       </section>
 
       <figure class="figure">
@@ -69,73 +70,183 @@
 
       <!-- ===================== RUN IT ===================== -->
       <div class="section-head" id="run">
-        <h2>Run it</h2>
+        <h2>Start it</h2>
       </div>
-      <p>It needs the repository's listener on the network and the password of the suite's owner. It
-        needs no Oracle client: it speaks to the database through node-oracledb in thin mode.</p>
-
+      <p>Start the app, open it in a browser, connect it to the schema that holds the suite. Three ways
+        to start it:</p>
       <div class="tablewrap">
         <table>
-          <caption>Three ways to run it</caption>
-          <thead><tr><th scope="col">What</th><th scope="col">Commands</th><th scope="col">For</th></tr></thead>
+          <thead><tr><th scope="col">Way</th><th scope="col">Take it when</th><th scope="col">Needs</th></tr></thead>
           <tbody>
-            <tr>
-              <td><b>Web app</b></td>
-              <td><code>cd app &amp;&amp; npm ci &amp;&amp; npm run build &amp;&amp; npm start</code></td>
-              <td class="def">A team, on a server with Node.js 24. Opens at <code>http://127.0.0.1:7820</code>.</td>
-            </tr>
-            <tr>
-              <td><b>Container</b></td>
-              <td><code>docker compose -f app/compose.yml up -d --build</code></td>
-              <td class="def">The same web app without Node.js on the host. The log prints the setup code.</td>
-            </tr>
-            <tr>
-              <td><b>Desktop app</b></td>
-              <td><code>cd app &amp;&amp; npm ci &amp;&amp; npm run desktop</code></td>
-              <td class="def">One person. <code>npm run dist</code> builds an AppImage and a deb on Linux, a dmg on macOS, an installer on Windows.
-                Only the Linux builds were run.</td>
-            </tr>
+            <tr><td><a href="#run-web"><b>Web app</b></a></td><td class="def">you want to try it on your own machine, or run it for a team on a server</td><td>Node.js 24 or later, with npm</td></tr>
+            <tr><td><a href="#run-container"><b>Container</b></a></td><td class="def">the server runs Docker and should hold no Node.js</td><td>Docker with Compose</td></tr>
+            <tr><td><a href="#run-desktop"><b>Desktop app</b></a></td><td class="def">only you use it, with notes and a tray icon</td><td>Node.js 24 to build it, nothing to run it</td></tr>
           </tbody>
         </table>
       </div>
+      <p>All three need a network path to the listener of the repository database, and the password of
+        the suite's owner (<a href="#first-owner">it may have none yet</a>). None needs an Oracle client:
+        the app speaks to the database through node-oracledb in thin mode. The measured databases need
+        not be reachable from it, the repository reads them.</p>
 
+      <h3 id="run-web">Web app</h3>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">your machine or a server · shell</span><span class="term__tag in">you run</span></div>
+<pre>git clone https://github.com/davidbudac/awr-capacity-forecast.git
+cd awr-capacity-forecast/app
+npm ci
+npm run build
+npm start</pre>
+      </div>
+      <div class="term">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">output</span><span class="term__tag">expect</span></div>
+<pre>AWR Capacity Control Center on http://127.0.0.1:7820
+Open it to create the administrator.</pre>
+      </div>
+      <p>Open <code>http://127.0.0.1:7820</code> and go on with <a href="#first">the first start</a>. The
+        app runs until you press Ctrl+C; <a href="#service">Keep it running</a> makes a service of it.</p>
+      <p>It listens only on the machine it runs on. To open one that runs on a server before you
+        <a href="#network">let others in</a>, bring its port to your machine and open the same address there:</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">your machine · shell</span><span class="term__tag in">optional</span></div>
+<pre>ssh -L 7820:127.0.0.1:7820 you@server.example.com</pre>
+      </div>
+      <p>Another port: <code>AWRCAP_PORT=7830 npm start</code>. All <a href="#settings">settings</a> are
+        environment variables like this one.</p>
+
+      <h3 id="run-container">Container</h3>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">docker host · shell, from the repository's directory</span><span class="term__tag in">you run</span></div>
+<pre>docker compose -f app/compose.yml up -d --build
+docker compose -f app/compose.yml logs      <span class="c-cmt"># prints the setup code</span></pre>
+      </div>
+      <div class="term">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">output</span><span class="term__tag">expect</span></div>
+<pre>AWR Capacity Control Center on http://0.0.0.0:7820
+Open it to create the administrator. Setup code: q3Xv0Zk1mTnA</pre>
+      </div>
+      <p>Open <code>http://127.0.0.1:7820</code>. The container starts again after a crash or a reboot. Its
+        data is in the volume <code>data</code>. <code>PORT</code> and <code>BIND_ADDR</code> choose the
+        port and the address on the host, for example
+        <code>PORT=8080 docker compose -f app/compose.yml up -d</code>.</p>
+
+      <h3 id="run-desktop">Desktop app</h3>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">your machine · shell</span><span class="term__tag in">you run</span></div>
+<pre>git clone https://github.com/davidbudac/awr-capacity-forecast.git
+cd awr-capacity-forecast/app
+npm ci
+npm run desktop      <span class="c-cmt"># starts it from the checkout</span>
+npm run dist         <span class="c-cmt"># or builds packages into release/</span></pre>
+      </div>
+      <p>There is no package to download, <code>npm run dist</code> builds one for the system it runs on:
+        an AppImage and a deb on Linux, a dmg on macOS, an installer on Windows. Only the Linux ones were
+        built and started. The app brings its own server and its own data folder, so it shares no
+        connections or schedules with a web app on the same machine. It has one user, you, and asks for no
+        login. Closing the window leaves it in the tray, where schedules and the alert watch go on;
+        Quit in the tray menu ends them.</p>
+
+      <!-- ===================== FIRST START ===================== -->
+      <div class="section-head" id="first">
+        <h2>The first start</h2>
+      </div>
       <div class="steps">
         <div class="step">
-          <div class="snum">1</div>
-          <div class="sbody">
+          <div class="step__rail"><div class="step__n">1</div><div class="step__line"></div></div>
+          <div class="step__body">
             <h4>Create the administrator</h4>
-            <p>A server that listens on more than its own machine asks for a setup code first. It
-              stands in the server's log, so only someone with access to the server can claim it. The
-              desktop app has one local user and skips this step.</p>
+            <p>Choose a name and a password of at least 10 characters. A server that others can reach also
+              asks for a setup code, so that only someone who can read its log becomes its administrator.
+              The code is new at every start until the administrator exists. The desktop app skips this
+              step.</p>
+            <figure class="figure">
+              <img src="assets/app-setup.png" alt="The page Create the administrator, with fields for the user, the password twice and the setup code" loading="lazy">
+              <figcaption>The setup code stands in the server's log.</figcaption>
+            </figure>
           </div>
         </div>
         <div class="step">
-          <div class="snum">2</div>
-          <div class="sbody">
-            <h4>Add the repository</h4>
-            <p>Host, port, service, the owner (<code>AWRCAP</code> by default) and its password. The
-              password is stored encrypted. More than one repository is fine; the picker at the top
-              left switches between them.</p>
+          <div class="step__rail"><div class="step__n">2</div><div class="step__line"></div></div>
+          <div class="step__body">
+            <h4><span id="first-owner">Give the owner a password</span></h4>
+            <p>The app logs in as the owner of the suite, <code>AWRCAP</code> by default.
+              <code>quickstart.sh</code> creates that owner without a password, and so do
+              <code>install.sh</code> and <code>create_owner.sql</code> unless you gave them one. Nobody
+              can log in as such a user (<code>ORA-01017</code>). The query below prints <code>NONE</code> for one.
+              Give it a password, once. The installed suite and its jobs do not notice.</p>
+            <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">SQL*Plus · the database that holds the suite</span><span class="term__tag in">once</span></div>
+<pre>sqlplus / as sysdba
+<span class="c-prompt">SQL&gt;</span> ALTER SESSION SET CONTAINER = PDB1;
+<span class="c-prompt">SQL&gt;</span> SELECT authentication_type FROM dba_users WHERE username = 'AWRCAP';
+<span class="c-prompt">SQL&gt;</span> ALTER USER awrcap IDENTIFIED BY "&lt;password&gt;";</pre>
+      </div>
+            <p>No suite installed yet? Create an owner with a password, the app installs into it in step 4:</p>
+            <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">SQL*Plus · from the repository's directory</span><span class="term__tag in">alternative</span></div>
+<pre>sqlplus / as sysdba
+<span class="c-prompt">SQL&gt;</span> ALTER SESSION SET CONTAINER = PDB1;
+<span class="c-prompt">SQL&gt;</span> DEFINE owner_pw = &lt;password&gt;
+<span class="c-prompt">SQL&gt;</span> @create_owner.sql</pre>
+      </div>
           </div>
         </div>
         <div class="step">
-          <div class="snum">3</div>
-          <div class="sbody">
-            <h4>Let it install the suite, when the schema is empty</h4>
-            <p>The app runs <span class="inline">install.sql</span> and
-              <span class="inline">install_jobs.sql</span> itself. The owner has to exist:
-              <a href="start.html">Getting started</a> creates it with SYSDBA, which the app never
-              asks for.</p>
+          <div class="step__rail"><div class="step__n">3</div><div class="step__line"></div></div>
+          <div class="step__body">
+            <h4>Connect the repository</h4>
+            <p>Enter the address as <code>//host:port/service</code>. The service is the one of the PDB that
+              holds the suite, as <code>lsnrctl status</code> on the database host lists it. <b>Test</b> says
+              what it found, <b>Connect</b> saves it. The password is stored encrypted. If the suite is
+              installed in another schema than the user's own, name it under <b>More</b>. There you can also
+              make the connection read-only.</p>
+            <figure class="figure">
+              <img src="assets/app-connect.png" alt="The page Connect the repository: name, address, user and password, with the buttons Test and Connect, and beside them the statements that give the owner a password or create it" loading="lazy">
+              <figcaption>More repositories are added later under Settings. The picker at the top left
+                switches between them.</figcaption>
+            </figure>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step__rail"><div class="step__n">4</div><div class="step__line"></div></div>
+          <div class="step__body">
+            <h4>Install the suite, when the schema is empty</h4>
+            <p>The app says that the schema holds no suite and offers <b>Install it here</b>. That runs
+              <span class="inline">install.sql</span> as the owner and takes a few minutes. Then add the
+              databases to measure under <b>Targets</b>; the dialog names the two scripts to run on each one
+              first. The scheduler jobs are created on the page <b>Jobs</b>. An installed suite skips all of
+              this.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step__rail"><div class="step__n">5</div><div class="step__line"></div></div>
+          <div class="step__body">
+            <h4>Compute the first forecasts</h4>
+            <p><b>Collect and refresh</b> on the control room copies new AWR snapshots and computes the
+              forecasts and alerts. It takes some minutes per database and runs in the database, so you can close the
+              page.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="step__rail"><div class="step__n">6</div><div class="step__line"></div></div>
+          <div class="step__body">
+            <h4>Switch on the jobs</h4>
+            <p>From here on the database does this by itself, once its two jobs run: the hourly collect and
+              the nightly run. Both are created switched off. Turn the round switches under their plates in
+              the control room.</p>
           </div>
         </div>
       </div>
-
-      <div class="callout warn">
-        <span class="ico">!</span>
-        <p><strong>Network.</strong> The server speaks HTTP and binds to 127.0.0.1. Put a TLS proxy in
-          front of it before others use it, and set <code>AWRCAP_PUBLIC_URL</code> to the address they
-          open. All variables: <a href="https://github.com/davidbudac/awr-capacity-forecast/blob/main/app/README.md">app/README.md</a>.</p>
-      </div>
+      <p>Next: <a href="#room">read and use the control room</a>, add <a href="#roles">people</a> under
+        Settings, and send alerts and reports to a <a href="#integrations">channel</a>.</p>
 
       <!-- ===================== CONTROL ROOM ===================== -->
       <div class="section-head" id="room">
@@ -302,6 +413,250 @@ curl -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
         encrypted with AES-256-GCM. The key is <code>AWRCAP_SECRET_KEY</code>, or a key file in the same
         folder, which then has to be protected with it. In the database it leaves what its actions
         leave: knob values, alert states, runs, models.</p>
+
+      <!-- ===================== SERVICE ===================== -->
+      <div class="section-head" id="service">
+        <h2>Keep it running</h2>
+      </div>
+      <p>The container and the desktop app need nothing more. For the web app on a Linux server, make a
+        systemd service. <code>npm run build</code> writes everything the app needs into
+        <code>app/dist</code>, about 20 MB: the server needs Node.js 24, but no npm, no checkout and no
+        internet. Build on any machine and copy the folder.</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">server · shell</span><span class="term__tag in">once</span></div>
+<pre id="service-files">sudo useradd --system --home-dir /var/lib/awrcap-control-center --shell /usr/sbin/nologin awrcap
+sudo mkdir -p /opt/awrcap
+sudo cp -r dist /opt/awrcap/          <span class="c-cmt"># app/dist of the build</span></pre>
+      </div>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">/etc/systemd/system/awrcap-control-center.service</span><span class="term__tag in">write</span></div>
+<pre id="service-unit">[Unit]
+Description=AWR Capacity control center
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=awrcap
+StateDirectory=awrcap-control-center
+StateDirectoryMode=0700
+Environment=AWRCAP_DATA_DIR=/var/lib/awrcap-control-center
+Environment=AWRCAP_HOST=127.0.0.1
+Environment=AWRCAP_PORT=7820
+Environment=AWRCAP_PUBLIC_URL=https://awr.example.com
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning /opt/awrcap/dist/server/main.js
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target</pre>
+      </div>
+      <p><code>ExecStart</code> needs the full path of Node.js, as <code>command -v node</code> prints it.
+        Set <code>AWRCAP_PUBLIC_URL</code> to the address people open, or leave the line out while only
+        this machine uses it.</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">server · shell</span><span class="term__tag in">once</span></div>
+<pre id="service-start">sudo systemctl daemon-reload
+sudo systemctl enable --now awrcap-control-center
+journalctl -u awrcap-control-center      <span class="c-cmt"># the setup code</span></pre>
+      </div>
+      <p>It starts at boot and again after a crash. Collect, refresh and training run in the database and
+        survive a restart of the app. Reports and health checks that are running do not.</p>
+
+      <!-- ===================== NETWORK ===================== -->
+      <div class="section-head" id="network">
+        <h2>Let others in</h2>
+      </div>
+      <p>The app speaks plain HTTP and listens on 127.0.0.1. For a team, put a proxy with a certificate in
+        front of it, on the same machine, and set <code>AWRCAP_PUBLIC_URL</code> to the
+        <code>https://</code> address: the links in messages then point there and the session cookie is only
+        sent encrypted. The pages update live, so the proxy must not buffer.</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">nginx</span><span class="term__tag in">either</span></div>
+<pre id="proxy-nginx">server {
+    listen 443 ssl;
+    server_name awr.example.com;
+    ssl_certificate     /etc/ssl/awr.crt;
+    ssl_certificate_key /etc/ssl/awr.key;
+
+    location / {
+        proxy_pass http://127.0.0.1:7820;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}</pre>
+      </div>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">Caddy</span><span class="term__tag in">or</span></div>
+<pre id="proxy-caddy">awr.example.com {
+    reverse_proxy 127.0.0.1:7820
+}</pre>
+      </div>
+      <p>Caddy gets a certificate by itself when the name is public. For an internal name, add
+        <code>tls /etc/ssl/awr.crt /etc/ssl/awr.key</code> with your own.</p>
+      <p>On a private network that encrypts by itself, such as a VPN, you can do without the proxy and
+        listen on that network's address:</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">server · shell</span><span class="term__tag in">alternative</span></div>
+<pre>AWRCAP_HOST=192.0.2.5 AWRCAP_PUBLIC_URL=http://192.0.2.5:7820 npm start</pre>
+      </div>
+      <div class="callout warn">
+        <span class="ico">!</span>
+        <p><strong>Create the administrator before you hand out the address.</strong> With
+          <code>AWRCAP_PUBLIC_URL</code> set, or on any address but 127.0.0.1, the app asks for the setup code.
+          Behind a proxy without <code>AWRCAP_PUBLIC_URL</code> it cannot know that others reach it, and
+          the first visitor becomes the administrator.</p>
+      </div>
+
+      <!-- ===================== SETTINGS ===================== -->
+      <div class="section-head" id="settings">
+        <h2>Settings of the server</h2>
+      </div>
+      <p>Environment variables, read at the start. Everything else is set in the app.</p>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th scope="col">Variable</th><th scope="col">Default</th><th scope="col">Meaning</th></tr></thead>
+          <tbody>
+            <tr><td><code>AWRCAP_HOST</code></td><td><code>127.0.0.1</code></td><td class="def">Address to listen on. <code>0.0.0.0</code> is every address of the machine</td></tr>
+            <tr><td><code>AWRCAP_PORT</code></td><td><code>7820</code></td><td class="def">Port</td></tr>
+            <tr><td><code>AWRCAP_PUBLIC_URL</code></td><td>empty</td><td class="def">The address people open, for the links in messages. An <code>https://</code> one makes the session cookie secure</td></tr>
+            <tr><td><code>AWRCAP_DATA_DIR</code></td><td><code>~/.local/share/<wbr>awrcap-control-center</code></td><td class="def">Users, connections, schedules, report files. The container uses the volume <code>data</code></td></tr>
+            <tr><td><code>AWRCAP_SECRET_KEY</code></td><td>empty</td><td class="def">Encrypts the stored passwords, any long text. Empty: <code>secret.key</code> in the data folder, made at the first start and readable by its owner only</td></tr>
+            <tr><td><code>AWRCAP_SUITE_ROOT</code></td><td>the bundled copy</td><td class="def">Folder with <code>report/</code>, <code>doctor.sql</code> and <code>install.sql</code>, to run the scripts of another checkout</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The container takes <code>AWRCAP_PUBLIC_URL</code>, <code>AWRCAP_SECRET_KEY</code>,
+        <code>PORT</code> and <code>BIND_ADDR</code> from the shell or from <code>app/.env</code>. The desktop
+        app listens only on its own machine and ignores the first three. Its data is in <code>data</code>
+        inside its settings folder, on Linux <code>~/.config/AWR Capacity Control Center</code>; the File menu
+        opens it.</p>
+
+      <!-- ===================== CARE ===================== -->
+      <div class="section-head" id="care">
+        <h2>Update, back up, remove</h2>
+      </div>
+      <h3>Update the app</h3>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">web app · shell</span><span class="term__tag in">you run</span></div>
+<pre>cd awr-capacity-forecast
+git pull
+cd app
+npm ci
+npm run build
+npm start
+
+<span class="c-cmt"># as a service: replace its copy instead of npm start</span>
+sudo rm -r /opt/awrcap/dist
+sudo cp -r dist /opt/awrcap/
+sudo systemctl restart awrcap-control-center</pre>
+      </div>
+      <p>Container: <code>git pull</code>, then the same <code>up -d --build</code> as at the start. Desktop
+        app: <code>git pull</code>, <code>npm ci</code>, and <code>npm run dist</code> again. The data folder is
+        upgraded at the start. An older version refuses a folder a newer one has written, so take a backup
+        first if you may want to go back.</p>
+      <p>An update of the app changes nothing in the database. To bring the suite itself up to the version the app
+        carries, press Ctrl K and run <b>Install or upgrade the suite</b>. Knobs, history and models stay.</p>
+
+      <h3>Back up and move</h3>
+      <p>Everything the app knows is in its data folder. Stop the app, copy the folder, start it again.
+        To move the app, start it on the new machine with <code>AWRCAP_DATA_DIR</code> on the copy.</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">server · shell</span><span class="term__tag in">you run</span></div>
+<pre>sudo systemctl stop awrcap-control-center
+sudo cp -a /var/lib/awrcap-control-center /backup/
+sudo systemctl start awrcap-control-center
+
+<span class="c-cmt"># container</span>
+docker compose -f app/compose.yml stop
+docker compose -f app/compose.yml cp control-center:/data ./control-center-backup
+docker compose -f app/compose.yml start</pre>
+      </div>
+      <p>The key that decrypts the stored passwords is in the same folder, so protect the backup like a
+        password. With <code>AWRCAP_SECRET_KEY</code> set it is not in there: keep it elsewhere, or you enter
+        every stored password again.</p>
+
+      <h3 id="lost-password">A lost password</h3>
+      <p>Another administrator sets a new one under Settings, People. If the only administrator is locked
+        out, delete the accounts on the server. The next visitor with the setup code creates the
+        administrator again. Connections, schedules, channels and history stay.</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">server · shell</span><span class="term__tag in">you run</span></div>
+<pre id="reset-admin">sudo systemctl stop awrcap-control-center
+sudo -u awrcap node -e \
+  'new (require("node:sqlite").DatabaseSync)(process.argv[1]).exec("DELETE FROM users")' \
+  /var/lib/awrcap-control-center/control-center.db
+sudo systemctl start awrcap-control-center
+journalctl -u awrcap-control-center -n 5      <span class="c-cmt"># the new setup code</span>
+
+<span class="c-cmt"># container</span>
+docker compose -f app/compose.yml exec control-center node -e \
+  'new (require("node:sqlite").DatabaseSync)(process.argv[1]).exec("DELETE FROM users")' \
+  /data/control-center.db
+docker compose -f app/compose.yml restart
+docker compose -f app/compose.yml logs --tail 5</pre>
+      </div>
+
+      <h3>Remove</h3>
+      <p>Stop the app and delete its program and its data folder. With the container,
+        <code>docker compose -f app/compose.yml down -v</code> does both. In the database there is nothing to
+        remove: the suite works on without the app, and
+        <a href="reference.html#teardown">its own uninstall</a> is separate.</p>
+
+      <!-- ===================== TROUBLE ===================== -->
+      <div class="section-head" id="trouble">
+        <h2>When it does not work</h2>
+      </div>
+      <p>The log says why a start failed: the terminal of <code>npm start</code>,
+        <code>journalctl -u awrcap-control-center</code>, <code>docker compose -f app/compose.yml logs</code>, or
+        <code>logs/server.log</code> in the desktop app's settings folder.</p>
+      <div class="tablewrap">
+        <table>
+          <caption>Starting and signing in</caption>
+          <thead><tr><th scope="col">You see</th><th scope="col">Why, and what to do</th></tr></thead>
+          <tbody>
+            <tr><td><code>No such built-in module: node:sqlite</code></td><td class="def">Node.js is too old. <code>node -v</code> must say 24 or later</td></tr>
+            <tr><td><code>listen EADDRINUSE</code></td><td class="def">Something already uses the port, maybe this app. Stop it or set <code>AWRCAP_PORT</code></td></tr>
+            <tr><td><code>no suite scripts under ...</code></td><td class="def">Only a part of <code>dist</code> was copied. Copy the whole folder</td></tr>
+            <tr><td><code>written by a newer version of the app</code></td><td class="def">An older app on a newer data folder. Update the app or restore the backup</td></tr>
+            <tr><td>It opens on the server, but not from your machine</td><td class="def">It listens on 127.0.0.1. Use the <a href="#run-web">ssh line</a>, or <a href="#network">let others in</a></td></tr>
+            <tr><td>The setup code is not accepted</td><td class="def">It changes at every start. Take the last one in the log</td></tr>
+            <tr><td>The sign-in page comes back after the right password</td><td class="def"><code>AWRCAP_PUBLIC_URL</code> begins with <code>https://</code>, but you opened an <code>http://</code> address. Open the public one</td></tr>
+            <tr><td>Pages change only when you reload them</td><td class="def">The proxy holds the live updates back. Switch its buffering off</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <caption>Connecting the repository</caption>
+          <thead><tr><th scope="col">You see</th><th scope="col">Why, and what to do</th></tr></thead>
+          <tbody>
+            <tr><td><code>ORA-01017</code></td><td class="def">Wrong password, or <a href="#first-owner">the owner has none</a></td></tr>
+            <tr><td><code>ORA-28000</code></td><td class="def">The owner is locked: <code>ALTER USER awrcap ACCOUNT UNLOCK</code></td></tr>
+            <tr><td><code>NJS-530</code></td><td class="def">The host name is unknown on the machine that runs the app</td></tr>
+            <tr><td><code>NJS-503</code></td><td class="def">The host refuses the port: a wrong port, or the listener is down</td></tr>
+            <tr><td><code>NJS-510</code></td><td class="def">No answer: a firewall between the app and the database</td></tr>
+            <tr><td><code>NJS-518</code>, or <code>NJS-501</code> at once</td><td class="def">The listener does not know the service. Compare with <code>lsnrctl status</code>; the name often ends in the domain</td></tr>
+            <tr><td><code>NJS-515</code></td><td class="def">The address is not of the form <code>//host:port/service</code></td></tr>
+            <tr><td>The schema holds no suite yet, but you installed it</td><td class="def">You connected as another user or to another PDB. Connect as the owner, or name its schema under More</td></tr>
+            <tr><td>Nothing has been computed yet</td><td class="def">No refresh has finished. Press Collect and refresh</td></tr>
+            <tr><td><code>cannot be read with this secret key</code></td><td class="def"><code>AWRCAP_SECRET_KEY</code> or <code>secret.key</code> changed. Bring the old one back, or enter the password again under Settings</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>For everything inside the database, such as missing privileges, a target that does not answer or jobs that
+        failed, open the page <b>Health</b>. It runs <span class="inline">doctor.sql</span> and names each
+        finding.</p>
 
       <nav class="pager" id="pager" aria-label="Previous and next page"></nav>
 

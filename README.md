@@ -203,9 +203,14 @@ docker compose -f app/compose.yml up -d --build    # or in a container
 npm run desktop                                    # or as a desktop app, from app/
 ```
 
-It connects as the suite's owner, needs no Oracle client and creates nothing in
-the database. Tour: [Control center](https://davidbudac.github.io/awr-capacity-forecast/app.html).
-Settings, roles, API: [app/README.md](app/README.md).
+Open the address, create the administrator, then connect as the suite's owner. An
+owner made by `quickstart.sh` has no password yet: give it one first with
+`ALTER USER awrcap IDENTIFIED BY "<password>";`. The app needs no Oracle client
+and creates nothing in the database.
+
+[Start it, step by step](https://davidbudac.github.io/awr-capacity-forecast/app.html#run),
+also as a service, behind TLS, with backup and troubleshooting.
+Roles, API, development: [app/README.md](app/README.md).
 
 ## Reports and integrations
 

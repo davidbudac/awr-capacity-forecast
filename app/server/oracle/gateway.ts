@@ -91,7 +91,7 @@ export interface ConnectSettings {
 }
 
 const SCHEMA_NAME = /^[A-Za-z][A-Za-z0-9_$#]{0,127}$/;
-const NETWORK_ERRORS = /NJS-(500|501|503|510|511|512|515|518|521|040|076)|ORA-(12(1[5-9]|[2-6]\d)\d|03113|03114|03135|01033|01034|01089|01090|00028)/;
+const NETWORK_ERRORS = /NJS-(500|501|503|510|511|512|515|518|521|530|040|076)|ORA-(12(1[5-9]|[2-6]\d)\d|03113|03114|03135|01033|01034|01089|01090|00028)/;
 
 /** The one door to Oracle: a small pool per connection, every session labelled the way the suite labels its own. */
 export class OracleGateway {

@@ -1,4 +1,5 @@
 # docker compose -f app/compose.yml up -d --build, then read the setup code: docker compose -f app/compose.yml logs
+name: awrcap-control-center
 services:
   control-center:
     build: { context: .., dockerfile: app/Dockerfile }

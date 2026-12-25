@@ -21,6 +21,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test 'test/unit/**/*.test.ts'",
     "test:ui": "node --test 'test/ui/**/*.test.ts'",
+    "test:desktop": "node --test 'test/desktop/**/*.test.ts'",
     "check": "npm run typecheck && npm test",
     "desktop": "node dev/build.mjs && electron .",
     "dist": "node dev/build.mjs && electron-builder",

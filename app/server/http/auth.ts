@@ -22,12 +22,13 @@ export class Auth {
   readonly #store: Store;
   readonly #config: Config;
   readonly #failures = new Map<string, { n: number; until: number }>();
-  /** Asked of the first visitor when the server listens beyond this computer: only who can read its log has it. */
+  /** Asked of the first visitor when others can reach the server, by its own address or through a proxy: only who can read its log has it. */
   readonly setupCode: string | null;
   constructor(store: Store, config: Config) {
     this.#store = store;
     this.#config = config;
-    this.setupCode = ["127.0.0.1", "::1", "localhost"].includes(config.host) ? null : randomToken(9);
+    const onlyHere = ["127.0.0.1", "::1", "localhost"].includes(config.host) && !config.publicUrl;
+    this.setupCode = onlyHere ? null : randomToken(9);
   }
 
   actor(c: Context): Actor | null {
