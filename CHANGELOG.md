@@ -9,13 +9,14 @@ each release is `dev/PLAN.md`.
 ### Added
 
 - Control center: a web app and a desktop app over the repository
-  ([docs/app.html](docs/app.html), [app/README.md](app/README.md)). It shows
-  the forecasts, alerts, anomalies, memory verdicts, models, targets and
-  knobs, runs and schedules the reports, the drill-downs, the health check,
-  collect, refresh and training, and sends alerts and reports to mail, Slack,
-  Teams, PagerDuty, a webhook or a folder. HTTP API, Prometheus and calendar
-  feeds. Opt-in, outside `install.sql`, no object in the database;
-  `suite_version` stays 27.1.
+  ([docs/app.html](docs/app.html), [app/README.md](app/README.md)). Its control
+  room draws what runs, where, and what is due, and is where databases, jobs and
+  channels are switched, started and stopped. The other pages show the
+  forecasts, alerts, anomalies, memory verdicts, models, targets and knobs, run
+  and schedule the reports, the drill-downs, the health check, collect, refresh
+  and training, and send alerts and reports to mail, Slack, Teams, PagerDuty, a
+  webhook or a folder. HTTP API, Prometheus and calendar feeds. Opt-in, outside
+  `install.sql`, no object in the database; `suite_version` stays 27.1.
 
 ### Fixed
 

@@ -189,11 +189,13 @@ Manual install, modes, privileges: [Reference](https://davidbudac.github.io/awr-
 
 ## Control center
 
-A web app and a desktop app over the repository: forecasts, alerts, jobs,
-models, targets, knobs, every report, schedules, and delivery to mail, Slack,
-Teams, PagerDuty, webhooks, Prometheus and calendars.
+A web app and a desktop app over the repository. The control room shows what
+runs, where, and what is due, with the switches and buttons on the picture. The
+other pages hold the forecasts, alerts, jobs, models, targets, knobs, every
+report, schedules, and delivery to mail, Slack, Teams, PagerDuty, webhooks,
+Prometheus and calendars.
 
-![The Runway page: every limit of four databases on one time line, ordered by the day it is reached](docs/assets/app-runway.png)
+![The control room: four databases on a line through collect, training and refresh to reports, alerts and delivery, with a switch or a button at each](docs/assets/app-control-room.png)
 
 ```sh
 cd app && npm ci && npm run build && npm start     # http://127.0.0.1:7820, Node.js 24

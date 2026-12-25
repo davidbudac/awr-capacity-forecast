@@ -165,12 +165,15 @@ function Pipe({ d, flow, w = 10 }: { d: string; flow: Flow; w?: number }) {
 }
 const Wire = ({ d, on }: { d: string; on: boolean }) => <path className={cx("wire", !on && "off")} d={d} />;
 
-function shown<T extends { flow: Flow }>(all: readonly T[], most: number): { rows: T[]; rest: number } {
-  if (all.length <= most) return { rows: [...all], rest: 0 };
+/** Too many to draw: the calmest share the last place, which speaks for the worst of them (the first of `rest`). */
+function shown<T extends { flow: Flow }>(all: readonly T[], most: number): { rows: T[]; rest: T[] } {
+  if (all.length <= most) return { rows: [...all], rest: [] };
   const rank = (t: T) => ({ fault: 0, live: 1, idle: 2, off: 3 })[t.flow];
-  const keep = new Set([...all].sort((a, b) => rank(a) - rank(b)).slice(0, most - 1));
-  return { rows: all.filter((t) => keep.has(t)), rest: all.length - most + 1 };
+  const worst = [...all].sort((a, b) => rank(a) - rank(b));
+  const keep = new Set(worst.slice(0, most - 1));
+  return { rows: all.filter((t) => keep.has(t)), rest: worst.slice(most - 1) };
 }
+const folded = (rest: readonly Source[]) => { const n = (f: Flow) => rest.filter((s) => s.flow === f).length; return n("fault") ? `${n("fault")} without data` : n("live") ? "Copying now" : n("off") ? `${n("off")} paused` : "All answer"; };
 
 function JobsMissing({ style }: { style?: CSSProperties }) {
   const { may, connection } = useRepo();
@@ -182,7 +185,7 @@ function Wide({ board, now, w }: { board: Board; now: number; w: number }) {
   const c = useControls();
   const src = shown(board.sources, MOST_SOURCES);
   const out = shown(board.outlets, MOST_OUTLETS);
-  const p: Plan = planOf(w, src.rows.length + (src.rest ? 1 : 0), out.rows.length + (out.rest ? 1 : 0));
+  const p: Plan = planOf(w, src.rows.length + (src.rest.length ? 1 : 0), out.rows.length + (out.rest.length ? 1 : 0));
   const { collect, train, refresh, report, alerts } = board.stages;
   const t = p.trunk;
   const plate = (x: number, y: number, pw: number, ph: number) => at(x, y - ph / 2, { inlineSize: pw, blockSize: ph });
@@ -205,7 +208,7 @@ function Wide({ board, now, w }: { board: Board; now: number; w: number }) {
         {board.nightly && <Wire on={jobOn(board.nightly)} d={`M${nightX} ${wireTop}V${p.driver.valve + 34}M${p.train} ${t - 34}V${p.driver.valve + 46}q0 -12 12 -12H${p.refresh - 12}q12 0 12 12V${t - 34}`} />}
         <Wire on={board.schedules.on > 0} d={`M${p.report.x} ${wireTop}V${p.report.y - 34}`} />
         {src.rows.map((s, i) => <Pipe key={s.name} flow={s.flow} d={`M${p.source.x + p.source.w - 4} ${p.source.ys[i]}H${p.collect.x}`} />)}
-        {src.rest > 0 && <Pipe flow="idle" d={`M${p.source.x + p.source.w - 4} ${p.source.ys.at(-1)}H${p.collect.x}`} />}
+        {src.rest.length > 0 && <Pipe flow={src.rest[0]!.flow} d={`M${p.source.x + p.source.w - 4} ${p.source.ys.at(-1)}H${p.collect.x}`} />}
         <Pipe flow={train.flow === "live" ? "live" : "idle"} w={12} d={`M${p.collect.x} ${t}H${p.train}`} />
         <Pipe flow={refresh.flow === "live" ? "live" : "idle"} w={12} d={`M${p.train} ${t}H${p.refresh}`} />
         <Pipe flow="idle" w={12} d={elbow({ x: p.refresh, y: t }, p.alerts, p.split)} />
@@ -214,7 +217,7 @@ function Wide({ board, now, w }: { board: Board; now: number; w: number }) {
         <Pipe flow={deliver} w={12} d={`M${p.alerts.x} ${p.alerts.y}H${p.deliver.x}`} />
         {out.rows.map((o, i) => <Pipe key={o.channel.id} flow={o.flow} d={`M${p.deliver.x} ${p.outlet.ys[i]}H${p.outlet.x + 4}`} />)}
         {out.rows.length === 0 && <Pipe flow="off" d={`M${p.deliver.x} ${t}H${p.outlet.x + 4}`} />}
-        {out.rest > 0 && <Pipe flow="idle" d={`M${p.deliver.x} ${p.outlet.ys.at(-1)}H${p.outlet.x + 4}`} />}
+        {out.rest.length > 0 && <Pipe flow={out.rest[0]!.flow} d={`M${p.deliver.x} ${p.outlet.ys.at(-1)}H${p.outlet.x + 4}`} />}
       </svg>
       <span className="zone" style={at(p.source.x, 16)}>Measured databases</span>
       <span className="zone" style={at(p.borders[0] + 20, 16)}>Repository <span>{status?.schema} in {status?.containerName ?? status?.dbName}</span></span>
@@ -226,7 +229,7 @@ function Wide({ board, now, w }: { board: Board; now: number; w: number }) {
           <span className="valve" style={at(p.valve, p.source.ys[i]!)}><Switch checked={c.now.target(s.name, s.enabled)} disabled={!canWrite} label={`Collect ${s.name}`} onChange={(v) => c.target.mutate({ name: s.name, enabled: v })} /></span>
         </Fragment>
       ))}
-      {src.rest > 0 && <Link className={cx("plate", p.source.h < 48 && "slim")} href="/targets" style={plate(p.source.x, p.source.ys.at(-1)!, p.source.w, p.source.h)}><b>{src.rest} more</b><span>All answer</span></Link>}
+      {src.rest.length > 0 && <Link className={cx("plate", src.rest[0]!.flow, p.source.h < 48 && "slim")} href="/targets" style={plate(p.source.x, p.source.ys.at(-1)!, p.source.w, p.source.h)}><b>{src.rest.length} more</b><span>{folded(src.rest)}</span></Link>}
       {board.sources.length === 0 && <Link className="plate ghost" href="/targets" style={plate(p.source.x, t, p.source.w, p.source.h)}><b>Add a database</b><span>None is measured yet</span></Link>}
 
       {driver(board.collect, p.driver.collect, p.collect.x)}
@@ -253,7 +256,7 @@ function Wide({ board, now, w }: { board: Board; now: number; w: number }) {
           <OutletPop o={o} now={now} c={c} trigger={<Plate flow={o.flow} title={o.channel.name} note={o.note} style={plate(p.outlet.x, p.outlet.ys[i]!, p.outlet.w, p.outlet.h)} />} />
         </Fragment>
       ))}
-      {out.rest > 0 && <Link className="plate" href="/integrations" style={plate(p.outlet.x, p.outlet.ys.at(-1)!, p.outlet.w, p.outlet.h)}><b>{out.rest} more</b><span>Integrations</span></Link>}
+      {out.rest.length > 0 && <Link className={cx("plate", out.rest[0]!.flow)} href="/integrations" style={plate(p.outlet.x, p.outlet.ys.at(-1)!, p.outlet.w, p.outlet.h)}><b>{out.rest.length} more</b><span>Integrations</span></Link>}
       {board.outlets.length === 0 && <Link className="plate ghost" href="/integrations" style={plate(p.outlet.x, t, p.outlet.w, p.outlet.h)}><b>Connect a channel</b><span>E-mail, Slack, a folder</span></Link>}
     </div>
   );

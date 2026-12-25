@@ -96,7 +96,7 @@ test("a refresh ended from outside is neither running nor a failure", () => {
   const stopped = settled(runs, { ...last, status: "STOPPED" });
   assert.deepEqual(stopped.map((r) => r.status), ["STOPPED", "STOPPED", "OK"]);
   const b = board({ runs: stopped }, { lastRun: { ...last, status: "STOPPED" } });
-  assert.deepEqual([b.stages.refresh.flow, b.stages.refresh.tone, b.stages.refresh.note, b.title], ["idle", "", "The last run was stopped", "All quiet"]);
+  assert.deepEqual([b.stages.refresh.flow, b.stages.refresh.tone, b.stages.refresh.note, b.title], ["idle", "", "Last run stopped", "All quiet"]);
   assert.deepEqual([runInk(runs[0]!, 0)!.end, runInk(stopped[0]!, 0)!.end], [null, NOW - HOUR]);
 });
 

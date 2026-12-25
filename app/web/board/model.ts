@@ -187,7 +187,7 @@ export function boardOf(i: BoardInput): Board {
   const fits = i.runs.find((r) => r.status === "OK")?.n_fit;
   const refresh = stage("refresh", "Refresh", {
     flow: refreshing ? "live" : "idle", face: refreshing ? (refreshPace.progress === null ? "now" : `${Math.round(refreshPace.progress * 100)}%`) : shortAge(age(refreshed)), tone: broke ? "crit" : overdue(age(refreshed), 36),
-    note: refreshing ? refreshPace.note : broke ? "The last run failed" : cut ? "The last run was stopped" : fits ? `${fits} forecasts` : refreshed === null ? "Never" : "Forecasts are current",
+    note: refreshing ? refreshPace.note : broke ? "Last run failed" : cut ? "Last run stopped" : fits ? `${fits} forecasts` : refreshed === null ? "Never" : "Forecasts are current",
     progress: refreshing ? refreshPace.progress : null, task: refreshTask, job: !refreshTask && refreshing && nightStart !== null ? NIGHTLY : null, queued: waiting("op.refresh", "op.update"),
   });
 

@@ -61,9 +61,9 @@
       </section>
 
       <figure class="figure">
-        <img src="assets/app-runway.png" alt="The Runway page: every limit of four databases on one time line, ordered by the day it is reached, with the red last 30 days and the amber 90 day mark" loading="eager">
-        <figcaption>Runway, the first page. One bar per limit, from today to the day it is reached.
-          Red is the last 30 days, amber the last 90. The data is the designed fleet of
+        <img src="assets/app-control-room.png" alt="The control room: four measured databases on the left, each on a line with a switch, joined at the collector; the line runs on through training and refresh to reports, alerts and delivery. One database is red because it sends nothing, the refresh is running" loading="eager">
+        <figcaption>The control room, the first page. The refresh is running, and HRTEST has stopped
+          answering. The data is the designed fleet of
           <span class="inline">app/dev/demo_fleet.sql</span>.</figcaption>
       </figure>
 
@@ -137,6 +137,31 @@
           open. All variables: <a href="https://github.com/davidbudac/awr-capacity-forecast/blob/main/app/README.md">app/README.md</a>.</p>
       </div>
 
+      <!-- ===================== CONTROL ROOM ===================== -->
+      <div class="section-head" id="room">
+        <h2>Read and use the control room</h2>
+      </div>
+      <p>The picture is the path of the data, from left to right: a measured database, the collect that
+        copies its AWR, training, the refresh, then reports and alerts, and the channels they leave
+        by. The dotted lines separate the machines: the measured databases, the repository, the app.
+        Everything is dark green until it runs or fails, so what is lit is what to look at.</p>
+      <div class="tablewrap">
+        <table>
+          <caption>What the picture says and what you can do there</caption>
+          <thead><tr><th scope="col">You see</th><th scope="col">It means</th><th scope="col">Click it to</th></tr></thead>
+          <tbody>
+            <tr><td><b>A round switch on a line</b></td><td class="def">Its bar lies along the line: open. Across the line: shut, nothing passes</td><td>pause or resume a database, a scheduler job, a channel</td></tr>
+            <tr><td><b>A moving blue line</b></td><td class="def">Data passes now. The ring around the circle fills with the time the last runs took</td><td>stop it, with the button under the circle</td></tr>
+            <tr><td><b>A circle with an age</b></td><td class="def">When this step last finished</td><td>see what it did and open its page, or start it with the button under it</td></tr>
+            <tr><td><b>A red plate</b></td><td class="def">A database that does not answer, a channel that refuses</td><td>read the error and collect it again; Targets tests the link and moves it</td></tr>
+            <tr><td><b>A plate above the line</b></td><td class="def">What starts the step by itself, and when next</td><td>run the job now or change its time</td></tr>
+            <tr><td><b>The strip below</b></td><td class="def">What ran today or this week, and the runs that are due. A red mark failed</td><td>open what ran, with its log when the app ran it</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>A refresh or a scheduler job that someone started outside the app lights up here too: the
+        picture shows the state of the database, not the clicks made in the app.</p>
+
       <!-- ===================== PAGES ===================== -->
       <div class="section-head" id="pages">
         <h2>What is where</h2>
@@ -146,16 +171,17 @@
           <caption>The pages and what they stand on</caption>
           <thead><tr><th scope="col">Page</th><th scope="col">Shows and does</th><th scope="col">Reads and calls</th></tr></thead>
           <tbody>
+            <tr><td><b>Control room</b></td><td class="def">What runs, where, and what is due; switches and buttons for all of it</td><td><span class="inline">CAPR_TARGETS</span>, <span class="inline">CAPR_RUNS</span>, <span class="inline">DBMS_SCHEDULER</span>, the app</td></tr>
             <tr><td><b>Runway</b></td><td class="def">Every limit by the day it is reached: tablespaces, shared disks, CPU, sessions, FRA</td><td><span class="inline">CAPR_FIT</span>, <span class="inline">CAPR_DISK</span></td></tr>
-            <tr><td><b>Alerts</b></td><td class="def">Open alerts, acknowledge with a note and a time, history of each</td><td><span class="inline">CAP_ALERT_STATE</span>, <span class="inline">cap_results.ack</span></td></tr>
-            <tr><td><b>Tablespaces</b></td><td class="def">Forecasts, the shared disk, families, the track record; one page per tablespace with chart, bands, anomalies and the size to add</td><td><span class="inline">CAPR_FIT</span>, <span class="inline">CAPR_TBSPC_SHARED</span>, <span class="inline">CAPR_TBSPC_FAMILY</span>, <span class="inline">CAPR_FIT_TRACK</span></td></tr>
-            <tr><td><b>Workload</b></td><td class="def">CPU, sessions, redo, I/O and size series with their trend</td><td><span class="inline">CAPR_SERIES_POINTS</span>, <span class="inline">CAPR_FORECAST_POINTS</span></td></tr>
+            <tr><td><b>Alerts</b></td><td class="def">A panel with one window per database and condition, lit when one is open; acknowledge with a note and a time, history of each</td><td><span class="inline">CAP_ALERT_STATE</span>, <span class="inline">cap_results.ack</span></td></tr>
+            <tr><td><b>Tablespaces</b></td><td class="def">A tank per tablespace, filled to what it uses; forecasts, the shared disk, families, the track record; one page per tablespace with chart, bands, anomalies and the size to add</td><td><span class="inline">CAPR_FIT</span>, <span class="inline">CAPR_TBSPC_SHARED</span>, <span class="inline">CAPR_TBSPC_FAMILY</span>, <span class="inline">CAPR_FIT_TRACK</span></td></tr>
+            <tr><td><b>Workload</b></td><td class="def">A dial per load with a limit, with needles for now and for 90 days on; CPU, sessions, redo, I/O and size series with their trend</td><td><span class="inline">CAPR_SERIES_POINTS</span>, <span class="inline">CAPR_FORECAST_POINTS</span></td></tr>
             <tr><td><b>Anomalies</b></td><td class="def">Flagged days per series and the series that alert too often, with the knob change that quiets them</td><td><span class="inline">CAPR_ANOMALIES</span>, <span class="inline">CAPR_ANOM_VOLUME</span></td></tr>
             <tr><td><b>Memory</b></td><td class="def">A grade per SGA and PGA area, the suggested size and the evidence</td><td><span class="inline">CAPR_MEM_VERDICT</span>, <span class="inline">CAPR_MEM_EVIDENCE</span></td></tr>
-            <tr><td><b>Jobs</b></td><td class="def">The scheduler jobs: enable, run, stop, change the interval; run history; everything the app ran</td><td><span class="inline">DBMS_SCHEDULER</span>, <span class="inline">CAPR_RUNS</span></td></tr>
-            <tr><td><b>Models</b></td><td class="def">The ESM models, their age and backtest; train all, one or none</td><td><span class="inline">CAP_ML_MODEL</span>, <span class="inline">cap_forecast_ml</span></td></tr>
-            <tr><td><b>Targets</b></td><td class="def">Register, test, pause, move, rewind and remove a measured database; collect now</td><td><span class="inline">CAPR_TARGETS</span>, <span class="inline">cap_repo</span></td></tr>
-            <tr><td><b>Health</b></td><td class="def">The doctor's findings, section by section</td><td><span class="inline">doctor.sql</span></td></tr>
+            <tr><td><b>Jobs</b></td><td class="def">Each scheduler job as a line of its steps: enable, run, stop, change the interval; run history; everything the app ran</td><td><span class="inline">DBMS_SCHEDULER</span>, <span class="inline">CAPR_RUNS</span></td></tr>
+            <tr><td><b>Models</b></td><td class="def">The ESM models against the regression on days neither has seen, their age; train all, one or none</td><td><span class="inline">CAP_ML_MODEL</span>, <span class="inline">cap_forecast_ml</span></td></tr>
+            <tr><td><b>Targets</b></td><td class="def">A card per measured database with the last 24 hours of its collects; register, test, pause, move, rewind and remove one; collect now</td><td><span class="inline">CAPR_TARGETS</span>, <span class="inline">cap_repo</span></td></tr>
+            <tr><td><b>Health</b></td><td class="def">A lamp per check of the doctor, grouped by section; click one to read it</td><td><span class="inline">doctor.sql</span></td></tr>
             <tr><td><b>Reports</b></td><td class="def">Interactive report, briefing, text, CSV and the three drill-downs, kept with their history</td><td><span class="inline">report/*.sql</span></td></tr>
             <tr><td><b>Schedules</b></td><td class="def">Any report or operation at a time, with a preview of the next runs and delivery to channels</td><td>the app</td></tr>
             <tr><td><b>Integrations</b></td><td class="def">Channels, alert rules, deliveries, API, Prometheus, calendar, Elasticsearch</td><td>the app</td></tr>
@@ -165,6 +191,18 @@
       </div>
       <p><kbd>Ctrl</kbd> <kbd>K</kbd> opens the command palette. It finds a tablespace, a page or a
         report, and it runs things: type <em>train</em> or <em>briefing</em>.</p>
+
+      <figure class="figure">
+        <img src="assets/app-runway.png" alt="The Runway page: one line per database, with a flag for every limit on the day it is reached, red inside 30 days and amber inside 90" loading="lazy">
+        <figcaption>Runway. One line per database, with a flag for each limit on the day it is reached:
+          red inside 30 days, amber inside 90.</figcaption>
+      </figure>
+
+      <figure class="figure">
+        <img src="assets/app-tablespaces.png" alt="The Tablespaces page: one tank per tablespace, filled to the share of its limit it uses, the ones that fill first in front" loading="lazy">
+        <figcaption>Tablespaces. A tank is filled to what the tablespace uses of its limit, and the ones
+          that run full first stand in front.</figcaption>
+      </figure>
 
       <figure class="figure">
         <img src="assets/app-series.png" alt="One tablespace: its history with the flagged days marked, the forecast with its band crossing the limit on a named day" loading="lazy">
@@ -250,7 +288,7 @@ curl -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
       </div>
 
       <figure class="figure">
-        <img src="assets/app-desktop-dark.png" alt="The desktop app in its dark theme on the Jobs page: the nightly job and the collect job with their last and next runs, and the run history" loading="lazy">
+        <img src="assets/app-desktop-dark.png" alt="The desktop app in its dark theme on the control room" loading="lazy">
         <figcaption>The desktop app, dark. Closing the window keeps it in the tray, where it watches for
           new alerts.</figcaption>
       </figure>
