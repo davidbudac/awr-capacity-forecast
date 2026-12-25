@@ -122,7 +122,7 @@ Open it to create the administrator.</pre>
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
           <span class="term__title">docker host · shell, from the repository's directory</span><span class="term__tag in">you run</span></div>
 <pre>docker compose -f app/compose.yml up -d --build
-docker compose -f app/compose.yml logs      <span class="c-cmt"># prints the setup code</span></pre>
+docker logs awrcap-control-center      <span class="c-cmt"># prints the setup code</span></pre>
       </div>
       <div class="term">
         <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
@@ -130,10 +130,29 @@ docker compose -f app/compose.yml logs      <span class="c-cmt"># prints the set
 <pre>AWR Capacity Control Center on http://0.0.0.0:7820
 Open it to create the administrator. Setup code: q3Xv0Zk1mTnA</pre>
       </div>
-      <p>Open <code>http://127.0.0.1:7820</code>. The container starts again after a crash or a reboot. Its
-        data is in the volume <code>data</code>. <code>PORT</code> and <code>BIND_ADDR</code> choose the
-        port and the address on the host, for example
-        <code>PORT=8080 docker compose -f app/compose.yml up -d</code>.</p>
+      <p>Open <code>http://127.0.0.1:7820</code>. From then on, from any directory:</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">docker host · shell</span><span class="term__tag in">any time</span></div>
+<pre>docker stop awrcap-control-center
+docker start awrcap-control-center</pre>
+      </div>
+      <p>It starts again after a crash or a reboot, unless you stopped it. Its data is in the volume
+        <code>data</code> and stays when the container is stopped, updated or removed.</p>
+      <p><code>PORT</code> and <code>BIND_ADDR</code> choose the port and the address on the host. Write them
+        into <code>app/.env</code>, then every <code>up -d</code> finds them:</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">app/.env</span><span class="term__tag in">optional</span></div>
+<pre>BIND_ADDR=192.0.2.5
+PORT=8080
+AWRCAP_PUBLIC_URL=http://192.0.2.5:8080</pre>
+      </div>
+      <p>In the container <code>localhost</code> is the container. A database on the docker host itself, or
+        behind a port or tunnel that ends there, is
+        <code>//host.docker.internal:1521/&lt;service&gt;</code>. The port has to listen on more than the
+        host's 127.0.0.1. A <b>Folder</b> channel writes inside the container too: give it a path under
+        <code>/data</code>, or mount a directory of the host.</p>
 
       <h3 id="run-desktop">Desktop app</h3>
       <div class="term in">
@@ -584,6 +603,17 @@ docker compose -f app/compose.yml start</pre>
       <p>The key that decrypts the stored passwords is in the same folder, so protect the backup like a
         password. With <code>AWRCAP_SECRET_KEY</code> set it is not in there: keep it elsewhere, or you enter
         every stored password again.</p>
+      <p>To move an installation without a container into one, stop it and copy its data folder into the
+        volume before the first start. The accounts come along, so no setup code is asked for.</p>
+      <div class="term in">
+        <div class="term__bar"><span class="term__dots"><i></i><i></i><i></i></span>
+          <span class="term__title">docker host · shell, from the repository's directory</span><span class="term__tag in">optional</span></div>
+<pre id="into-container">docker compose -f app/compose.yml up --no-start --build
+docker compose -f app/compose.yml cp &lt;data folder&gt;/. control-center:/data
+docker compose -f app/compose.yml run --rm --user root --entrypoint chown \
+  control-center -R node:node /data
+docker compose -f app/compose.yml up -d</pre>
+      </div>
 
       <h3 id="lost-password">A lost password</h3>
       <p>Another administrator sets a new one under Settings, People. If the only administrator is locked
@@ -641,6 +671,7 @@ docker compose -f app/compose.yml logs --tail 5</pre>
           <caption>Connecting the repository</caption>
           <thead><tr><th scope="col">You see</th><th scope="col">Why, and what to do</th></tr></thead>
           <tbody>
+            <tr><td><code>NJS-503 ... 127.0.0.1</code> or <code>127.0.1.1</code>, in the container</td><td class="def">The container looks for the database in itself. Use <code>//host.docker.internal:1521/&lt;service&gt;</code></td></tr>
             <tr><td><code>ORA-01017</code></td><td class="def">Wrong password, or <a href="#first-owner">the owner has none</a></td></tr>
             <tr><td><code>ORA-28000</code></td><td class="def">The owner is locked: <code>ALTER USER awrcap ACCOUNT UNLOCK</code></td></tr>
             <tr><td><code>NJS-530</code></td><td class="def">The host name is unknown on the machine that runs the app</td></tr>

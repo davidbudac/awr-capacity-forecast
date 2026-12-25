@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { cpSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { hashPassword, SecretBox, verifyPassword } from "../../server/secrets.ts";
 import { serverEvents } from "../../electron/watch.ts";
 import { calendar } from "../../server/feeds.ts";
 import { Database } from "../../server/store/db.ts";
+import { Store } from "../../server/store/store.ts";
 import { tempDir } from "../support/server.ts";
 
 test("a sealed value opens with its key only", (t) => {
@@ -56,4 +57,23 @@ test("the store and its journals are readable by their owner only", async (t) =>
   db.run("INSERT INTO settings VALUES ('a', 'b')");
   for (const f of readdirSync(dir)) assert.equal(statSync(join(dir, f)).mode & 0o777, 0o600, f);
   db.close();
+});
+
+test("a task's files are found after the data directory moved", (t) => {
+  const from = tempDir(t);
+  const to = join(tempDir(t), "data");
+  const open = (dir: string) => new Store(new Database(dir), SecretBox.open(dir, null));
+  const old = open(from);
+  old.db.run("INSERT INTO tasks (id, kind, title, params, state, trigger, actor, created_at) VALUES ('t1', 'k', 't', '{}', 'ok', 'manual', 'a', '2026-12-25')");
+  const file = (name: string) => ({ taskId: "t1", name, mime: "text/plain", path: join(from, "tasks", "t1", "reports", name), bytes: 1 });
+  assert.equal(old.addArtifact(file("a.txt")).path, file("a.txt").path);
+  // As version 1 stored them.
+  old.db.run("INSERT INTO artifacts VALUES ('b', 't1', 'b.txt', 'text/plain', ?, 1, '2026-12-25')", file("b.txt").path);
+  old.db.run("INSERT INTO artifacts VALUES ('c', 't1', 'c.txt', 'text/plain', 'C:\\data\\tasks\\t1\\reports\\c.txt', 1, '2026-12-25')");
+  old.db.run("PRAGMA user_version = 1");
+  old.db.close();
+  cpSync(from, to, { recursive: true });
+  const moved = open(to);
+  t.after(() => moved.db.close());
+  assert.deepEqual(moved.artifacts("t1").map((a) => a.path), ["a.txt", "b.txt", "c.txt"].map((n) => join(to, "tasks", "t1", "reports", n)));
 });
