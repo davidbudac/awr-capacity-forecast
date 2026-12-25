@@ -53,16 +53,20 @@ const MIGRATIONS: readonly string[] = [
      id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL,
      connection_id TEXT, detail TEXT NOT NULL) STRICT;
    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
+  // Files were stored with their full path, which a moved data directory leaves behind.
+  `UPDATE artifacts SET path = 'tasks/' || replace(substr(path, instr(path, task_id)), '\\', '/');`,
 ];
 
 type Row = Record<string, string | number | null>;
 
 /** Thin typed wrapper over node:sqlite: prepared statements are cached by their text. */
 export class Database {
+  readonly dataDir: string;
   readonly #db: DatabaseSync;
   readonly #statements = new Map<string, StatementSync>();
 
   constructor(dataDir: string) {
+    this.dataDir = dataDir;
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const file = join(dataDir, "control-center.db");
     // SQLite gives its journal files the mode of this one, and it creates it readable to all.

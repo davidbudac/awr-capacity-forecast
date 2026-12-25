@@ -31,8 +31,11 @@ npm start                    # http://127.0.0.1:7820
 
 ```sh
 docker compose -f app/compose.yml up -d --build
-docker compose -f app/compose.yml logs      # prints the setup code
+docker logs awrcap-control-center           # prints the setup code
+docker stop awrcap-control-center           # and: docker start awrcap-control-center
 ```
+
+A database on the docker host itself is `//host.docker.internal:1521/<service>`.
 
 **Desktop app.** `npm run desktop` starts it from the checkout. `npm run dist`
 builds an installer for the system it runs on into `app/release/` (AppImage and

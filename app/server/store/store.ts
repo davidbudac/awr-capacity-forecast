@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { join, relative } from "node:path";
 import type {
   AlertEventType, AlertRuleInfo, ArtifactInfo, AuditEntry, ChannelType, ConnectionInfo, DeliveryInfo, Role,
   ScheduleInfo, Severity, TaskInfo, TaskLogLine, TaskState, TokenInfo, UserInfo,
@@ -202,10 +203,11 @@ export class Store {
   taskLog(taskId: string, after = -1): TaskLogLine[] {
     return this.db.all<TaskLogLine>("SELECT seq, at, text FROM task_log WHERE task_id = ? AND seq > ? ORDER BY seq", taskId, after);
   }
-  #artifact = (r: any): StoredArtifact => ({ id: r.id, taskId: r.task_id, name: r.name, mime: r.mime, path: r.path, bytes: r.bytes, createdAt: r.created_at });
+  /** A file's path is kept relative to the data directory, so the directory can move. */
+  #artifact = (r: any): StoredArtifact => ({ id: r.id, taskId: r.task_id, name: r.name, mime: r.mime, path: join(this.db.dataDir, r.path), bytes: r.bytes, createdAt: r.created_at });
   addArtifact(a: Omit<StoredArtifact, "id" | "createdAt">): StoredArtifact {
     const id = randomUUID();
-    this.db.run("INSERT INTO artifacts VALUES (?,?,?,?,?,?,?)", id, a.taskId, a.name, a.mime, a.path, a.bytes, nowIso());
+    this.db.run("INSERT INTO artifacts VALUES (?,?,?,?,?,?,?)", id, a.taskId, a.name, a.mime, relative(this.db.dataDir, a.path).replaceAll("\\", "/"), a.bytes, nowIso());
     return this.artifact(id)!;
   }
   artifact(id: string): StoredArtifact | null {

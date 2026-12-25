@@ -1,9 +1,11 @@
-# docker compose -f app/compose.yml up -d --build, then read the setup code: docker compose -f app/compose.yml logs
+# docker compose -f app/compose.yml up -d --build, then read the setup code: docker logs awrcap-control-center
+# From then on: docker stop awrcap-control-center, docker start awrcap-control-center. Settings that stay: app/.env
 name: awrcap-control-center
 services:
   control-center:
     build: { context: .., dockerfile: app/Dockerfile }
     image: awrcap-control-center
+    container_name: awrcap-control-center
     restart: unless-stopped
     ports: ["${BIND_ADDR:-127.0.0.1}:${PORT:-7820}:7820"]
     environment:
@@ -11,6 +13,8 @@ services:
       AWRCAP_PUBLIC_URL: ${AWRCAP_PUBLIC_URL:-}
       # Encrypts stored passwords; empty: a key file in the data volume
       AWRCAP_SECRET_KEY: ${AWRCAP_SECRET_KEY:-}
+    # A database on the docker host itself: //host.docker.internal:1521/<service> (localhost is the container)
+    extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: [data:/data]
 volumes:
   data:
