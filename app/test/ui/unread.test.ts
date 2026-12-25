@@ -22,18 +22,20 @@ test("figures that cannot be read are never reported as good news", { skip: notB
   await page.route("**/api/v1/connections", (r) => r.fulfill({ json: [connection] }));
   await page.route("**/api/v1/connections/*/status", (r) => r.fulfill({ json: repository }));
   await page.route("**/api/v1/connections/*/data/**", (r) => (reads ? r.fulfill({ json: [] }) : r.fulfill({ status: 502, json: { error: { code: "database", message: "ORA-00942: table or view does not exist" } } })));
+  await page.route("**/api/v1/connections/*/jobs", (r) => (reads ? r.fulfill({ json: [] }) : r.fulfill({ status: 502, json: { error: { code: "database", message: "ORA-00942: table or view does not exist" } } })));
+  await page.route("**/api/v1/connections/*/job-runs?**", (r) => r.fulfill({ json: [] }));
   await page.route("**/api/v1/tasks?**", (r) => r.fulfill({ json: installing && r.request().url().includes("setup.install") ? [install] : [] }));
   // Every reconnect of the event stream makes the app read again.
   await page.route("**/api/v1/events", (r) => r.fulfill({ contentType: "text/event-stream", body: 'retry: 300\ndata: {"type":"hello"}\n\n' }));
 
   const unread = page.getByRole("heading", { name: "This page could not be read" });
-  for (const path of ["/", "/alerts", "/tablespaces", "/workload", "/anomalies", "/memory", "/models", "/targets", "/configuration"]) {
+  for (const path of ["/", "/runway", "/alerts", "/tablespaces", "/workload", "/anomalies", "/memory", "/models", "/targets", "/configuration"]) {
     await page.goto(url + path);
     await unread.waitFor();
     assert.doesNotMatch(await page.locator("main").innerText(), /nothing|no (critical|warning|alert)/i, path);
   }
 
-  await page.goto(`${url}/`);
+  await page.goto(`${url}/runway`);
   await unread.waitFor();
   reads = true;
   await page.getByRole("button", { name: "Try again" }).click();
@@ -46,15 +48,17 @@ test("figures that cannot be read are never reported as good news", { skip: notB
   await page.getByText("These figures may be out of date").waitFor({ state: "detached" });
 
   repository = { ...status, watchError: "ORA-00937: not a single-group group function" };
-  await page.goto(`${url}/`);
+  await page.goto(`${url}/runway`);
   await page.getByText("New alerts are not delivered").waitFor();
   await page.getByRole("heading", { name: "Nothing reaches its limit within a year" }).waitFor();
 
   repository = { ...status, snapshotRunId: null };
-  for (const path of ["/", "/tablespaces", "/workload", "/anomalies", "/memory"]) {
+  for (const path of ["/runway", "/tablespaces", "/workload", "/anomalies", "/memory"]) {
     await page.goto(url + path);
     await page.getByRole("heading", { name: "Waiting for the next refresh" }).waitFor();
   }
+  await page.getByRole("link", { name: "Watch it in the control room" }).click();
+  await page.getByRole("heading", { name: "No database is measured yet" }).waitFor();
   repository = { ...repository, lastOkRun: null, lastRun: null };
   await page.goto(`${url}/alerts`);
   await page.getByRole("heading", { name: "Nothing has been computed yet" }).waitFor();
@@ -78,6 +82,6 @@ test("an alert is told once and opens the repository it is about", { skip: notBu
   await page.getByRole("button", { name: "Fleet" }).waitFor();
   await page.getByText("9 warnings on CRMPRD").waitFor();
   await page.getByRole("button", { name: "Open alerts" }).click();
-  await page.getByRole("heading", { name: "Alerts" }).waitFor();
+  await page.getByRole("heading", { name: "No warning is open" }).waitFor();
   await page.getByRole("button", { name: "Second fleet" }).waitFor();
 });

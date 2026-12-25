@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import { RunwayMark, RunwayScale } from "../charts/runway.tsx";
 import { Sparkline, type Point } from "../charts/series.tsx";
-import { DASH, day, dbDate, perDay, value } from "../lib/format.ts";
+import { Dial } from "../board/dial.tsx";
+import { DASH, day, dbDate, pct, perDay, plural, value } from "../lib/format.ts";
 import { seriesName } from "../../shared/series.ts";
-import { fillDay, trusted, useRepo, useRows, type Row } from "../lib/repo.tsx";
+import { fillDay, trusted, useRepo, useRows, useSeriesFull, type Row } from "../lib/repo.tsx";
 import { seriesPath } from "../lib/words.ts";
 import { cx, Empty, SearchBox, Segmented, SkeletonRows } from "../ui/kit.tsx";
 import { DataTable, ExportMenu, Named, PageHead, type Col } from "../ui/table.tsx";
@@ -19,6 +20,29 @@ const GROUPS: { id: string; name: string; takes(f: Fit): boolean }[] = [
   { id: "space", name: "Space outside tablespaces", takes: (f) => /^(TEMP|UNDO|ASM|FRA|DB_SIZE|REDO)/.test(f.series) },
   { id: "use", name: "Sessions, memory and I/O", takes: () => true },
 ];
+
+/** Average, p95 and peak hours of one load are one gauge. */
+const loadOf = (f: Fit) => `${f.dbid}|${f.con_dbid}|${f.kind}|${f.kind === "CPU" ? f.series.replace(/_(PCT|P95|PEAK|SEC)$/, "") : f.series}`;
+const DIALS = 6;
+
+/** The loads nearest their limit: those with a date first, the fullest after them. */
+function Dials({ fits }: { fits: readonly Fit[] }) {
+  const { scope } = useRepo();
+  const full = useSeriesFull();
+  const when = (f: Fit) => (trusted(f) && f.days_to_full !== null && f.days_to_full <= 365 ? f.days_to_full : Infinity);
+  const one = new Map<string, Fit>();
+  for (const f of fits.filter((x) => x.pct !== null).toSorted((a, b) => (when(a) === when(b) ? b.pct! - a.pct! : when(a) - when(b)))) if (!one.has(loadOf(f))) one.set(loadOf(f), f);
+  const shown = [...one.values()].slice(0, DIALS);
+  if (shown.length === 0) return null;
+  return (
+    <div className="board-frame bleed"><div className="board dials">{shown.map((f) => {
+      const then = trusted(f) && f.slope_per_day !== null && f.limit_value ? f.pct! + (90 * f.slope_per_day * 100) / f.limit_value : null;
+      const d = when(f) === Infinity ? null : fillDay(f);
+      return <Dial key={at(f)} href={seriesPath(f)} name={seriesName(f.kind, f.series)} place={scope === null ? `${f.db_name}, ${f.con_name}` : f.con_name} now={f.pct!} then={then} red={f.kind === "CPU" ? 100 : full} face={pct(f.pct)}
+        tone={when(f) <= 30 || f.pct! >= 100 ? "crit" : when(f) <= 90 ? "warn" : undefined} note={d ? `Limit on ${day(d)}` : trusted(f) ? "No limit within a year" : "No date to trust yet"} />;
+    })}</div></div>
+  );
+}
 
 export function Workload() {
   const { scope } = useRepo();
@@ -55,9 +79,11 @@ export function Workload() {
   ];
   const of = (f: Fit) => GROUPS.find((g) => g.takes(f))!.id;
   const shown = GROUPS.filter((g) => group === "all" || g.id === group).map((g) => ({ ...g, rows: rows.filter((f) => of(f) === g.id) })).filter((g) => g.rows.length > 0);
+  const soon = new Set(all.filter((f) => trusted(f) && f.days_to_full !== null && f.days_to_full <= 90).map(loadOf)).size;
   return (
     <div className="page">
-      <PageHead title="Workload" lead="CPU, sessions, memory, I/O and the space no tablespace accounts for, each against its limit where it has one." actions={<ExportMenu sets={[["fit", "Forecasts"], ["cpu", "CPU trends"], ["series", "Series"]]} />} />
+      <PageHead title={fit.loading ? "Workload" : soon ? `${plural(soon, "load")} at ${soon === 1 ? "its" : "their"} limit within 90 days` : "No load near its limit"} lead="CPU, sessions, memory, I/O and the space no tablespace accounts for, each against its limit where it has one." actions={<ExportMenu sets={[["fit", "Forecasts"], ["cpu", "CPU trends"], ["series", "Series"]]} />} />
+      <Dials fits={all} />
       <div className="toolbar">
         <SearchBox value={text} onChange={setText} placeholder="Find a series" width={260} />
         <Segmented label="Group" value={group} onChange={setGroup} options={[["all", "All"], ["cpu", "CPU"], ["use", "Sessions, memory, I/O"], ["space", "Space"]]} />

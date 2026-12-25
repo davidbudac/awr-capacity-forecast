@@ -1,9 +1,11 @@
-import { Activity, EllipsisVertical, KeyRound, MapPin, Pause, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Activity, EllipsisVertical, KeyRound, MapPin, Play, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { api, query, useAction } from "../lib/api.ts";
-import { ago, day, dbDate, dbDateTime, duration, num, plural } from "../lib/format.ts";
+import { shortAge } from "../board/model.ts";
+import { useControls } from "../board/state.ts";
+import { DASH, day, dbClock, dbDate, dbDateTime, duration, num, pct, plural } from "../lib/format.ts";
 import { useDbNow, useRepo, useRows, useRun, type Row } from "../lib/repo.tsx";
-import { Button, Dialog, Empty, FormDialog, IconButton, Menu, MenuItem, MenuSeparator, Notice, Panel, Segmented, SelectField, SkeletonRows, Status, Tag, TextField, type Tone } from "../ui/kit.tsx";
+import { Button, cx, Dialog, Empty, FormDialog, IconButton, Menu, MenuItem, MenuSeparator, Notice, Panel, Segmented, SelectField, SkeletonRows, Status, Switch, TextField, type Tone } from "../ui/kit.tsx";
 import { DataTable, ExportMenu, PageHead } from "../ui/table.tsx";
 
 type Target = Row<"targets">;
@@ -12,7 +14,7 @@ type Action = "ping" | "password" | "address" | "rewind" | "remove";
 const STATE: Record<string, { name: string; tone: Tone }> = {
   OK: { name: "Collecting", tone: "ok" }, FAILING: { name: "Failing", tone: "crit" }, NEVER: { name: "Never collected", tone: "warn" }, DISABLED: { name: "Paused", tone: "off" },
 };
-const LOG: Record<string, Tone> = { OK: "ok", ERROR: "crit", FAILED: "crit", BEHIND: "crit", WARN: "warn" };
+const LOG: Record<string, Tone> = { OK: "ok", ERROR: "crit", FAILED: "crit", BEHIND: "crit", WARN: "warn", GAP: "warn", COLLISION: "crit" };
 
 const Command = ({ children }: { children: string }) => <pre className="command" tabIndex={0}>{children}</pre>;
 
@@ -107,56 +109,89 @@ function ChangeTarget({ target, action, dbids, onClose }: { target: Target; acti
   return <FormDialog title={f.title} about={f.about} submit={f.submit} danger={action === "remove" || action === "rewind"} busy={go.isPending} error={go.error?.message} disabled={!f.ready} onSubmit={() => go.mutate(undefined)} onClose={onClose}>{f.fields}</FormDialog>;
 }
 
+const BEATS = 24;
+
+/** The last day of collecting, an hour a cell: copied, no answer, or nothing tried. */
+function Beats({ log, now }: { log: readonly Row<"collect_log">[]; now: Date | null }) {
+  if (!now) return <div className="beats" />;
+  const end = now.getTime();
+  const cells = Array.from({ length: BEATS }, (_, i) => {
+    const from = end - (BEATS - i) * 3600_000;
+    const own = log.filter((l) => { const at = dbDate(l.logged_at).getTime(); return at > from && at <= from + 3600_000; });
+    const bad = own.some((l) => l.status === "ERROR");
+    const good = own.some((l) => l.status === "OK" || l.status === "NOTHING");
+    return { from, tone: bad ? (good ? "part" : "crit") : good ? "ok" : "", rows: own.reduce((a, l) => a + (l.n_rows ?? 0), 0) };
+  });
+  const good = cells.filter((c) => c.tone === "ok" || c.tone === "part").length;
+  const bad = cells.filter((c) => c.tone === "crit" || c.tone === "part").length;
+  return (
+    <div className="beats-line">
+      <div className="beats" role="img" aria-label={`Last 24 hours: collected in ${good} hours, failed in ${bad}`}>{cells.map((c) => <i key={c.from} className={c.tone} title={`${dbClock(new Date(c.from).toISOString().slice(0, 19))} to ${dbClock(new Date(c.from + 3600_000).toISOString().slice(0, 19))}: ${c.tone === "ok" ? (c.rows ? `${num(c.rows)} rows copied` : "nothing new to copy") : c.tone === "crit" ? "failed" : c.tone === "part" ? "failed, then copied" : "nothing collected"}`} />)}</div>
+      <p><span>24 hours ago</span><span>now</span></p>
+    </div>
+  );
+}
+
 export function Targets() {
   const { connection, status, canWrite, may } = useRepo();
   const now = useDbNow();
   const targets = useRows("targets");
   const registry = useRows("registry");
   const dbids = useRows("registry_dbids", {}, { allDatabases: true });
-  const log = useRows("collect_log", {}, { limit: 400, allDatabases: true });
+  const log = useRows("collect_log", {}, { limit: 2000, allDatabases: true });
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<{ target: Target; action: Action } | null>(null);
   const run = useRun();
-  const pause = useAction((v: { name: string; enabled: boolean }) => api("PATCH", `/connections/${connection!.id}/targets/${v.name}`, { enabled: v.enabled }), { refresh: [["c", connection!.id]], done: (_, v) => `${v.name} ${v.enabled ? "is collected again" : "is paused"}` });
+  const c = useControls();
+  const coverage = useRows("coverage", {}, { optional: true });
   if (status && status.installed && !status.hasRepo) return <div className="page"><PageHead title="Targets" /><section className="panel"><Empty title="This installation has no targets">It runs on built-in sample data. A repository installation collects real databases.</Empty></section></div>;
   const admin = may("admin") && !connection?.readOnly;
   const names = [...new Set(targets.rows.map((t) => t.target_name))];
+  const failing = targets.rows.filter((t) => t.enabled === "Y" && t.collect_state !== "OK" && t.collect_state !== null);
   return (
     <div className="page">
-      <PageHead title="Targets" lead="The databases this repository measures. Each is read over a link; nothing runs there." actions={<>
+      <PageHead title={failing.length ? `${failing.length === 1 ? `${failing[0]!.target_name} does` : `${failing.length} databases do`} not collect` : targets.rows.length ? `${plural(names.length, "database")} measured` : "Targets"} lead="The databases this repository measures. Each is read over a link; nothing runs there." actions={<>
         <ExportMenu sets={[["targets", "Targets"], ["collect_log", "Collect log"]]} />
         {canWrite && <Button icon={<Play />} busy={run.isPending} onClick={() => run.mutate({ kind: "op.collect" })}>Collect all</Button>}
         {admin && <Button kind="primary" icon={<Plus />} onClick={() => setAdding(true)}>Add database</Button>}
       </>} />
-      <section className="panel">
-        {targets.loading ? <SkeletonRows n={5} h={34} /> : (
-          <DataTable rows={targets.rows} rowKey={(t) => `${t.target_name}${t.dbid}`} empty={<Empty title="No database is measured yet" actions={admin && <Button kind="primary" icon={<Plus />} onClick={() => setAdding(true)}>Add the first one</Button>}>The repository's own database counts too: add it with its own address.</Empty>} cols={[
-            { id: "name", head: "Database", className: "name", sort: (t) => t.target_name, cell: (t) => <>{t.target_name}{t.db_name !== t.target_name && <span className="muted small"> {t.db_name}</span>}</> },
-            { id: "state", head: "Collecting", sort: (t) => t.collect_state, cell: (t) => <Status tone={STATE[t.collect_state ?? ""]?.tone ?? "off"}>{STATE[t.collect_state ?? ""]?.name ?? t.collect_state ?? "Unknown"}</Status> },
-            { id: "age", head: "Newest snapshot", className: "nowrap", sort: (t) => t.newest_snap, first: "desc", cell: (t) => t.newest_snap && now ? <span className={t.is_stale === "Y" ? "t-crit" : ""}>{ago(Math.max(0, now.getTime() - dbDate(t.newest_snap).getTime()))}</span> : "none" },
-            { id: "ok", head: "Last good collect", className: "nowrap soft", sort: (t) => t.last_ok_at, first: "desc", cell: (t) => (t.last_ok_at && now ? ago(now.getTime() - dbDate(t.last_ok_at).getTime()) : "never") },
-            { id: "cons", head: "Containers", num: true, cell: (t) => t.n_containers },
-            { id: "host", head: "Host", className: "soft", sort: (t) => t.host_name, cell: (t) => <span title={registry.rows.find((r) => r.target_name === t.target_name)?.connect_string ?? undefined}>{t.host_name}</span> },
-            { id: "err", head: "Trouble", className: "trouble", cell: (t) => (t.last_error && (!t.last_ok_at || (t.last_error_at ?? "") > t.last_ok_at) ? <span className="t-crit small clamp" title={t.last_error}>{t.last_error}</span> : (t.n_gaps ?? 0) > 0 ? <Tag tone="warn">{plural(t.n_gaps!, "gap")} in its history</Tag> : null) },
-            { id: "do", head: "", num: true, cell: (t) => (
-              <span className="row" style={{ justifyContent: "flex-end" }}>
-                <Button small icon={<Activity />} onClick={() => setOpen({ target: t, action: "ping" })}>Test</Button>
-                {canWrite && <Menu trigger={<IconButton small label={`More for ${t.target_name}`}><EllipsisVertical /></IconButton>}>
-                  <MenuItem icon={<Play />} onSelect={() => run.mutate({ kind: "op.collect", params: { target: t.target_name } })}>Collect now</MenuItem>
-                  <MenuItem icon={t.enabled === "Y" ? <Pause /> : <Play />} onSelect={() => pause.mutate({ name: t.target_name, enabled: t.enabled !== "Y" })}>{t.enabled === "Y" ? "Pause collecting" : "Collect again"}</MenuItem>
-                  {admin && <><MenuSeparator />
-                    <MenuItem icon={<KeyRound />} onSelect={() => setOpen({ target: t, action: "password" })}>New reader password</MenuItem>
-                    <MenuItem icon={<MapPin />} onSelect={() => setOpen({ target: t, action: "address" })}>Move to another address</MenuItem>
-                    <MenuItem icon={<RotateCcw />} onSelect={() => setOpen({ target: t, action: "rewind" })}>Rewind after a restore</MenuItem>
-                    <MenuSeparator /><MenuItem danger icon={<Trash2 />} onSelect={() => setOpen({ target: t, action: "remove" })}>Remove</MenuItem></>}
+      {targets.loading ? <section className="panel"><SkeletonRows n={5} h={34} /></section> : targets.rows.length === 0 ? (
+        <section className="panel"><Empty title="No database is measured yet" actions={admin && <Button kind="primary" icon={<Plus />} onClick={() => setAdding(true)}>Add the first one</Button>}>The repository's own database counts too: add it with its own address.</Empty></section>
+      ) : <div className="board-frame bleed"><ul className="board rack">
+        {[...targets.rows].sort((a, b) => Number(a.collect_state === "OK") - Number(b.collect_state === "OK") || a.target_name.localeCompare(b.target_name)).map((t) => {
+          const state = STATE[t.collect_state ?? ""];
+          const on = c.now.target(t.target_name, t.enabled === "Y");
+          const trouble = t.last_error && (!t.last_ok_at || (t.last_error_at ?? "") > t.last_ok_at) ? t.last_error : null;
+          const cover = coverage.rows.find((x) => x.dbid === t.dbid);
+          return (
+            <li key={`${t.target_name}${t.dbid}`} className={cx("unit-card", !on ? "off" : trouble ? "fault" : "")}>
+              <div className="top"><Switch checked={on} disabled={!canWrite} label={`Collect ${t.target_name}`} onChange={(v) => c.target.mutate({ name: t.target_name, enabled: v })} />
+                <div className="grow"><h2 className="truncate">{t.target_name}</h2><p className="truncate" title={registry.rows.find((r) => r.target_name === t.target_name)?.connect_string ?? undefined}>{t.host_name}{t.db_name !== t.target_name ? `, ${t.db_name}` : ""}</p></div>
+                <Status tone={on ? (state?.tone ?? "off") : "off"}>{on ? (state?.name ?? t.collect_state ?? "Unknown") : "Paused"}</Status></div>
+              <Beats log={log.rows.filter((l) => l.target_name === t.target_name)} now={now} />
+              <dl className="readings">
+                <div><dd className={t.is_stale === "Y" ? "t-crit" : ""}>{t.newest_snap && now ? shortAge(Math.max(0, now.getTime() - dbDate(t.newest_snap).getTime())) : "none"}</dd><dt>since its newest snapshot</dt></div>
+                <div><dd>{cover ? num(Math.round(cover.history_days ?? 0)) : DASH}</dd><dt>days of history</dt></div>
+                <div><dd>{cover?.n_series ? pct(((cover.n_ok ?? 0) / cover.n_series) * 100) : DASH}</dd><dt>of its trends trusted</dt></div>
+              </dl>
+              {trouble ? <p className="t-crit small clamp" title={trouble}>{trouble}</p> : (t.n_gaps ?? 0) > 0 ? <p className="t-warn small">{plural(t.n_gaps!, "gap")} in its history</p> : null}
+              <div className="row acts">
+                {canWrite && <Button small icon={<Play />} onClick={() => run.mutate({ kind: "op.collect", params: { target: t.target_name } })}>Collect now</Button>}
+                <Button small icon={<Activity />} onClick={() => setOpen({ target: t, action: "ping" })}>Test the link</Button>
+                <span className="grow" />
+                {admin && <Menu trigger={<IconButton small label={`More for ${t.target_name}`}><EllipsisVertical /></IconButton>}>
+                  <MenuItem icon={<KeyRound />} onSelect={() => setOpen({ target: t, action: "password" })}>New reader password</MenuItem>
+                  <MenuItem icon={<MapPin />} onSelect={() => setOpen({ target: t, action: "address" })}>Move to another address</MenuItem>
+                  <MenuItem icon={<RotateCcw />} onSelect={() => setOpen({ target: t, action: "rewind" })}>Rewind after a restore</MenuItem>
+                  <MenuSeparator /><MenuItem danger icon={<Trash2 />} onSelect={() => setOpen({ target: t, action: "remove" })}>Remove</MenuItem>
                 </Menu>}
-              </span>
-            ) },
-          ]} />
-        )}
-      </section>
+              </div>
+            </li>
+          );
+        })}
+      </ul></div>}
       <Panel title="Collect log" flush>
-        {log.loading ? <SkeletonRows /> : <DataTable rows={log.rows} page={30} rowKey={(l) => String(l.log_id)} empty={<Empty title="Nothing collected yet" />} cols={[
+        {log.loading ? <SkeletonRows /> : <DataTable rows={log.rows} page={12} rowKey={(l) => String(l.log_id)} empty={<Empty title="Nothing collected yet" />} cols={[
           { id: "at", head: "When", className: "nowrap soft", cell: (l) => dbDateTime(l.logged_at) },
           { id: "t", head: "Database", className: "name", cell: (l) => l.target_name ?? <span className="muted">all</span> },
           { id: "s", head: "Result", cell: (l) => <Status tone={LOG[l.status] ?? "off"}>{l.status === "OK" ? "Copied" : l.status.charAt(0) + l.status.slice(1).toLowerCase()}</Status> },

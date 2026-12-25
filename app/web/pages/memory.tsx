@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useLocation } from "wouter";
 import { StackChart } from "../charts/stack.tsx";
 import { bytes, day, dbDate, num, pct, plural, value } from "../lib/format.ts";
-import { useRepo, useRows, useRun, type Row } from "../lib/repo.tsx";
+import { useRows, useRun, type Row } from "../lib/repo.tsx";
 import { Button, cx, Dot, Empty, Notice, Panel, Segmented, SkeletonRows, Status, Tag, type Tone } from "../ui/kit.tsx";
 import { DataTable, ExportMenu, PageHead } from "../ui/table.tsx";
 
@@ -93,7 +93,6 @@ function Instance({ dbid, instance }: { dbid: number; instance: number }) {
 }
 
 export function Memory() {
-  const { scope } = useRepo();
   const memory = useRows("memory");
   const names = useRows("containers");
   const [chosen, setChosen] = useState<string>("");
@@ -104,7 +103,7 @@ export function Memory() {
   const label = (k: string) => { const [d, i] = k.split("|").map(Number); return `${names.rows.find((c) => c.dbid === d)?.target_name ?? d}${places.filter(([p]) => p.startsWith(`${d}|`)).length > 1 ? ` ${i}` : ""}`; };
   return (
     <div className="page">
-      <PageHead title="Memory" lead={memory.loading ? "\u00a0" : `SGA and PGA sizes judged by what the instance did, not by a rule of thumb. ${act ? `${plural(act, "size")} should change${scope === null && places.length > 1 ? " across these databases" : ""}.` : "Nothing should change."}`} actions={<ExportMenu sets={[["memory", "Verdicts"], ["memory_evidence", "Evidence"], ["memory_components", "Components"]]} />} />
+      <PageHead title={memory.loading || places.length === 0 ? "Memory" : act ? `${plural(act, "memory size")} should change` : "Every memory size is right"} lead="SGA and PGA sizes, judged by what each instance did and not by a rule of thumb." actions={<ExportMenu sets={[["memory", "Verdicts"], ["memory_evidence", "Evidence"], ["memory_components", "Components"]]} />} />
       {memory.loading || names.loading ? <section className="panel"><SkeletonRows n={7} h={30} /></section> : places.length === 0 ? <section className="panel"><Empty title="No memory history yet">The verdicts need the memory views of AWR. The reader's grants from target/prepare.sql include them.</Empty></section> : <>
         {places.length > 1 && <div className="toolbar"><Segmented label="Database" value={key} onChange={setChosen} options={places.map(([k]) => [k, <span key={k} className={cx("row")}>{memory.rows.some((v) => `${v.dbid}|${v.instance_number}` === k && v.actionable === "Y") && <Dot tone="warn" />}{label(k)}</span>] as const)} /></div>}
         <Instance key={key} dbid={dbid!} instance={instance!} />

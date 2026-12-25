@@ -11,8 +11,8 @@
 @layer base {
   html { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--font); -webkit-font-smoothing: antialiased; text-size-adjust: 100%; scrollbar-color: var(--line-strong) transparent; }
   body { min-block-size: 100dvb; }
-  h1 { font-size: 28px; line-height: 1.2; font-weight: 500; letter-spacing: -0.012em; text-wrap: balance; }
-  h2 { font-size: 17px; line-height: 1.35; font-weight: 500; }
+  h1 { font: 600 clamp(28px, 1.5vw + 14px, 42px)/1.12 var(--display); letter-spacing: -0.012em; text-wrap: balance; }
+  h2 { font: 600 19px/1.3 var(--display); }
   h3 { font-size: 14px; line-height: 1.4; font-weight: 600; }
   p { text-wrap: pretty; }
   code, kbd, .mono { font-family: var(--mono); font-size: 0.92em; }
@@ -27,12 +27,11 @@
   .muted { color: var(--ink-3); }
   .small { font-size: 13px; }
   .tiny { font-size: 12px; }
-  .strong { font-weight: 500; }
+  .strong { font-weight: 500; } .block { display: block; }
   .link { color: var(--accent); border-radius: 3px; }
   @media (hover: hover) { .link:hover { text-decoration: underline; text-underline-offset: 3px; } }
   .t-crit { color: var(--crit-ink); }
   .t-warn { color: var(--warn-ink); }
-  .t-ok { color: var(--ok); }
   .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nowrap { white-space: nowrap; }
   .num { text-align: end; font-variant-numeric: tabular-nums; }
@@ -95,18 +94,23 @@
   .searchbox { position: relative; & svg { position: absolute; inset-block-start: 10px; inset-inline-start: 11px; inline-size: 16px; block-size: 16px; color: var(--ink-3); pointer-events: none; } & .input { padding-inline-start: 34px; } }
   .check { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; & input { accent-color: var(--accent); inline-size: 16px; block-size: 16px; margin-block-start: 3px; flex: none; } }
 
+  /* A switch on a line, as on a control panel: the bar lies along the line when it is closed, across it when it is open. */
   .switch {
-    inline-size: 34px; block-size: 20px; border-radius: 10px; background: var(--line-strong); padding: 2px; flex: none; transition: background-color var(--fast);
-    & > span { display: block; inline-size: 16px; block-size: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform var(--slow) var(--ease); }
-    &[data-state="checked"] { background: var(--accent); & > span { transform: translateX(14px); } }
-    &:disabled { opacity: 0.5; cursor: default; }
+    position: relative; display: inline-grid; place-items: center; inline-size: 48px; block-size: 28px; flex: none; color: var(--pipe); border-radius: 14px;
+    &::before { content: ""; position: absolute; inset-inline: 0; inset-block-start: calc(50% - 2.5px); block-size: 5px; background: currentColor; transition: background-color var(--fast); }
+    & > span { position: relative; display: grid; place-items: center; inline-size: 28px; block-size: 28px; border-radius: 50%; background: var(--face); border: 3px solid currentColor; rotate: 90deg; transition: rotate var(--slow) var(--ease), border-color var(--fast);
+      &::before { content: ""; inline-size: 16px; block-size: 5px; border-radius: 2.5px; background: currentColor; } }
+    &[data-state="unchecked"] { color: var(--pipe-off); &::before { background: linear-gradient(90deg, currentColor 30%, transparent 30% 70%, currentColor 70%); } & > span::before { background: var(--crit); } }
+    &[data-state="checked"] > span { rotate: 0deg; }
+    &:disabled { cursor: default; }
+    @media (hover: hover) { &:hover:not(:disabled) > span { background: var(--accent-soft); } }
   }
 
   /* one of a few */
   .segmented {
     display: inline-flex; padding: 2px; gap: 2px; background: var(--surface-3); border-radius: var(--radius-s);
     & button { block-size: 28px; padding-inline: 11px; border-radius: 4px; color: var(--ink-2); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background-color var(--fast), color var(--fast); }
-    & button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(22 36 59 / 0.12); }
+    & button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(12 34 28 / 0.16); }
   }
   .tabs {
     display: flex; gap: 24px; border-block-end: 1px solid var(--line); overflow-x: auto; scrollbar-width: none;
@@ -159,15 +163,19 @@
   .menu .title { padding: 6px 10px 4px; font-size: 12px; color: var(--ink-3); }
   @keyframes pop { from { opacity: 0; transform: translateY(-4px); } }
 
+  .pop { inline-size: min(340px, calc(100vi - 24px)); background: var(--surface); color: var(--ink); border-radius: var(--radius-l); box-shadow: var(--float); z-index: 60; outline: none; transform-origin: var(--radix-popover-content-transform-origin); animation: pop var(--slow) var(--ease);
+    & > .head { padding: 16px 18px 0; & h2 { font-size: 20px; } & p { color: var(--ink-2); font-size: 13px; } } & > .body { padding: 12px 18px 16px; display: grid; gap: 14px; } & > .foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px; border-block-start: 1px solid var(--line); }
+    & .facts { gap: 7px; font-size: 13px; } }
+
   .tip { background: var(--ink); color: var(--bg); font-size: 12.5px; line-height: 1.45; padding: 6px 10px; border-radius: 6px; max-inline-size: 320px; z-index: 90; animation: fade var(--fast); }
   @keyframes fade { from { opacity: 0; } }
 
-  .overlay { position: fixed; inset: 0; z-index: 70; background: light-dark(rgb(22 36 59 / 0.32), rgb(0 0 0 / 0.6)); animation: fade var(--slow); }
+  .overlay { position: fixed; inset: 0; z-index: 70; background: light-dark(rgb(12 34 28 / 0.42), rgb(0 0 0 / 0.62)); animation: fade var(--slow); }
   .dialog {
     position: fixed; inset-block-start: 50%; inset-inline-start: 50%; translate: -50% -50%; z-index: 71; inline-size: min(560px, calc(100vi - 32px)); max-block-size: calc(100dvb - 48px);
     display: flex; flex-direction: column; background: var(--surface); border-radius: var(--radius-l); box-shadow: var(--float); animation: rise var(--slow) var(--ease); outline: none;
     &.wide { inline-size: min(760px, calc(100vi - 32px)); }
-    & > .head { padding: 22px 24px 4px; display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; & h2 { font-size: 18px; } & p { color: var(--ink-2); margin-block-start: 4px; } }
+    & > .head { padding: 22px 24px 4px; display: flex; gap: 16px; justify-content: space-between; align-items: flex-start; & h2 { font-size: 20px; } & p { color: var(--ink-2); margin-block-start: 4px; } }
     & > .body { padding: 18px 24px 24px; overflow-y: auto; overscroll-behavior: contain; }
     & > .foot { display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 14px 24px; border-block-start: 1px solid var(--line); }
     & > form { display: contents; }

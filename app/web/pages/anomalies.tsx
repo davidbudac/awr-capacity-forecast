@@ -111,10 +111,10 @@ export function Anomalies() {
   const from = end ? new Date(end.getTime() - (SPAN - 1) * DAY_MS).toISOString().slice(0, 10) : "";
   const rows = anomalies.rows.filter((a) => dayOf(a) >= from && (kind === "all" || a.kind === kind) && (text === "" || `${a.series} ${seriesName(a.kind, a.series)} ${a.db}`.toLowerCase().includes(text.toLowerCase())));
   const list = only ? rows.filter((a) => seriesOf(a) === only) : rows;
-  const recent = anomalies.rows.filter((a) => a.alerting === "Y");
+  const odd = new Set(anomalies.rows.filter((a) => a.alerting === "Y").map(seriesOf)).size;
   return (
     <div className="page">
-      <PageHead title="Anomalies" lead={`Days and hours that stand out from their own past. ${anomalies.loading || !end ? "" : `${plural(new Set(recent.map(seriesOf)).size, "series", "series")} raised an alert in the last two weeks.`}`} actions={<ExportMenu sets={[["anomalies", "Flagged days"], ["anomaly_volume", "How noisy each series is"]]} />} />
+      <PageHead title={anomalies.loading || !end ? "Anomalies" : odd ? `${plural(odd, "series", "series")} stood out in two weeks` : "Nothing stood out in two weeks"} lead="Days and hours that differ from their own past. Amber raised an alert, blue did not." actions={<ExportMenu sets={[["anomalies", "Flagged days"], ["anomaly_volume", "How noisy each series is"]]} />} />
       <div className="toolbar">
         <SearchBox value={text} onChange={setText} placeholder="Find a series" width={260} />
         <Segmented label="Kind" value={kind} onChange={setKind} options={[["all", "All"], ["TBSPC", "Tablespace growth"], ["CPU", "CPU"], ["SERIES", "Workload"]]} />

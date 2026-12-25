@@ -2,36 +2,19 @@ import { ArrowLeft, Download, ExternalLink, FileText, RotateCcw, Square, Trash2 
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { isDone, type ArtifactInfo, type TaskInfo, type TaskLogLine } from "../../shared/domain.ts";
-import { api, onServerEvent, useAction, useApi } from "../lib/api.ts";
+import { api, useAction, useApi } from "../lib/api.ts";
 import { duration, fileSize, instant, instantFull } from "../lib/format.ts";
+import { useLog } from "../lib/log.ts";
 import { useRepo, useTaskKinds } from "../lib/repo.tsx";
 import { TaskProgress, useElapsed } from "../shell.tsx";
 import { Button, cx, Empty, IconButton, Notice, Panel, Skeleton, Status } from "../ui/kit.tsx";
 import { PageHead } from "../ui/table.tsx";
 import { RunDialog } from "../ui/run.tsx";
-import { TASK_STATE } from "./jobs.tsx";
+import { TASK_STATE } from "../lib/words.ts";
 import { Doctor } from "./health.tsx";
 
 const url = (a: ArtifactInfo, download = false) => `/api/v1/artifacts/${a.id}${download ? "?download=true" : ""}`;
 const readable = (a: ArtifactInfo) => a.mime === "text/html" || a.mime === "text/plain";
-
-/** The log as it is written: what is stored first, then what the event stream adds. */
-function useLog(task: TaskInfo): TaskLogLine[] {
-  const [lines, setLines] = useState<TaskLogLine[]>([]);
-  const done = isDone(task.state);
-  useEffect(() => {
-    let live = true;
-    const add = (more: TaskLogLine[]) => setLines((have) => { const last = have.at(-1)?.seq ?? -1; const fresh = more.filter((l) => l.seq > last); return fresh.length ? [...have, ...fresh] : have; });
-    const off = onServerEvent((e) => { if (e.type === "task-log" && e.taskId === task.id) add(e.lines); });
-    void api<TaskLogLine[]>("GET", `/tasks/${task.id}/log`).then((all) => { if (live) setLines((have) => [...all, ...have.filter((l) => l.seq > (all.at(-1)?.seq ?? -1))]); }).catch(() => undefined);
-    return () => {
-      live = false;
-      off();
-    };
-    // Asked again when the task ends, for lines that came while the stream was away.
-  }, [task.id, done]);
-  return lines;
-}
 
 function Log({ lines, running }: { lines: TaskLogLine[]; running: boolean }) {
   const ref = useRef<HTMLPreElement>(null);

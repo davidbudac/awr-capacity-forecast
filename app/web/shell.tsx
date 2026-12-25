@@ -1,4 +1,4 @@
-import { Activity, Bell, Cable, CalendarClock, ChartGantt, ChartScatter, ChartSpline, Check, ChevronsUpDown, FileText, HardDrive, LoaderCircle, LogOut, Menu as MenuIcon, MemoryStick, Monitor, Moon, RefreshCw, Search, Server, Settings, SlidersHorizontal, Stethoscope, Sun, Workflow } from "lucide-react";
+import { Activity, Bell, Cable, CalendarClock, ChartGantt, ChartScatter, ChartSpline, Check, ChevronsUpDown, FileText, HardDrive, LoaderCircle, LogOut, Menu as MenuIcon, MemoryStick, Monitor, Moon, RefreshCw, Search, Server, Settings, SlidersHorizontal, Stethoscope, Sun, Waypoints, Workflow } from "lucide-react";
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { isDone, type TaskInfo } from "../shared/domain.ts";
@@ -20,7 +20,8 @@ export interface NavEntry {
 }
 export const NAV: { title: string | null; items: NavEntry[] }[] = [
   { title: null, items: [
-    { path: "/", label: "Runway", icon: ChartGantt, words: "overview home dashboard days to full", scoped: true },
+    { path: "/", label: "Control room", icon: Waypoints, words: "overview home board running switches collect refresh pipeline" },
+    { path: "/runway", label: "Runway", icon: ChartGantt, words: "days to full deadlines limits forecast", scoped: true },
     { path: "/alerts", label: "Alerts", icon: Bell, words: "acknowledge open events", scoped: true },
   ] },
   { title: "Capacity", items: [
@@ -67,7 +68,7 @@ function Sidebar({ open, onNavigate }: { open: boolean; onNavigate(): void }) {
           ))}
         </nav>
       ))}
-      <div className="bottom"><RunningTasks onNavigate={onNavigate} /></div>
+      {at !== "/" && <div className="bottom"><RunningTasks onNavigate={onNavigate} /></div>}
     </aside>
   );
 }

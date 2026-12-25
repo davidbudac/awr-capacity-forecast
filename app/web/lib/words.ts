@@ -1,3 +1,5 @@
+import { seriesName } from "../../shared/series.ts";
+import type { TaskInfo } from "../../shared/domain.ts";
 import type { Tone } from "../ui/kit.tsx";
 import type { Row } from "./repo.tsx";
 
@@ -28,6 +30,14 @@ const RANKS = Object.keys(ALERT_KIND);
 export const kindRank = (k: string) => (RANKS.includes(k) ? RANKS.indexOf(k) : RANKS.length);
 export const alertKind = (k: string) => ALERT_KIND[k] ?? k.toLowerCase().replaceAll("_", " ");
 
+/** What an alert is about, in words: the series and the container it runs in. */
+export function alertOn(a: { kind: string; series_key: string; db_pdb: string }): string {
+  const where = a.db_pdb.replace("/", ", ");
+  if (a.kind === "DATA_STALE" || a.series_key === "") return where;
+  const kind = /^(DB)?CPU_/.test(a.kind) ? "CPU" : a.kind.startsWith("SERIES_") ? "SERIES" : "TBSPC";
+  return `${a.series_key.startsWith("DISK:") ? `Disk ${a.series_key.slice(5)}` : seriesName(kind, a.series_key)} on ${where}`;
+}
+
 export const EVENT: Record<string, { name: string; tone: Tone }> = {
   NEW: { name: "Opened", tone: "crit" }, ESCALATED: { name: "Got worse", tone: "crit" }, DEESCALATED: { name: "Got better", tone: "info" },
   REOPENED: { name: "Came back", tone: "warn" }, RECURRED: { name: "Happened again", tone: "warn" }, RESOLVED: { name: "Resolved", tone: "ok" },
@@ -55,3 +65,14 @@ export function alertPath(a: { kind: string; dbid: number; con_dbid: number; ser
 export const LIMIT_SOURCE: Record<string, string> = { OVERRIDE: "set here", MAXSIZE: "maxsize", MAXBYTES: "maxsize", AUTOEXTEND: "autoextend maxsize", ALLOCATED: "allocated size, no autoextend", PARAMETER: "init parameter" };
 
 export const restart = (r: Pick<Row<"fit">, "restart_reason">) => ({ STOP: "growth stopped", START: "growth began", PURGE: "a purge" })[r.restart_reason ?? ""] ?? null;
+
+/** The jobs inside the database, and how a task ended. */
+const JOB: Record<string, { name: string; about: string }> = {
+  CAP_NIGHTLY_JOB: { name: "Nightly run", about: "Purges what is past its retention, trains the models, refreshes, writes the reports" },
+  CAP_COLLECT_JOB: { name: "Collect", about: "Copies each target's new AWR snapshots" },
+};
+export const jobName = (j: string) => JOB[j]?.name ?? j;
+export const jobAbout = (j: string) => JOB[j]?.about;
+export const TASK_STATE: Record<TaskInfo["state"], { name: string; tone: Tone }> = {
+  queued: { name: "Waiting", tone: "off" }, running: { name: "Running", tone: "run" }, ok: { name: "Done", tone: "ok" }, failed: { name: "Failed", tone: "crit" }, cancelled: { name: "Stopped", tone: "off" },
+};

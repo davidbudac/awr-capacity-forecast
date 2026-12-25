@@ -15,10 +15,12 @@ const localDay = timeFormat("%-d %b");
 const localDayYear = timeFormat("%-d %b %Y");
 const localFull = timeFormat("%-d %b %Y, %H:%M:%S");
 
+/** A year is named when a reader could take the date for another year's: in December, 10 Jan is the next one. */
 export function day(d: Date | string | null | undefined, withYear: "always" | "other" = "other"): string {
   if (!d) return DASH;
   const at = typeof d === "string" ? dbDate(d) : d;
-  return withYear === "always" || at.getUTCFullYear() !== new Date().getUTCFullYear() ? dayMonthYear(at) : dayMonth(at);
+  const plain = at.getUTCFullYear() === new Date().getUTCFullYear() || Math.abs(at.getTime() - Date.now()) < 120 * DAY_MS;
+  return withYear === "always" || !plain ? dayMonthYear(at) : dayMonth(at);
 }
 export const dbDateTime = (s: string | null | undefined) => (s ? `${day(s)}, ${clock(dbDate(s))}` : DASH);
 export const dbClock = (s: string | null | undefined) => (s ? clock(dbDate(s)) : DASH);

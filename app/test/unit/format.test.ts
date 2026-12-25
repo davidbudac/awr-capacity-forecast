@@ -15,6 +15,9 @@ test("ages", () => {
 });
 test("a database day keeps its fields in any zone and names a foreign year", () => {
   assert.equal(day("2019-01-10T23:59:59"), "10\u00a0Jan\u00a02019");
+  const from = (days: number) => day(new Date(Date.now() + days * 86_400_000));
+  assert.doesNotMatch(from(60), /\d{4}/, "two months on, even over New Year");
+  assert.match(from(400), /\d{4}/);
 });
 test("sizes and units", () => {
   assert.equal(bytes(94 * GIB), "94 GiB");

@@ -1,4 +1,4 @@
-import { Dialog as RDialog, DropdownMenu, Switch as RSwitch, Tooltip } from "radix-ui";
+import { Dialog as RDialog, DropdownMenu, Popover, Switch as RSwitch, Tooltip } from "radix-ui";
 import { CircleAlert, Info, LoaderCircle, Search, TriangleAlert, X } from "lucide-react";
 import { useId, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type InputHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import type { Severity } from "../../shared/domain.ts";
@@ -48,7 +48,7 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
   return <RSwitch.Root className="switch" checked={checked} onCheckedChange={onChange} aria-label={label} disabled={disabled ?? false}><RSwitch.Thumb asChild><span /></RSwitch.Thumb></RSwitch.Root>;
 }
 
-export function Segmented<const O extends readonly (readonly [string, ReactNode])[]>({ value, onChange, options, label }: { value: O[number][0]; onChange(v: O[number][0]): void; options: O; label: string }) {
+export function Segmented<const O extends readonly (readonly [string, ReactNode])[]>({ value, onChange, options, label }: { value: string; onChange(v: O[number][0]): void; options: O; label: string }) {
   return (
     <div className="segmented" role="group" aria-label={label}>
       {options.map(([v, text]) => <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>{text}</button>)}
@@ -111,6 +111,22 @@ export function FormDialog({ title, about, submit, busy, error, danger, wide, di
         <div className="foot">{left}<span className="grow" /><Button onClick={onClose}>Cancel</Button><Button type="submit" kind={danger ? "danger" : "primary"} busy={busy} disabled={disabled}>{submit}</Button></div>
       </form>
     </Dialog>
+  );
+}
+
+/** A thing on the page, opened in place: what it is, its facts, and what can be done to it. */
+export function Pop({ trigger, title, about, children, foot, open, onOpenChange }: { trigger: ReactElement; title: ReactNode; about?: ReactNode; children?: ReactNode; foot?: ReactNode; open: boolean; onOpenChange(o: boolean): void }) {
+  return (
+    <Popover.Root open={open} onOpenChange={onOpenChange}>
+      <Popover.Trigger asChild>{trigger}</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content className="pop" sideOffset={10} collisionPadding={16}>
+          <div className="head"><h2>{title}</h2>{about && <p>{about}</p>}</div>
+          {children ? <div className="body">{children}</div> : <div className="body" />}
+          {foot && <div className="foot">{foot}</div>}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

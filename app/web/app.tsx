@@ -14,6 +14,7 @@ import { Jobs } from "./pages/jobs.tsx";
 import { Memory } from "./pages/memory.tsx";
 import { Models } from "./pages/models.tsx";
 import { Reports } from "./pages/reports.tsx";
+import { Room } from "./pages/room.tsx";
 import { Runway } from "./pages/runway.tsx";
 import { Schedules } from "./pages/schedules.tsx";
 import { SeriesPage } from "./pages/series.tsx";
@@ -73,7 +74,8 @@ function Pages() {
   return (
     <Shell onJump={() => setJump(true)}>
       <Boundary at={at}><Gate><Switch>
-        <Route path="/" component={Runway} />
+        <Route path="/" component={Room} />
+        <Route path="/runway" component={Runway} />
         <Route path="/alerts/:tab?" component={Alerts} />
         <Route path="/workload" component={Workload} />
         <Route path="/tablespaces/:tab?" component={Tablespaces} />
@@ -90,7 +92,7 @@ function Pages() {
         <Route path="/configuration/:tab?" component={Configuration} />
         <Route path="/settings/:tab?" component={Settings} />
         <Route path="/series/:kind/:dbid/:con/:series" component={SeriesPage} />
-        <Route><div className="page"><Empty title="There is no such page" actions={<Link className="btn" href="/">Go to the runway</Link>} /></div></Route>
+        <Route><div className="page"><Empty title="There is no such page" actions={<Link className="btn" href="/">Go to the control room</Link>} /></div></Route>
       </Switch></Gate></Boundary>
       <Palette open={jump} onClose={() => setJump(false)} />
     </Shell>

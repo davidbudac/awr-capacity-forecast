@@ -157,7 +157,7 @@ export function repositoryRoutes({ store, db, poller, bus, runner }: Services): 
     }),
     route({
       method: "get", path: "/connections/:id/interval-preview", role: "viewer", tag: "Jobs", summary: "The next runs a calendar expression gives", params: id,
-      query: z.object({ interval: z.string().min(1).max(500), n: z.coerce.number().int().min(1).max(60).default(5) }),
+      query: z.object({ interval: z.string().min(1).max(500), n: z.coerce.number().int().min(1).max(200).default(5) }),
       handle: ({ params, query }) => db.use(params.id, "interval preview", (s) => previewInterval(s, query.interval, query.n)),
     }),
 

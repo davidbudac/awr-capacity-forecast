@@ -6,7 +6,7 @@ const mark = readFileSync(new URL("../web/public/icon.svg", import.meta.url), "u
 /** The strokes alone, for a tray: one colour per state, black for macOS, which tints it. */
 const strokes = (line, limit) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="2 2 28 28"><g fill="none" stroke-width="3.6" stroke-linecap="round"><path d="M6 23.5 17.5 12M20.2 9.3 23 6.5" stroke="${line}"/><path d="M26.4 5v22" stroke="${limit}"/></g></svg>`;
 const tray = mark;
-const trayCrit = mark.replace('fill="#16243b"', 'fill="#c4262e"').replace('stroke="#7aa2f7"', 'stroke="#ffffff"').replace('stroke="#ef6461"', 'stroke="#ffffff"');
+const trayCrit = mark.replace('fill="#28493f"', 'fill="#c8142c"').replace('stroke="#8fb4ff"', 'stroke="#ffffff"').replace('stroke="#ff6a61"', 'stroke="#ffffff"');
 /** macOS draws icons on an 824 px plate inside 1024. */
 const plate = mark.replace('viewBox="0 0 32 32"', 'viewBox="-3.9 -3.9 39.8 39.8"');
 

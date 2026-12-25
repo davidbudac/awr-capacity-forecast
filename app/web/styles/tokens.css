@@ -3,55 +3,69 @@
 :root {
   color-scheme: light dark;
 
-  /* The suite's own report palette. Blue is where you can go, ink is what was measured,
-     amber is the caution zone (90 days), red the end of the runway (30 days). */
-  --bg: light-dark(#f6f7f9, #0a0d13);
-  --chrome: light-dark(#eef0f4, #0d1119);
-  --surface: light-dark(#ffffff, #10141c);
-  --surface-2: light-dark(#f3f5f8, #171c27);
-  --surface-3: light-dark(#e8ebf1, #1f2634);
-  --line: light-dark(#dfe3ea, #232a37);
-  --line-strong: light-dark(#c6ccd8, #354052);
+  /* A control room: enamel board, ink-green lines, cream faces. Colour is kept for what needs a look.
+     Cobalt is what moves and where you can go, amber the caution zone (90 days), red the end of the runway (30 days). */
+  --bg: light-dark(#f4f6f2, #0d1714);
+  --surface: light-dark(#ffffff, #13211d);
+  --surface-2: light-dark(#eef2ec, #192a25);
+  --surface-3: light-dark(#e1e8e0, #21362f);
+  --line: light-dark(#d7dfd7, #253a33);
+  --line-strong: light-dark(#afbfb4, #3f5b51);
 
-  --ink: light-dark(#16243b, #e4e9f1);
-  --ink-2: light-dark(#41506a, #a9b3c3);
-  --ink-3: light-dark(#647186, #8a95a7);
+  --ink: light-dark(#14302a, #e8f0e8);
+  --ink-2: light-dark(#3d5850, #acc0b5);
+  --ink-3: light-dark(#526a61, #8ba398);
 
-  --accent: light-dark(#2f5fb3, #7aa2f7);
-  --accent-ink: light-dark(#ffffff, #0a1224);
-  --accent-soft: light-dark(#e6edf8, #18233a);
+  --rail: light-dark(#14302a, #0a1310);
+  --rail-on: light-dark(#28493f, #1c312a);
+  --rail-ink: light-dark(#eef4ec, #dfe9e1);
+  --rail-ink-2: light-dark(#a9c1b5, #8ba398);
 
-  --crit: light-dark(#c4262e, #ef6461);
-  --crit-ink: light-dark(#a81f27, #f58c88);
-  --crit-soft: light-dark(#fbeaea, #2b1619);
-  --warn: light-dark(#d08a1d, #e0a23a);
-  --warn-ink: light-dark(#8a5200, #e9b765);
-  --warn-soft: light-dark(#fbf2e1, #2a2012);
-  --ok: light-dark(#2f7d57, #5fb489);
-  --ok-soft: light-dark(#e5f3ec, #12241c);
+  --board: light-dark(#cbdcd1, #15302a);
+  --board-2: light-dark(#bcd1c4, #1b3a33);
+  --joint: light-dark(rgb(20 48 42 / 0.07), rgb(232 240 232 / 0.045));
+  --board-ink: light-dark(#2f4c44, #b4cabd);
+  --face: light-dark(#fcfcf6, #1f4038);
+  --pipe: light-dark(#14302a, #a9c4b6);
+  --pipe-off: light-dark(#8ba79b, #4d6d61);
+
+  --accent: light-dark(#1f4fd6, #8fb4ff);
+  --accent-ink: light-dark(#ffffff, #0a1a3a);
+  --accent-soft: light-dark(#e4ebfb, #1a2c46);
+  /* The light that runs through a line at work. */
+  --spark: light-dark(#ffffff, #0f2450);
+
+  --crit: light-dark(#c8142c, #ff6a61);
+  --crit-ink: light-dark(#a90f24, #ff948c);
+  --crit-soft: light-dark(#fbe7e6, #33191a);
+  --warn: light-dark(#e09a00, #ffb837);
+  --warn-ink: light-dark(#805000, #ffc75e);
+  --warn-soft: light-dark(#fcf0d6, #2f2611);
+  --ok: light-dark(#1c7a50, #5cc191);
+  --ok-soft: light-dark(#dff1e7, #143026);
 
   /* A second method beside the regression; components of a whole. */
-  --model: light-dark(#a0438f, #d583c4);
-  --cat-1: light-dark(#2f5fb3, #5b86d6);
+  --model: light-dark(#a0438f, #cd76ba);
+  --cat-1: light-dark(#1f4fd6, #6d97f5);
   --cat-2: light-dark(#c77a12, #c98a2c);
-  --cat-3: light-dark(#159a7c, #2fae92);
-  --cat-4: light-dark(#983a88, #a8559a);
-  --cat-5: light-dark(#a3acbb, #4d5668);
+  --cat-3: light-dark(#0e8f78, #2fae92);
+  --cat-4: light-dark(#983a88, #b565a7);
+  --cat-5: light-dark(#a3b3aa, #4d665b);
 
+  --display: "National Park Variable", "IBM Plex Sans Variable", system-ui, sans-serif;
   --font: "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
 
   --radius: 8px;
   --radius-s: 6px;
-  --radius-l: 12px;
-  --shadow: 0 1px 2px light-dark(rgb(22 36 59 / 0.06), transparent);
-  --float: 0 12px 32px -8px light-dark(rgb(22 36 59 / 0.24), rgb(0 0 0 / 0.75)), 0 0 0 1px var(--line);
+  --radius-l: 10px;
+  --float: 0 14px 36px -10px light-dark(rgb(12 34 28 / 0.34), rgb(0 0 0 / 0.75)), 0 0 0 1px var(--line);
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --fast: 120ms;
   --slow: 240ms;
 
-  --sidebar: 236px;
+  --sidebar: 216px;
   --gutter: 32px;
 }
 :root[data-theme="light"] { color-scheme: light; }
@@ -59,6 +73,6 @@
 @media (width < 1000px) { :root { --gutter: 20px; } }
 @media (width < 640px) { :root { --gutter: 16px; } }
 :root {
-  --zone-end: light-dark(rgb(196 38 46 / 0.09), rgb(239 100 97 / 0.13));
-  --zone-caution: light-dark(rgb(208 138 29 / 0.09), rgb(224 162 58 / 0.09));
+  --zone-end: light-dark(rgb(200 20 44 / 0.09), rgb(255 106 97 / 0.14));
+  --zone-caution: light-dark(rgb(224 154 0 / 0.11), rgb(255 184 55 / 0.09));
 }

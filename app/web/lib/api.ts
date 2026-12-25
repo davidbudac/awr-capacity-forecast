@@ -65,13 +65,14 @@ export class Unread extends Error {
 }
 
 /** A write, with the outcome said in a toast. The error stays on the mutation for a form to show it in place. */
-export function useAction<V, T = unknown>(run: (v: V) => Promise<T>, o: { done?: string | ((r: T, v: V) => string); quiet?: boolean; refresh?: readonly unknown[][]; onSuccess?: (r: T, v: V) => void } = {}) {
+export function useAction<V, T = unknown>(run: (v: V) => Promise<T>, o: { done?: string | ((r: T, v: V) => string); quiet?: boolean; refresh?: readonly unknown[][]; /** Pending until the page shows the outcome: a switch must not jump back in between. */ settle?: boolean; onSuccess?: (r: T, v: V) => void } = {}) {
   return useMutation<T, ApiError, V>({
     mutationFn: run,
     onSuccess: (r, v) => {
-      for (const queryKey of o.refresh ?? []) void queryClient.invalidateQueries({ queryKey });
+      const read = (o.refresh ?? []).map((queryKey) => queryClient.invalidateQueries({ queryKey }));
       if (o.done) toast.done(typeof o.done === "string" ? o.done : o.done(r, v));
       o.onSuccess?.(r, v);
+      return o.settle ? Promise.all(read) : undefined;
     },
     onError: (e) => {
       if (!o.quiet) toast.failed(e.message);

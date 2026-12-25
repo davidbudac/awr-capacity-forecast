@@ -7,7 +7,7 @@ test("a new server: administrator, first connection, every page", { skip: notBui
   const { page, url, faults } = await newApp(t);
   assert.equal(await page.getByLabel("Setup code").count(), 0);
 
-  for (const path of ["/", "/alerts", "/tablespaces", "/workload", "/anomalies", "/memory", "/jobs", "/models", "/targets", "/health", "/reports", "/schedules", "/integrations", "/configuration", "/settings"]) {
+  for (const path of ["/", "/runway", "/alerts", "/tablespaces", "/workload", "/anomalies", "/memory", "/jobs", "/models", "/targets", "/health", "/reports", "/schedules", "/integrations", "/configuration", "/settings"]) {
     await page.goto(url + path);
     await page.locator("main :is(h1, h2)").first().waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, `${path} fits`);

@@ -12,7 +12,7 @@ const MAC = process.platform === "darwin";
 const HERE = import.meta.dirname;
 const icon = (name: string) => nativeImage.createFromPath(join(HERE, "assets", name));
 /** The page's --bg and --ink-2 (web/styles/tokens.css): the window buttons sit on the page's own top bar. */
-const CHROME = { light: { color: "#f6f7f9", symbolColor: "#41506a" }, dark: { color: "#0a0d13", symbolColor: "#a9b3c3" } };
+const CHROME = { light: { color: "#f4f6f2", symbolColor: "#3f5a50" }, dark: { color: "#0d1714", symbolColor: "#b4c8bd" } };
 const TITLE_BAR = 59;
 
 const dataDir = process.env.AWRCAP_DATA_DIR ?? join(app.getPath("userData"), "data");

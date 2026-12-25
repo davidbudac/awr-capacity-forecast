@@ -1,17 +1,19 @@
-import { useQueries } from "@tanstack/react-query";
 import { CalendarPlus, Pencil, Play, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 import type { ChannelInfo, JobInfo, ScheduleInfo, TaskKindInfo } from "../../shared/domain.ts";
+import { useChannels, useControls, useJobs } from "../board/state.ts";
+import { taskInk } from "../board/ink.ts";
+import { Tape, usePlans, type Lane } from "../board/tape.tsx";
 import { api, query, useAction, useApi } from "../lib/api.ts";
-import { dbDate, duration, instant } from "../lib/format.ts";
-import { useRepo, useTaskKinds } from "../lib/repo.tsx";
+import { duration, instant } from "../lib/format.ts";
+import { useNow, useRepo, useTaskKinds, useTasks } from "../lib/repo.tsx";
 import { describe, fromCalendar, fromCron, toCron, type When } from "../lib/when.ts";
-import { Button, Check, cx, Empty, FormDialog, IconButton, Notice, SelectField, SkeletonRows, Status, Switch, TextField, Tip } from "../ui/kit.tsx";
+import { Button, Check, Dot, Empty, FormDialog, IconButton, Notice, Segmented, SelectField, SkeletonRows, Switch, TextField, Tip } from "../ui/kit.tsx";
 import { PageHead } from "../ui/table.tsx";
 import { defaultParams, ParamFields, type ParamValues } from "../ui/run.tsx";
 import { WhenField } from "../ui/when.tsx";
-import { TASK_STATE } from "./jobs.tsx";
+import { jobName, TASK_STATE } from "../lib/words.ts";
 
 const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const ZONES: readonly string[] = [...new Set([HERE, "UTC", ...Intl.supportedValuesOf("timeZone")])];
@@ -64,84 +66,68 @@ function ScheduleDialog({ schedule, seed, onClose }: { schedule?: ScheduleInfo |
   );
 }
 
-const HOURS = 24;
+const SPAN = { day: { name: "A day", back: 6 * 3600_000, on: 24 * 3600_000 }, week: { name: "A week", back: 86_400_000, on: 7 * 86_400_000 } } as const;
 
-/** The next 24 hours: what starts when, the app's schedules and the database's own jobs on one axis. */
-function Ahead({ schedules, jobs }: { schedules: readonly ScheduleInfo[]; jobs: readonly JobInfo[] }) {
-  const { connection, status } = useRepo();
-  const [t0] = useState(() => Date.now());
-  const shift = status?.dbNow ? t0 - dbDate(status.dbNow).getTime() : 0;
-  const on = schedules.filter((s) => s.enabled);
-  const active = jobs.filter((j) => j.enabled && j.repeatInterval);
-  const plans = useQueries({ queries: on.map((s) => ({ queryKey: ["cron", s.cron, s.timezone, 60], queryFn: () => api<string[]>("GET", `/schedule-preview${query({ cron: s.cron, timezone: s.timezone, n: 60 })}`), staleTime: 300_000 })) });
-  const intervals = useQueries({ queries: active.map((j) => ({ queryKey: ["interval", connection?.id, j.repeatInterval, 60], queryFn: () => api<string[]>("GET", `/connections/${connection!.id}/interval-preview${query({ interval: j.repeatInterval, n: 60 })}`), staleTime: 300_000 })) });
-  const x = (t: number) => ((t - t0) / (HOURS * 3600_000)) * 100;
-  const rows = [
-    ...on.map((s, i) => ({ key: s.id, name: s.name, about: describe(fromCron(s.cron)), at: (plans[i]?.data ?? []).map((d) => Date.parse(d)), own: true })),
-    ...active.map((j, i) => ({ key: j.jobName, name: j.jobName === "CAP_NIGHTLY_JOB" ? "Nightly run" : j.jobName === "CAP_COLLECT_JOB" ? "Collect" : j.jobName, about: `In the database. ${describe(fromCalendar(j.repeatInterval!))}`, at: (intervals[i]?.data ?? []).map((d) => dbDate(d).getTime() + shift), own: false })),
-  ].map((r) => ({ ...r, at: r.at.filter((t) => t >= t0 && x(t) <= 100) })).filter((r) => r.at.length > 0);
-  if (rows.length === 0) return null;
-  const first = new Date(t0);
-  first.setMinutes(0, 0, 0);
-  const ticks = Array.from({ length: HOURS + 1 }, (_, i) => first.getTime() + (i + 1) * 3600_000).filter((t) => new Date(t).getHours() % 3 === 0 && x(t) < 99);
+/** Every schedule on one strip: its switch and name, what it did, when it comes next, and what can be done to it. */
+function Strip({ schedules, jobs, onEdit, onRemove }: { schedules: readonly ScheduleInfo[]; jobs: readonly JobInfo[]; onEdit(s: ScheduleInfo): void; onRemove(s: ScheduleInfo): void }) {
+  const { may } = useRepo();
+  const canWrite = may("operator");
+  const now = useNow(30_000);
+  const [span, setSpan] = useState<keyof typeof SPAN>("day");
+  const kinds = useTaskKinds();
+  const channels = useChannels();
+  const c = useControls();
+  const plans = usePlans(jobs, schedules, 200);
+  const ran = useTasks({ limit: 200 }).data ?? [];
+  const fire = useAction((s: ScheduleInfo) => api("POST", `/schedules/${s.id}/run`), { refresh: [["schedules"], ["tasks"]], done: (_, s) => `Started: ${s.name}` });
+  const { back, on } = SPAN[span];
+  const own = schedules.map((s): Lane => {
+    const kind = kinds.find((k) => k.kind === s.kind);
+    const is = c.now.schedule(s.id, s.enabled);
+    const to = channels.filter((ch) => s.channelIds.includes(ch.id)).map((ch) => ch.name);
+    const what = [kind && kind.title !== s.name ? kind.title : "", paramSummary(kind, s.params)].filter(Boolean).join(", ");
+    return {
+      id: s.id, past: ran.filter((t) => t.scheduleId === s.id && t.state !== "queued").map(taskInk), plan: is ? (plans.schedule.get(s.id) ?? []).map((at) => ({ at, text: s.name })) : [],
+      name: <><Switch checked={is} disabled={!canWrite} label={`${s.name} on or off`} onChange={(v) => c.schedule.mutate({ s, enabled: v })} /><span className="grow"><b>{s.name}</b><span>{describe(fromCron(s.cron))}{s.timezone !== HERE ? `, ${s.timezone.replaceAll("_", " ")} time` : ""}</span>{(what || to.length > 0) && <span className="muted">{what}{to.length ? `${what ? ". " : ""}Goes to ${to.join(", ")}` : ""}</span>}</span></>,
+      after: <>{s.lastTask && <Tip text={`Last run: ${TASK_STATE[s.lastTask.state].name.toLowerCase()}, ${instant(s.lastTask.endedAt)}`}><Link href={`/tasks/${s.lastTask.id}`} aria-label="The last run"><Dot tone={TASK_STATE[s.lastTask.state].tone} /></Link></Tip>}
+        {canWrite && <><IconButton small label="Run now, deliveries included" busy={fire.isPending && fire.variables.id === s.id} onClick={() => fire.mutate(s)}><Play /></IconButton><IconButton small label="Edit" onClick={() => onEdit(s)}><Pencil /></IconButton><IconButton small label="Delete" onClick={() => onRemove(s)}><Trash2 /></IconButton></>}</>,
+    };
+  });
+  const db = jobs.filter((j) => j.enabled && j.repeatInterval).map((j): Lane => ({
+    id: j.jobName, past: [], plan: (plans.job.get(j.jobName) ?? []).map((at) => ({ at, text: jobName(j.jobName) })), after: <Link className="link small" href="/jobs">Jobs</Link>,
+    name: <span className="grow in-db"><b>{jobName(j.jobName)}</b><span>{describe(fromCalendar(j.repeatInterval!))}, inside the database</span></span>,
+  }));
   return (
-    <section className="panel">
-      <div className="head"><h2>The next 24 hours</h2></div>
-      <div className="scroll-x"><div className="ahead">
-        <div className="scale"><span />{<div>{ticks.map((t) => <span key={t} style={{ insetInlineStart: `${x(t)}%` }}>{new Date(t).getHours() === 0 ? new Date(t).toLocaleDateString("en-GB", { weekday: "short" }) : `${String(new Date(t).getHours()).padStart(2, "0")}:00`}</span>)}</div>}</div>
-        {rows.map((r) => (
-          <div key={r.key} className="lane"><Tip text={r.about}><span className={cx("truncate", !r.own && "soft")}>{r.name}</span></Tip>
-            <div>{ticks.map((t) => <i key={t} className="grid" style={{ insetInlineStart: `${x(t)}%` }} />)}{r.at.map((t) => <Tip key={t} text={instant(new Date(t).toISOString())}><b className={r.own ? "" : "db"} style={{ insetInlineStart: `${x(t)}%` }} /></Tip>)}</div></div>
-        ))}
-      </div></div>
+    <section className="tape">
+      <div className="top"><h2>What starts when</h2><Segmented label="Range" value={span} onChange={setSpan} options={[["day", SPAN.day.name], ["week", SPAN.week.name]]} /></div>
+      <Tape rich label="Schedules over time" lanes={[...own, ...db]} from={now - back} to={now + on} now={now} />
     </section>
   );
 }
 
 export function Schedules() {
-  const { connection, connections, status, may } = useRepo();
+  const { connection, connections, may } = useRepo();
   const canWrite = may("operator");
-  const kinds = useTaskKinds();
   const list = useApi<ScheduleInfo[]>(["schedules"], "/schedules");
-  const channels = useApi<ChannelInfo[]>(["channels"], "/channels").data ?? [];
-  const jobs = useApi<JobInfo[]>(["c", connection?.id, "jobs"], connection && status?.installed ? `/connections/${connection.id}/jobs` : null).data ?? [];
+  const jobs = useJobs().data ?? [];
   const [, go] = useLocation();
   const seed = new URLSearchParams(useSearch()).get("new");
   const [dialog, setDialog] = useState<ScheduleInfo | "new" | null>(null);
   const [gone, setGone] = useState<ScheduleInfo | null>(null);
   useEffect(() => { if (seed && canWrite) setDialog("new"); }, [seed, canWrite]);
   const refresh = [["schedules"], ["tasks"]];
-  const toggle = useAction((s: ScheduleInfo) => api("PUT", `/schedules/${s.id}`, { name: s.name, enabled: !s.enabled, cron: s.cron, timezone: s.timezone, connectionId: s.connectionId, kind: s.kind, params: s.params, channelIds: s.channelIds, keep: s.keep }), { refresh, done: (_, s) => `${s.name} is ${s.enabled ? "off" : "on"}` });
-  const fire = useAction((s: ScheduleInfo) => api("POST", `/schedules/${s.id}/run`), { refresh, done: (_, s) => `Started: ${s.name}` });
   const remove = useAction((s: ScheduleInfo) => api("DELETE", `/schedules/${s.id}`), { quiet: true, refresh, done: (_, s) => `${s.name} deleted`, onSuccess: () => setGone(null) });
   const add = canWrite && <Button kind="primary" icon={<CalendarPlus />} onClick={() => setDialog("new")}>New schedule</Button>;
   const close = () => { setDialog(null); if (seed) go("/schedules"); };
   const mine = (list.data ?? []).filter((s) => s.connectionId === connection?.id);
   const others = (list.data ?? []).length - mine.length;
+  const soonest = mine.filter((x) => x.enabled && x.nextRunAt).sort((a, b) => a.nextRunAt!.localeCompare(b.nextRunAt!))[0];
   return (
     <div className="page">
-      <PageHead title="Schedules" lead="Reports and operations this control center starts by itself. They need it to be running; the database's own jobs do not." actions={mine.length > 0 && add} />
+      <PageHead title={soonest ? `${soonest.name} starts in ${duration((Date.parse(soonest.nextRunAt!) - Date.now()) / 1000)}` : "Schedules"} lead="Reports and operations this control center starts by itself. They need it to be running; the database's own jobs do not." actions={mine.length > 0 && add} />
       {list.error && <Notice tone="crit">{list.error.message}</Notice>}
       {list.isPending ? <section className="panel"><SkeletonRows n={4} h={34} /></section> : <>
-        {mine.length === 0 ? <section className="panel"><Empty title="Nothing is scheduled" actions={add}>A common first one: the runway briefing, Mondays at 07:00, by e-mail to the team.</Empty></section> : (
-          <section className="panel"><ul className="schedules">
-            {mine.map((s) => {
-              const kind = kinds.find((k) => k.kind === s.kind);
-              const more = paramSummary(kind, s.params);
-              const to = channels.filter((c) => s.channelIds.includes(c.id)).map((c) => c.name);
-              return (
-                <li key={s.id}>
-                  <Switch checked={s.enabled} disabled={!canWrite || toggle.isPending} label={`${s.name} on or off`} onChange={() => toggle.mutate(s)} />
-                  <div className="grow"><h3>{s.name}</h3><p className="soft small">{kind && kind.title !== s.name ? kind.title : ""}{kind && kind.title !== s.name && more ? ", " : ""}{more}{to.length ? `${more || (kind && kind.title !== s.name) ? ". " : ""}Goes to ${to.join(", ")}` : ""}</p></div>
-                  <div className="cell"><span>{describe(fromCron(s.cron))}</span><span className="muted small">{!s.enabled ? "Off" : s.nextRunAt ? `Next in ${duration((Date.parse(s.nextRunAt) - Date.now()) / 1000)}` : "Never again"}{s.timezone !== HERE ? `, ${s.timezone.replaceAll("_", " ")} time` : ""}</span></div>
-                  <div className="cell">{s.lastTask ? <Link href={`/tasks/${s.lastTask.id}`} className="hover"><Status tone={TASK_STATE[s.lastTask.state].tone}>{TASK_STATE[s.lastTask.state].name}</Status></Link> : <span className="muted">Has not run</span>}<span className="muted small">{s.lastTask ? instant(s.lastTask.endedAt) : ""}</span></div>
-                  {canWrite && <div className="row"><IconButton small label="Run now, deliveries included" onClick={() => fire.mutate(s)}><Play /></IconButton><IconButton small label="Edit" onClick={() => setDialog(s)}><Pencil /></IconButton><IconButton small label="Delete" onClick={() => setGone(s)}><Trash2 /></IconButton></div>}
-                </li>
-              );
-            })}
-          </ul></section>
-        )}
-        <Ahead schedules={mine} jobs={jobs} />
+        {mine.length === 0 ? <section className="panel"><Empty title="Nothing is scheduled" actions={add}>A common first one: the runway briefing, Mondays at 07:00, by e-mail to the team.</Empty></section> : <Strip schedules={mine} jobs={jobs} onEdit={setDialog} onRemove={setGone} />}
         {others > 0 && <p className="muted small">{others} more on {connections.length > 2 ? "other repositories" : connections.find((c) => c.id !== connection?.id)?.name}.</p>}
       </>}
       {dialog && <ScheduleDialog schedule={dialog === "new" ? undefined : dialog} seed={seed ?? undefined} onClose={close} />}

@@ -1,27 +1,24 @@
-import { CalendarClock, ChevronRight, CirclePlay, CircleStop, Play } from "lucide-react";
-import { Fragment, useState } from "react";
+import { CalendarClock, ChevronLeft, ChevronRight, CirclePlay, CircleStop, Play } from "lucide-react";
+import { useState } from "react";
 import { Link, Redirect, useLocation, useRoute } from "wouter";
 import { isDone, type JobInfo, type JobRun, type TaskInfo } from "../../shared/domain.ts";
 import { api, query, useAction, useApi } from "../lib/api.ts";
+import { jobAbout, jobName, TASK_STATE } from "../lib/words.ts";
 import { ago, dbDate, dbDateTime, duration, instant, instantAgo } from "../lib/format.ts";
-import { useDbNow, useRepo, useRun, useTasks } from "../lib/repo.tsx";
+import { COLLECT, NIGHTLY } from "../board/model.ts";
+import { useControls, useJobRuns, useJobs, type Controls } from "../board/state.ts";
+import { jobInk, nightSteps } from "../board/ink.ts";
+import { Tape, usePlans, type Lane } from "../board/tape.tsx";
+import { useDbNow, useNow, useRepo, useRows, useRun, useTasks } from "../lib/repo.tsx";
 import { describe, fromCalendar, toCalendar, type When } from "../lib/when.ts";
 import { TaskProgress, useElapsed } from "../shell.tsx";
-import { Button, Empty, FormDialog, Notice, Panel, Segmented, SkeletonRows, Status, Switch, type Tone } from "../ui/kit.tsx";
-import { DataTable, PageHead, Tabs } from "../ui/table.tsx";
+import { Button, cx, Empty, FormDialog, Notice, Segmented, SkeletonRows, Status, Switch, type Tone } from "../ui/kit.tsx";
+import { DataTable, Tabs } from "../ui/table.tsx";
 import { WhenField } from "../ui/when.tsx";
 
-const JOB: Record<string, { name: string; about: string }> = {
-  CAP_NIGHTLY_JOB: { name: "Nightly run", about: "Purges what is past its retention, trains the models, refreshes, writes the reports" },
-  CAP_COLLECT_JOB: { name: "Collect", about: "Copies each target's new AWR snapshots" },
-};
-const jobName = (j: string) => JOB[j]?.name ?? j;
 
-export const TASK_STATE: Record<TaskInfo["state"], { name: string; tone: Tone }> = {
-  queued: { name: "Waiting", tone: "off" }, running: { name: "Running", tone: "run" }, ok: { name: "Done", tone: "ok" }, failed: { name: "Failed", tone: "crit" }, cancelled: { name: "Stopped", tone: "off" },
-};
 
-function IntervalDialog({ job, onClose }: { job: JobInfo; onClose(): void }) {
+export function IntervalDialog({ job, onClose }: { job: JobInfo; onClose(): void }) {
   const { connection } = useRepo();
   const [when, setWhen] = useState<When>(() => fromCalendar(job.repeatInterval ?? "FREQ=DAILY;BYHOUR=1;BYMINUTE=0"));
   const interval = toCalendar(when);
@@ -35,64 +32,86 @@ function IntervalDialog({ job, onClose }: { job: JobInfo; onClose(): void }) {
   );
 }
 
-function JobRow({ job, last }: { job: JobInfo; last: JobRun | undefined }) {
-  const { connection, canWrite } = useRepo();
+const STEP: Record<string, string> = { PURGE: "Purge", RETRAIN: "Train", REFRESH: "Refresh", SPOOL: "Reports" };
+interface JobStep { name: string; face: string; note?: string; tone: "" | "crit" | "off" }
+
+/** What a job did last time, step by step: the nightly run's own steps, or the databases a collect copied. */
+function useSteps(job: JobInfo, last: JobRun | undefined): JobStep[] {
+  const { ahead, status } = useRepo();
+  const { rows: log } = useRows("collect_log", {}, { allDatabases: true, limit: 400, enabled: status?.hasRepo === true });
+  const { rows: targets } = useRows("targets", {}, { allDatabases: true });
+  if (job.jobName === NIGHTLY) {
+    const done = last ? nightSteps(last, ahead ?? 0) : [];
+    return Object.entries(STEP).map(([id, name]) => {
+      const s = done.find((d) => d.step === id);
+      return { name, face: s ? shortSpan((s.end - s.start) / 1000) : "", tone: !s ? "off" : s.ok ? "" : "crit", ...(s && !s.ok ? { note: "failed" } : {}) };
+    });
+  }
+  if (job.jobName !== COLLECT) return [];
+  return [...new Set(targets.map((t) => t.target_name))].sort().map((name) => {
+    const t = targets.find((x) => x.target_name === name)!;
+    const l = log.find((x) => x.target_name === name && (x.status === "OK" || x.status === "ERROR"));
+    return t.enabled !== "Y" ? { name, face: "", tone: "off", note: "paused" } : l ? { name, face: l.status === "OK" ? shortSpan(l.elapsed_s ?? 0) : "!", tone: l.status === "OK" ? "" : "crit", ...(l.status === "OK" ? {} : { note: "no answer" }) } : { name, face: "", tone: "off" };
+  });
+}
+const shortSpan = (sec: number) => (sec < 60 ? `${Math.round(sec)} s` : sec < 3600 ? `${Math.round(sec / 60)} m` : `${(sec / 3600).toFixed(1)} h`);
+const MOST_STEPS = 8;
+
+/** A job as a line of its own: the switch that lets it run, what it does in order, how long each step took. */
+function JobLine({ job, last, c }: { job: JobInfo; last: JobRun | undefined; c: Controls }) {
+  const { canWrite } = useRepo();
   const now = useDbNow();
   const [edit, setEdit] = useState(false);
-  const refresh = [["c", connection!.id, "jobs"], ["c", connection!.id, "job-runs"]];
-  const act = useAction((verb: "enable" | "disable" | "run" | "stop") => api("POST", `/connections/${connection!.id}/jobs/${job.jobName}/${verb}`), {
-    refresh, done: (_, verb) => `${jobName(job.jobName)} ${{ enable: "is on", disable: "is off", run: "started", stop: "stopped" }[verb]}`,
-  });
+  const steps = useSteps(job, last);
+  const on = c.now.job(job.jobName, job.enabled);
   const next = job.nextRunAt && now ? dbDate(job.nextRunAt).getTime() - now.getTime() : null;
+  const name = jobName(job.jobName);
+  const busy = c.job.isPending && c.job.variables.job === job.jobName;
+  const flow = job.running ? "live" : on ? "idle" : "off";
   return (
-    <li className="job">
-      <Switch checked={job.enabled} disabled={!canWrite || act.isPending} label={`${jobName(job.jobName)} on or off`} onChange={(v) => act.mutate(v ? "enable" : "disable")} />
-      <div className="grow">
-        <h3>{jobName(job.jobName)}</h3>
-        <p className="soft small">{JOB[job.jobName]?.about ?? job.comments}</p>
-      </div>
-      <div className="cell">
-        <span>{job.repeatInterval ? describe(fromCalendar(job.repeatInterval)) : "Once"}</span>
-        <span className="muted small">{job.running ? <span className="t-ok">Running for {duration(job.running.elapsedSec)}</span> : !job.enabled ? "Off" : next !== null && next > 0 ? `Next in ${duration(next / 1000)}` : "Due now"}</span>
-      </div>
-      <div className="cell">
-        {last ? <Status tone={last.status === "SUCCEEDED" ? "ok" : last.status === "STOPPED" ? "off" : "crit"}>{last.status === "SUCCEEDED" ? "Last run went well" : last.status === "STOPPED" ? "Last run was stopped" : "Last run failed"}</Status> : <span className="muted">{job.running ? "First run" : "Has not run"}</span>}
-        <span className="muted small">{last ? `${last.startedAt && now ? ago(now.getTime() - dbDate(last.startedAt).getTime()) : ""}, took ${duration(last.durationSec)}` : ""}</span>
-      </div>
+    <section className={cx("job-line", flow)} aria-label={name}>
+      <div className="grow about"><h2>{name}</h2><p>{jobAbout(job.jobName) ?? job.comments}</p></div>
       {canWrite && <div className="row">
         <Button small icon={<CalendarClock />} onClick={() => setEdit(true)}>Change time</Button>
-        {job.running ? <Button small icon={<CircleStop />} busy={act.isPending} onClick={() => act.mutate("stop")}>Stop</Button> : <Button small icon={<Play />} busy={act.isPending} onClick={() => act.mutate("run")}>Run now</Button>}
+        {job.running ? <Button small icon={<CircleStop />} busy={busy && c.job.variables!.verb === "stop"} onClick={() => c.job.mutate({ job: job.jobName, verb: "stop" })}>Stop</Button> : <Button small icon={<Play />} busy={busy && c.job.variables!.verb === "run"} onClick={() => c.job.mutate({ job: job.jobName, verb: "run" })}>Run now</Button>}
       </div>}
+      <div className="track">
+        <div className={cx("plate still", flow === "live" && "live", flow === "off" && "off")}><b>{job.repeatInterval ? describe(fromCalendar(job.repeatInterval)) : "Once"}</b><span>{job.running ? `Running for ${duration(job.running.elapsedSec)}` : !on ? "Off" : next !== null && next > 0 ? `In ${duration(next / 1000)}` : "Due now"}</span></div>
+        <Switch checked={on} disabled={!canWrite} label={`${name} on or off`} onChange={(v) => c.job.mutate({ job: job.jobName, verb: v ? "enable" : "disable" })} />
+        {steps.slice(0, MOST_STEPS).map((s) => <div key={s.name} className={cx("step", s.tone)}><span className={cx("node", s.tone === "crit" && "crit", s.tone === "off" && "blank")}>{s.face}</span><b className="truncate">{s.name}</b>{s.note && <span>{s.note}</span>}</div>)}
+        {steps.length > MOST_STEPS && <div className="step"><span className="node blank">+{steps.length - MOST_STEPS}</span><b>more</b></div>}
+      </div>
+      <p className="last">{last ? <><Status tone={RUN[last.status]?.tone ?? "crit"}>{RUN[last.status]?.said ?? "Last run failed"}</Status> {last.startedAt && now ? `${ago(now.getTime() - dbDate(last.startedAt).getTime())}, took ${duration(last.durationSec)}. The faces show how long each step took.` : ""}</> : job.running ? "Its first run." : job.jobName === COLLECT && steps.some((s) => s.face) ? "The job has not run yet. The faces show the last collect started by hand." : "It has not run yet."}</p>
       {edit && <IntervalDialog job={job} onClose={() => setEdit(false)} />}
-    </li>
+    </section>
   );
 }
 
-function Runs({ runs, loading }: { runs: JobRun[]; loading: boolean }) {
-  const [open, setOpen] = useState<number | null>(null);
-  const { canWrite } = useRepo();
-  if (loading) return <SkeletonRows />;
-  if (runs.length === 0) return <Empty title="No finished run yet">{canWrite ? "Turn a job on, or run it now." : "Each run is listed here with what it printed."}</Empty>;
-  const longest = Math.max(...runs.map((r) => r.durationSec ?? 0), 1);
+const RUN: Record<string, { name: string; said: string; tone: Tone }> = { SUCCEEDED: { name: "Done", said: "Last run went well", tone: "ok" }, STOPPED: { name: "Stopped", said: "Last run was stopped", tone: "off" } };
+const DAY = 86_400_000;
+
+/** Every run on one strip, and what the picked one printed under it. */
+function Runs({ jobs, runs }: { jobs: readonly JobInfo[]; runs: JobRun[] }) {
+  const { ahead, canWrite } = useRepo();
+  const now = useNow(30_000);
+  const plans = usePlans(jobs, [], 200);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [range, setRange] = useState<"day" | "week" | "month">("week");
+  if (runs.length === 0) return <section className="panel"><Empty title="No finished run yet">{canWrite ? "Turn a job on, or run it now." : "Each run is listed here with what it printed."}</Empty></section>;
+  const [back, on] = { day: [DAY, DAY / 4], week: [7 * DAY, DAY], month: [30 * DAY, DAY] }[range] as [number, number];
+  const lanes: Lane[] = jobs.map((j) => ({ id: j.jobName, name: jobName(j.jobName), plan: (plans.job.get(j.jobName) ?? []).map((at) => ({ at, text: jobName(j.jobName) })), past: runs.filter((r) => r.jobName === j.jobName).map((r) => jobInk(r, jobName(j.jobName), ahead ?? 0)).filter((i) => i !== null) }));
+  const run = runs.find((r) => r.logId === picked) ?? runs.find((r) => r.status === "FAILED") ?? runs[0]!;
+  const step = (d: number) => { const i = runs.indexOf(run) + d; if (runs[i]) setPicked(runs[i].logId); };
   return (
-    <div className="scroll-x"><table className="table">
-      <thead><tr><th>Job</th><th>Result</th><th>Started</th><th className="num">Took</th><th style={{ inlineSize: "24%" }} /><th /></tr></thead>
-      <tbody>{runs.map((r) => {
-        const more = Boolean(r.output || r.error);
-        return (
-          <Fragment key={r.logId}>
-            <tr className={more ? "go" : undefined} onClick={() => more && setOpen(open === r.logId ? null : r.logId)}>
-              <td className="name">{jobName(r.jobName)}</td>
-              <td><Status tone={r.status === "SUCCEEDED" ? "ok" : r.status === "STOPPED" ? "off" : "crit"}>{r.status === "SUCCEEDED" ? "Done" : r.status === "STOPPED" ? "Stopped" : "Failed"}</Status></td>
-              <td className="nowrap">{dbDateTime(r.startedAt)}</td><td className="num nowrap">{duration(r.durationSec)}</td>
-              <td><div className="took"><i style={{ inlineSize: `${Math.max(1, ((r.durationSec ?? 0) / longest) * 100)}%` }} className={r.status === "SUCCEEDED" ? "" : "bad"} /></div></td>
-              <td>{more && <button className="disclose" aria-expanded={open === r.logId} aria-label="Output"><ChevronRight size={16} /></button>}</td>
-            </tr>
-            {open === r.logId && <tr><td colSpan={6} className="output"><pre className="log">{[r.error, r.output].filter(Boolean).join("\n\n")}</pre></td></tr>}
-          </Fragment>
-        );
-      })}</tbody>
-    </table></div>
+    <section className="tape">
+      <div className="top"><h2>Runs</h2><Segmented label="Range" value={range} onChange={setRange} options={[["day", "A day"], ["week", "A week"], ["month", "A month"]]} /></div>
+      <Tape label="Runs over time" lanes={lanes} from={now - back} to={now + on} now={now} onInk={(i) => setPicked(Number(i.key.replace("job ", "")))} />
+      <section className="panel" aria-label="The picked run">
+        <div className="head"><div><h2>{jobName(run.jobName)}, {dbDateTime(run.startedAt)}</h2><p className="muted small">Took {duration(run.durationSec)}</p></div>
+          <div className="row"><Status tone={RUN[run.status]?.tone ?? "crit"}>{RUN[run.status]?.name ?? "Failed"}</Status><Button small icon={<ChevronLeft />} aria-label="The run before" disabled={runs.indexOf(run) === runs.length - 1} onClick={() => step(1)} /><Button small icon={<ChevronRight />} aria-label="The run after" disabled={runs.indexOf(run) === 0} onClick={() => step(-1)} /></div></div>
+        <pre className="log">{[run.error, run.output].filter(Boolean).join("\n\n") || "It printed nothing."}</pre>
+      </section>
+    </section>
   );
 }
 
@@ -115,29 +134,33 @@ function Took({ t }: { t: TaskInfo }) {
 export function Jobs() {
   const [, params] = useRoute("/jobs/:tab?");
   const tab = params?.tab ?? "";
-  const { connection, status, may } = useRepo();
+  const { connection, may } = useRepo();
   const [which, setWhich] = useState<"" | "op.*" | "model.*" | "report.*">("");
   const [, go] = useLocation();
-  const jobs = useApi<JobInfo[]>(["c", connection?.id, "jobs"], connection && status?.installed ? `/connections/${connection.id}/jobs` : null, { refetchInterval: (q) => (q.state.data?.some((j) => j.running) ? 10_000 : 60_000) });
-  const runs = useApi<JobRun[]>(["c", connection?.id, "job-runs", jobs.data?.map((j) => j.runCount).join()], jobs.data ? `/connections/${connection!.id}/job-runs${query({ limit: 100 })}` : null);
+  const jobs = useJobs();
+  const runs = useJobRuns(jobs.data);
+  const c = useControls();
   const tasks = useTasks({ limit: 200, ...(which ? { kind: which } : {}) });
   const setup = useRun((t) => go(`/tasks/${t.id}`));
   if (tab !== "" && tab !== "tasks") return <Redirect to="/jobs" />;
   const off = jobs.data?.filter((j) => !j.enabled) ?? [];
+  const running = jobs.data?.find((j) => j.running);
+  const title = tab || !jobs.data?.length ? "Jobs" : running ? `${jobName(running.jobName)} is running` : off.length === jobs.data.length ? "The jobs are off" : off.length ? `${jobName(off[0]!.jobName)} is off` : "Both jobs are on";
+  const lead = tab ? "What this control center ran: reports, checks, refreshes, training." : off.length > 0 && off.length === jobs.data?.length ? "Nothing arrives and nothing is recomputed unless someone starts it." : "They keep the repository current from inside the database, whether or not this control center is up.";
   return (
-    <div className="page">
-      <PageHead title="Jobs" lead={tab ? "What this control center ran: reports, checks, refreshes, training." : "The jobs that keep the repository current. They run inside the database, whether or not this control center is up."} />
-      <Tabs label="Jobs" at={tab} base="/jobs" tabs={[["", "In the database"], ["tasks", "From here"]]} />
-      {tab === "tasks" ? <>
-        <div className="toolbar"><Segmented label="Kind" value={which} onChange={setWhich} options={[["", "All"], ["op.*", "Operations"], ["model.*", "Models"], ["report.*", "Reports"]]} /></div>
-        <section className="panel">{tasks.isPending ? <SkeletonRows /> : <TaskTable tasks={tasks.data ?? []} empty="Nothing has run from here yet" />}</section>
-      </> : <>
-        {jobs.error && <Notice tone="crit">{jobs.error.message}</Notice>}
-        {jobs.isPending ? <section className="panel"><SkeletonRows n={3} h={36} /></section> : jobs.data?.length === 0 ? (
-          <section className="panel"><Empty title="The scheduler jobs are not installed" actions={may("admin") && !connection?.readOnly && <Button kind="primary" icon={<CirclePlay />} busy={setup.isPending} onClick={() => setup.mutate({ kind: "setup.jobs" })}>Create the jobs</Button>}>An hourly collect and a nightly run that purges, trains and refreshes. They start switched off.</Empty></section>
-        ) : jobs.data && <section className="panel"><ul className="jobs">{jobs.data.map((j) => <JobRow key={j.jobName} job={j} last={runs.data?.find((r) => r.jobName === j.jobName)} />)}</ul></section>}
-        {off.length > 0 && jobs.data && off.length === jobs.data.length && <Notice tone="warn">{off.length === 1 ? "The job is" : "Both jobs are"} off, so nothing arrives and nothing is recomputed unless someone starts it.</Notice>}
-        <Panel title="Runs" flush about={runs.data && runs.data.length > 1 ? `The last ${runs.data.length}, newest first` : undefined}><Runs runs={runs.data ?? []} loading={jobs.isPending || (jobs.isSuccess && runs.isPending)} /></Panel>
+    <div className="room">
+      <header className="room-head"><div className="grow"><h1>{title}</h1><p className="lead">{lead}</p></div></header>
+      <div className="page under"><Tabs label="Jobs" at={tab} base="/jobs" tabs={[["", "In the database"], ["tasks", "From here"]]} />
+        {tab === "" && jobs.error && <Notice tone="crit">{jobs.error.message}</Notice>}
+        {tab === "tasks" && <>
+          <div className="toolbar"><Segmented label="Kind" value={which} onChange={setWhich} options={[["", "All"], ["op.*", "Operations"], ["model.*", "Models"], ["report.*", "Reports"]]} /></div>
+          <section className="panel">{tasks.isPending ? <SkeletonRows /> : <TaskTable tasks={tasks.data ?? []} empty="Nothing has run from here yet" />}</section>
+        </>}
+        {tab === "" && jobs.data?.length === 0 && <section className="panel"><Empty title="The scheduler jobs are not installed" actions={may("admin") && !connection?.readOnly && <Button kind="primary" icon={<CirclePlay />} busy={setup.isPending} onClick={() => setup.mutate({ kind: "setup.jobs" })}>Create the jobs</Button>}>An hourly collect and a nightly run that purges, trains and refreshes. They start switched off.</Empty></section>}
+      </div>
+      {tab === "" && !(jobs.data?.length === 0) && <>
+        <div className="board-frame low"><div className="board job-board">{jobs.data?.map((j) => <JobLine key={j.jobName} job={j} last={runs.data?.find((r) => r.jobName === j.jobName)} c={c} />)}</div></div>
+        <div className="page under">{jobs.data && runs.data ? <Runs jobs={jobs.data} runs={runs.data} /> : <section className="panel"><SkeletonRows n={4} /></section>}</div>
       </>}
     </div>
   );

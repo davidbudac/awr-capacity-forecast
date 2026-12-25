@@ -1,12 +1,14 @@
-import { ArrowRight, BellOff, Check as CheckIcon, Undo2 } from "lucide-react";
+import { ArrowRight, BellOff, Check as CheckIcon, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Redirect, useLocation, useRoute, useSearch } from "wouter";
+import { AlertPanel } from "../board/panel.tsx";
+import { inWindow, isAcked, WINDOWS, type Lit } from "../board/windows.ts";
 import { api, useAction } from "../lib/api.ts";
 import { ago, day, dbDate, dbDateTime, plural, value } from "../lib/format.ts";
 import { useDbNow, useRepo, useRows, type Row } from "../lib/repo.tsx";
-import { alertKind, alertPath, EVENT, kindRank } from "../lib/words.ts";
+import { alertKind, alertOn, alertPath, EVENT, kindRank } from "../lib/words.ts";
 import { Button, cx, Dialog, Dot, Empty, FormDialog, SearchBox, Segmented, SEVERITY_NAME, severityTone, SkeletonRows, Status, Tag, TextField } from "../ui/kit.tsx";
-import { DataTable, ExportMenu, PageHead, Tabs } from "../ui/table.tsx";
+import { DataTable, ExportMenu, Tabs } from "../ui/table.tsx";
 import type { Severity } from "../../shared/domain.ts";
 
 type State = Row<"alert_states">;
@@ -59,7 +61,6 @@ function Detail({ a, onClose, onAck }: { a: State; onClose(): void; onAck(): voi
   );
 }
 
-const isAcked = (a: State) => a.acked_at !== null && a.state !== "RESOLVED";
 const TABS = { "": "Open", acknowledged: "Acknowledged", resolved: "Resolved", history: "History" } as const;
 type Tab = keyof typeof TABS;
 
@@ -85,7 +86,7 @@ export function Alerts() {
   const [, params] = useRoute("/alerts/:tab?");
   const tab = (params?.tab ?? "") as Tab;
   const [, go] = useLocation();
-  const { canWrite } = useRepo();
+  const { canWrite, connection } = useRepo();
   const now = useDbNow();
   const states = useRows("alert_states", {}, { limit: 20000 });
   const key = new URLSearchParams(useSearch()).get("key");
@@ -93,28 +94,48 @@ export function Alerts() {
   const [severity, setSeverity] = useState<"all" | Severity>("all");
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [acking, setAcking] = useState<{ keys: string[]; title: string } | null>(null);
-  useEffect(() => setPicked(new Set()), [tab]);
+  const { scope } = useRepo();
+  const { rows: containers } = useRows("containers");
+  const [lit, setLit] = useState<Lit | null>(null);
+  useEffect(() => setPicked(new Set()), [tab, lit]);
+  useEffect(() => setLit(null), [scope, connection?.id]);
   const by = useMemo(() => {
     const open = states.rows.filter((a) => a.state !== "RESOLVED");
     return { "": open.filter((a) => !isAcked(a)), acknowledged: open.filter(isAcked), resolved: states.rows.filter((a) => a.state === "RESOLVED"), history: [] as State[] };
   }, [states.rows]);
   if (!(tab in TABS)) return <Redirect to="/alerts" />;
-  const list = by[tab].filter((a) => (severity === "all" || a.cur_severity === severity) && (text === "" || `${a.last_message} ${a.series_key} ${a.db_pdb} ${alertKind(a.kind)}`.toLowerCase().includes(text.toLowerCase())))
+  const list = by[tab].filter((a) => (tab === "resolved" || inWindow(a, lit)) && (severity === "all" || a.cur_severity === severity) && (text === "" || `${a.last_message} ${a.series_key} ${a.db_pdb} ${alertKind(a.kind)}`.toLowerCase().includes(text.toLowerCase())))
     .sort((a, b) => (tab === "resolved" ? (b.resolved_at ?? "").localeCompare(a.resolved_at ?? "") : (SEV[a.cur_severity] ?? 3) - (SEV[b.cur_severity] ?? 3) || kindRank(a.kind) - kindRank(b.kind) || b.first_seen.localeCompare(a.first_seen)));
   const open = key ? states.rows.find((a) => a.state_key === key) : undefined;
   const close = () => go(`/alerts${tab && `/${tab}`}`);
   const n = (s: string) => by[""].filter((a) => a.cur_severity === s).length;
   const toggle = (k: string) => setPicked((p) => { const q = new Set(p); if (!q.delete(k)) q.add(k); return q; });
   const pickable = canWrite && tab === "";
+  const loud = n("CRIT") || n("WARN");
+  const where = new Set(by[""].map((a) => a.dbid)).size;
+  const rest = [n("CRIT") > 0 && n("WARN") > 0 && plural(n("WARN"), "warning"), n("INFO") > 0 && plural(n("INFO"), "note"), by.acknowledged.length > 0 && `${by.acknowledged.length} acknowledged`].filter(Boolean) as string[];
+  const litName = lit && `${lit.window ? `${WINDOWS.find((w) => w.id === lit.window)!.name} on ` : ""}${containers.find((c) => c.dbid === lit.dbid)?.target_name ?? "one database"}`;
+  const choose = (l: Lit | null) => {
+    setLit(l);
+    if (l && !by[tab].some((a) => inWindow(a, l))) go(by[""].some((a) => inWindow(a, l)) ? "/alerts" : "/alerts/acknowledged");
+  };
   return (
-    <div className="page">
-      <PageHead title="Alerts" lead={states.loading ? "\u00a0" : by[""].length === 0 ? "Nothing is open." : `${n("CRIT") ? `${n("CRIT")} critical, ` : ""}${[n("WARN") && plural(n("WARN"), "warning"), n("INFO") && plural(n("INFO"), "note")].filter(Boolean).join(" and ")} open.`} actions={<ExportMenu sets={[["alerts", "Open alerts"], ["alert_events", "History"]]} />} />
+    <div className="room">
+      <header className="room-head">
+        <div className="grow"><h1>{states.loading ? "\u00a0" : n("CRIT") ? plural(n("CRIT"), "critical alert") : loud ? plural(loud, "warning") : "No warning is open"}</h1>
+          <p className="lead">{states.loading ? "\u00a0" : by[""].length === 0 ? "Every window is dark." : `${rest.length ? `${rest.length > 1 ? `${rest.slice(0, -1).join(", ")} and ${rest.at(-1)}` : rest[0]} besides` : ""}${where > 1 ? `${rest.length ? ", on" : "On"} ${where} databases` : ""}${rest.length || where > 1 ? "." : ""}`}</p></div>
+        <ExportMenu sets={[["alerts", "Open alerts"], ["alert_events", "History"]]} />
+      </header>
+      <div className="board-frame low">{!states.loading && <AlertPanel states={states.rows} lit={lit} onLit={choose} />}</div>
+      <div className="page under">
       <Tabs label="Alerts" at={tab} base="/alerts" tabs={(Object.keys(TABS) as Tab[]).map((k) => [k, TABS[k], k === "history" ? undefined : by[k].length || undefined])} />
       {tab === "history" ? <Events /> : <>
         <div className="toolbar">
           <SearchBox value={text} onChange={setText} placeholder="Find an alert" width={260} />
           {tab !== "resolved" && <Segmented label="Severity" value={severity} onChange={setSeverity} options={[["all", "All"], ["CRIT", "Critical"], ["WARN", "Warnings"], ["INFO", "Info"]]} />}
+          {lit && tab !== "resolved" && <button className="chip" onClick={() => setLit(null)} aria-label={`Stop showing only ${litName}`}>{litName}<X /></button>}
           <span className="grow" />
+          {pickable && lit && picked.size === 0 && list.length > 0 && <Button icon={<BellOff />} onClick={() => setAcking({ keys: list.map((a) => a.state_key), title: `Acknowledge ${list.length === 1 ? alertKind(list[0]!.kind).toLowerCase() : plural(list.length, "alert")}: ${litName}` })}>Acknowledge {list.length === 1 ? "it" : `all ${list.length}`}</Button>}
           {picked.size > 0 && <Button kind="primary" icon={<CheckIcon />} onClick={() => setAcking({ keys: [...picked], title: `Acknowledge ${plural(picked.size, "alert")}` })}>Acknowledge {picked.size}</Button>}
         </div>
         <section className="panel">
@@ -127,8 +148,8 @@ export function Alerts() {
                     {pickable && <input type="checkbox" aria-label={`Select ${a.series_key}`} checked={picked.has(a.state_key)} onChange={() => toggle(a.state_key)} />}
                     <Link className="what" href={`/alerts${tab && `/${tab}`}?key=${encodeURIComponent(a.state_key)}`}>
                       <Dot tone={tab === "resolved" ? "off" : severityTone(a.cur_severity)} />
-                      <span className="grow"><span className="message">{a.last_message}</span>
-                        <span className="muted small">{alertKind(a.kind)} on {a.db_pdb}.{(a.reopen_count ?? 0) > 0 && ` Came back ${plural(a.reopen_count!, "time")}.`}{isAcked(a) && ` ${a.ack_by ?? "Someone"}: ${a.ack_note ?? "no note"}${a.ack_until ? `, until ${day(a.ack_until)}` : ""}.`}</span>
+                      <span className="grow"><span className="message"><b>{alertKind(a.kind)}</b> <span className="soft">{alertOn(a)}</span></span>
+                        <span className="muted small clamp">{a.last_message}.{(a.reopen_count ?? 0) > 0 && ` Came back ${plural(a.reopen_count!, "time")}.`}{isAcked(a) && ` ${a.ack_by ?? "Someone"}: ${a.ack_note ?? "no note"}${a.ack_until ? `, until ${day(a.ack_until)}` : ""}.`}</span>
                       </span>
                     </Link>
                     {(a.reopen_count ?? 0) > 2 && <Tag>recurring</Tag>}
@@ -141,6 +162,7 @@ export function Alerts() {
           )}
         </section>
       </>}
+      </div>
       {open && !acking && <Detail a={open} onClose={close} onAck={() => setAcking({ keys: [open.state_key], title: `Acknowledge ${open.series_key.replace(/^DISK:/, "disk ")}` })} />}
       {acking && <AckDialog {...acking} onClose={() => { setAcking(null); setPicked(new Set()); if (key) close(); }} />}
     </div>

@@ -90,7 +90,7 @@ export function workRoutes({ store, runner, scheduler }: Services): Route[] {
     route({ method: "get", path: "/schedules", role: "viewer", tag: sched, summary: "List schedules", handle: () => store.schedules().map((s) => scheduler.info(s)) }),
     route({
       method: "get", path: "/schedule-preview", role: "viewer", tag: sched, summary: "The next runs of a cron expression",
-      query: z.object({ cron: z.string(), timezone: z.string(), n: z.coerce.number().int().min(1).max(60).default(5) }),
+      query: z.object({ cron: z.string(), timezone: z.string(), n: z.coerce.number().int().min(1).max(200).default(5) }),
       handle: ({ query }) => nextRuns(query.cron, query.timezone, query.n).map((d) => d.toISOString()),
     }),
     route({

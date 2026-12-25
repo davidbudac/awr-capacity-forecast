@@ -8,7 +8,7 @@ import { useRepo, useRun, useTasks } from "../lib/repo.tsx";
 import { TaskProgress } from "../shell.tsx";
 import { useConnectionForm } from "../ui/connection.tsx";
 import { Button, Empty, Notice, SkeletonRows } from "../ui/kit.tsx";
-import { Pipeline } from "./runway.tsx";
+
 
 const OWNER = `sqlplus / as sysdba
 ALTER SESSION SET CONTAINER = pdb1;
@@ -59,7 +59,7 @@ function NotInstalled() {
 }
 
 /** Pages that show what a refresh computed. Before one, "nothing is open" would only mean nothing was looked at. */
-const COMPUTED = ["/", "/tablespaces", "/workload", "/anomalies", "/memory", "/series"];
+const COMPUTED = ["/runway", "/tablespaces", "/workload", "/anomalies", "/memory", "/series"];
 /** An install empties what the pages above read, but not the alerts of the last refresh. */
 const notComputed = (at: string, s: RepositoryStatus) => (within(at, "/alerts") ? s.lastOkRun === null : s.snapshotRunId === null && COMPUTED.some((p) => within(at, p)));
 const within = (at: string, path: string) => at === path || (path !== "/" && at.startsWith(`${path}/`));
@@ -71,12 +71,11 @@ function NotComputed({ status }: { status: RepositoryStatus }) {
   return (
     <div className="page">
       <Empty title={refreshing ? "A refresh is running" : status.lastOkRun ? "Waiting for the next refresh" : "Nothing has been computed yet"}
-        actions={canWrite && !refreshing && <Button kind="primary" icon={<ArrowRight />} busy={run.isPending} onClick={() => run.mutate({ kind: status.hasRepo ? "op.update" : "op.refresh" })}>{status.hasRepo ? "Collect and refresh" : "Refresh"}</Button>}>
+        actions={<>{canWrite && !refreshing && <Button kind="primary" busy={run.isPending} onClick={() => run.mutate({ kind: status.hasRepo ? "op.update" : "op.refresh" })}>{status.hasRepo ? "Collect and refresh" : "Refresh"}</Button>}<Link className="btn" href="/">Watch it in the control room</Link></>}>
         {refreshing ? "It turns the collected AWR history into forecasts, anomalies and alerts. The pages fill in by themselves when it ends."
           : status.lastOkRun ? "An install rebuilds the views and clears what was computed from them. The copies, models and alert history are kept. It takes a few minutes per database."
           : "The repository is installed. A refresh turns the collected AWR history into forecasts, anomalies and alerts. It takes a few minutes per database."}
       </Empty>
-      <Pipeline />
     </div>
   );
 }

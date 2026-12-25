@@ -8,7 +8,7 @@ import { TaskProgress } from "../shell.tsx";
 import { Button, Empty, Panel, Segmented, SkeletonRows, Status } from "../ui/kit.tsx";
 import { DataTable, PageHead } from "../ui/table.tsx";
 import { RunDialog } from "../ui/run.tsx";
-import { TASK_STATE } from "./jobs.tsx";
+import { TASK_STATE } from "../lib/words.ts";
 
 /** What each report looks like on paper, drawn small. */
 const SKETCH: Record<string, ReactNode> = {

@@ -1,12 +1,8 @@
 import type { CSSProperties } from "react";
 import { day } from "../lib/format.ts";
+import { along } from "./lines.ts";
 
-/**
- * Days from now to a position on the runway, 0..1. The square root gives the next month as much room as it
- * deserves and still shows a year: 30 days sit at 29%, 90 at 50%.
- */
-export const HORIZON = 365;
-export const along = (days: number) => Math.sqrt(Math.min(HORIZON, Math.max(0, days)) / HORIZON);
+const HORIZON = 365;
 const TICKS = [[0, "today"], [30, "30 d"], [90, "90 d"], [180, "6 mo"], [365, "1 y"]] as const;
 
 /** The caution and end zones as one background, so they line up through every row of a column. */

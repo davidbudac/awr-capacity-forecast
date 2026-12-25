@@ -31,6 +31,23 @@ function Duel({ regr, esm, top }: { regr: number | null; esm: number | null; top
   return <div className="duel">{bar(regr, "regr", "regression")}{bar(esm, "esm", "model")}</div>;
 }
 
+type Side = "model" | "even" | "regr";
+type Show = "all" | "bad" | Side;
+const SIDES: readonly { id: Side; name: string }[] = [{ id: "model", name: "The model is better" }, { id: "even", name: "About even" }, { id: "regr", name: "The regression is better" }];
+
+/** The match so far: each side takes the room its wins earn. A side is a filter of the list below. */
+function Score({ sides, show, onShow }: { sides: readonly { id: Side; name: string; n: number }[]; show: Show; onShow(side: Side): void }) {
+  return (
+    <div className="board-frame bleed"><div className="board score" role="group" aria-label="Who forecast the held-back days better">
+      {sides.map((s) => (
+        <button key={s.id} type="button" className={cx("side", s.id)} style={{ flexGrow: Math.max(s.n, 0.001) }} aria-pressed={show === s.id} disabled={s.n === 0} onClick={() => onShow(s.id)}>
+          <strong>{s.n}</strong><span>{s.name}</span>
+        </button>
+      ))}
+    </div></div>
+  );
+}
+
 export function Models() {
   const { canWrite, may, scope } = useRepo();
   const now = useDbNow();
@@ -42,7 +59,7 @@ export function Models() {
   const tasks = useTasks({ kind: "model.*", limit: 8 });
   const [dialog, setDialog] = useState<string | null>(null);
   const [text, setText] = useState("");
-  const [show, setShow] = useState<"all" | "model" | "regr" | "bad">("all");
+  const [show, setShow] = useState<Show>("all");
   const drop = useRun();
   const maxAge = cfg.rows.find((k) => k.cfg_name === "esm_max_age_days")?.cfg_value ?? 7;
   const where = new Map(names.rows.map((c) => [`${c.dbid}|${c.con_dbid}`, c]));
@@ -71,6 +88,7 @@ export function Models() {
   const kindOf = (k: string) => kinds.find((x) => x.kind === k);
   const failed = all.filter((l) => l.model?.status === "FAILED").length;
   const measured = all.filter((l) => verdict(l) !== null).length;
+  const wins = (side: Side) => all.filter((l) => verdict(l) === side).length;
   const cols: Col<Line>[] = [
     { id: "name", head: "Series", className: "name", sort: (l) => l.series, cell: (l) => <Named href={seriesPath(l)} name={seriesName(l.kind, l.series)} where={place(l)} /> },
     { id: "state", head: "Model", sort: (l) => (l.model?.status === "FAILED" ? 0 : (age(l.model) ?? 999) > maxAge ? 1 : 2), cell: (l) => l.model === null ? <span className="muted">none</span> : l.model.status === "FAILED" ? <Tip text={l.model.last_error}><span><Status tone="crit">Failed</Status></span></Tip> : (age(l.model) ?? 0) > maxAge ? <Tip text={`Its data ends more than ${plural(maxAge, "day")} back, so nothing uses it any more`}><span><Status tone="warn">Too old</Status></span></Tip> : <Status tone="ok">In use</Status> },
@@ -81,7 +99,7 @@ export function Models() {
   ];
   return (
     <div className="page">
-      <PageHead title="Models" lead="Exponential smoothing models trained inside the database, each measured against the plain regression on days neither has seen."
+      <PageHead title={measured > 0 ? `Models win ${wins("model")}, regression ${wins("regr")}` : "Models"} lead="Exponential smoothing models trained inside the database, each measured against the plain regression on days neither has seen."
         actions={<>
           <ExportMenu sets={[["models", "Models"], ["backtest", "Backtest"], ["esm_compare", "Forecasts side by side"]]} />
           {canWrite && <Menu trigger={<Button kind="primary" icon={<Play />}>Train</Button>}>
@@ -93,11 +111,10 @@ export function Models() {
       {models.loading || backtest.loading ? <section className="panel"><SkeletonRows n={10} h={30} /></section> : all.length === 0 ? (
         <section className="panel"><Empty title="No model is trained" actions={canWrite && <Button kind="primary" icon={<Play />} onClick={() => setDialog("model.train_all")}>Train all models</Button>}>Every forecast works without one: the regression needs no training. Models add a second opinion that knows about weekly seasons. They want at least 120 days of history.</Empty></section>
       ) : <>
+        {measured > 0 && <Score sides={SIDES.map((s) => ({ ...s, n: wins(s.id) }))} show={show} onShow={(v) => setShow(show === v ? "all" : v)} />}
         <div className="toolbar">
           <SearchBox value={text} onChange={setText} placeholder="Find a series" width={260} />
-          <Segmented label="Show" value={show} onChange={setShow} options={[["all", `All ${all.length}`], ["model", "Model is better"], ["regr", "Regression is better"], ["bad", "Failed or too old"]]} />
-          <span className="grow" />
-          {measured > 0 && <span className="muted">Of {measured} measured, the model wins {all.filter((l) => verdict(l) === "model").length}, the regression {all.filter((l) => verdict(l) === "regr").length}</span>}
+          <Segmented label="Show" value={show} onChange={setShow} options={[["all", `All ${all.length}`], ["bad", "Failed or too old"]]} />
         </div>
         <section className="panel"><DataTable rows={rows} cols={cols} rowKey={(l) => `${l.kind}|${l.dbid}|${l.con_dbid}|${l.series}`} href={seriesPath} page={50} sorted={["duel", "desc"]} empty={<Empty title="No model matches" />} /></section>
       </>}
