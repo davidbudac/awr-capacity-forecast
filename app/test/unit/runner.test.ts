@@ -124,6 +124,14 @@ test("a scheduled job that outlives a restart is still delivered, and its histor
   assert.equal(store.heads()[0]!.message.title, "Nightly refresh");
 });
 
+test("tasks created in the same millisecond are listed newest first", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 25) });
+  const { store, connectionId } = setUp(t);
+  const ids = [1, 2, 3].map(() => store.createTask({ connectionId, kind: "op.refresh", title: "Refresh", params: {}, trigger: "schedule", scheduleId: "s", actor: "s" }).id);
+  assert.deepEqual(store.tasks({ scheduleId: "s", limit: 10 }).map((x) => x.id), ids.toReversed());
+  assert.deepEqual(store.tasks({ limit: 2 }).map((x) => x.id), ids.toReversed().slice(0, 2));
+});
+
 test("a script whose output cannot be written fails its task and gives its session back", async (t) => {
   const { connectionId, session, boot, store } = setUp(t, async (o) => {
     o.onOutput!("first line\n");

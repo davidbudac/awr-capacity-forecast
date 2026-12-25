@@ -5,6 +5,13 @@ knob `suite_version` (`doctor.sql` prints it). A release that changes no
 database object keeps the number of the one before. The milestone log behind
 each release is `dev/PLAN.md`.
 
+## Unreleased
+
+### Fixed
+
+- Control center: a schedule that keeps its last N runs could delete the newest
+  one instead of the oldest when both were created in the same millisecond.
+
 ## 27.2 (2026-12-25): a control center
 
 ### Upgrade notes

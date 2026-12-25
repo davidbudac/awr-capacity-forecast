@@ -172,7 +172,8 @@ export class Store {
     if (f.scheduleId) add("schedule_id = ?", f.scheduleId);
     if (f.states?.length) add(`state IN (${f.states.map(() => "?").join(",")})`, ...f.states);
     if (f.before) add("created_at < ?", f.before);
-    return this.db.all(`SELECT * FROM tasks ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC LIMIT ?`, ...args, f.limit).map(this.#task);
+    // rowid: tasks of one millisecond stay in the order they were created.
+    return this.db.all(`SELECT * FROM tasks ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`, ...args, f.limit).map(this.#task);
   }
   startTask(id: string) {
     this.db.run("UPDATE tasks SET state = 'running', started_at = ? WHERE id = ?", nowIso(), id);
