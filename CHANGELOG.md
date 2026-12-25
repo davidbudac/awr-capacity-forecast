@@ -1,10 +1,17 @@
 # Changelog
 
 User-visible changes per release. The suite records its release in the
-knob `suite_version` (`doctor.sql` prints it). The milestone log behind
+knob `suite_version` (`doctor.sql` prints it). A release that changes no
+database object keeps the number of the one before. The milestone log behind
 each release is `dev/PLAN.md`.
 
-## 27.2 (unreleased)
+## 27.2 (2026-12-25): a control center
+
+### Upgrade notes
+
+- Nothing to run in the database: no object changed since 27.1, and
+  `suite_version` still reads 27.1. Coming from 27.0, follow the upgrade notes
+  of 27.1.
 
 ### Added
 
@@ -16,9 +23,9 @@ each release is `dev/PLAN.md`.
   and schedule the reports, the drill-downs, the health check, collect, refresh
   and training, and send alerts and reports to mail, Slack, Teams, PagerDuty, a
   webhook or a folder. HTTP API, Prometheus and calendar feeds. The page also is
-  the guide to start it, run it as a service, open it to a team, update, back up
-  and repair it. Opt-in, outside
-  `install.sql`, no object in the database; `suite_version` stays 27.1.
+  the guide to start it, run it as a service or a container, open it to a team,
+  update, back up and repair it. Opt-in, outside `install.sql`, no object in the
+  database.
 
 ### Fixed
 
