@@ -15,8 +15,8 @@ The tour with screenshots is
 
 ## Run it
 
-One of three ways. Each needs network access to the repository's listener and
-the password of the suite's owner. None needs an Oracle client.
+Each way needs a network path to the repository's listener and the password of
+the suite's owner. None needs an Oracle client.
 
 **Web app, from a checkout.** Node.js 24 or later.
 
@@ -38,28 +38,26 @@ docker compose -f app/compose.yml logs      # prints the setup code
 builds an installer for the system it runs on into `app/release/` (AppImage and
 deb, dmg, or an exe installer).
 
-The first page creates the administrator. A server that listens on more than
-this machine asks for the setup code from its log first. Then add the
-repository: host, port, service, the owner and its password. An empty schema is
-fine: the app can run `install.sql` in it. The owner itself comes from
-`create_owner.sql`, which needs SYSDBA and is not run from the app.
+Then, in the app:
 
-## Settings of the server
+1. Create the administrator. A server that others can reach asks for the setup
+   code from its log.
+2. Give the suite's owner a password if it has none. `quickstart.sh` creates it
+   without one, and the login fails with ORA-01017:
+   `ALTER USER awrcap IDENTIFIED BY "<password>";` as SYSDBA in its PDB.
+3. Connect the repository: `//host:port/service`, the owner, its password. The
+   app installs the suite into an empty schema. The owner itself comes from
+   `create_owner.sql`, which needs SYSDBA and is not run from the app.
 
-| Variable | Default | Meaning |
-|----------|---------|---------|
-| `AWRCAP_HOST` | `127.0.0.1` | Address to listen on |
-| `AWRCAP_PORT` | `7820` | Port |
-| `AWRCAP_PUBLIC_URL` | empty | The address people open, for the links in messages. An `https://` one makes the session cookie secure |
-| `AWRCAP_DATA_DIR` | `~/.local/share/awrcap-control-center` | Store, key, report files |
-| `AWRCAP_SECRET_KEY` | empty | Encrypts the stored passwords, any long text. Empty: `secret.key` in the data folder, readable by its owner only |
-| `AWRCAP_SUITE_ROOT` | the bundled copy | Folder with `report/`, `doctor.sql`, `install.sql` |
-
-The server speaks HTTP. Put a TLS proxy in front of it before you open it to a
-network, and pass server-sent events through unbuffered (`/api/v1/events`).
-
-Back up the data folder. With `AWRCAP_SECRET_KEY` unset the key lies in the
-same folder, so the backup can decrypt the stored passwords.
+The guide has every step with its output and pictures, and the rest of running
+it:
+[first start](https://davidbudac.github.io/awr-capacity-forecast/app.html#first),
+[as a service](https://davidbudac.github.io/awr-capacity-forecast/app.html#service),
+[TLS proxy](https://davidbudac.github.io/awr-capacity-forecast/app.html#network),
+[settings](https://davidbudac.github.io/awr-capacity-forecast/app.html#settings),
+[update, backup, lost password](https://davidbudac.github.io/awr-capacity-forecast/app.html#care),
+[errors and what to do](https://davidbudac.github.io/awr-capacity-forecast/app.html#trouble).
+In the checkout it is `docs/app.html`.
 
 ## Roles
 
@@ -129,6 +127,7 @@ and calls the dead one `STOPPED`.
 npm run dev            # server on 7820, pages on 7821 with hot reload
 npm run check          # types and unit tests
 npm run test:ui        # the built app in Chrome, without a database
+xvfb-run -a npm run test:desktop   # the packaged desktop app, after npm run dist
 npm run check:live -- http://127.0.0.1:7820 <API token>   # every read against its real repositories
 ```
 
