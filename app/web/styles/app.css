@@ -36,7 +36,8 @@
 
   /* the desktop shell draws its own title bar over the first 60 px */
   :root[data-desktop] { & .topbar, & .brand { -webkit-app-region: drag; } & .topbar :is(button, a, input), & .brand :is(button, a) { -webkit-app-region: no-drag; } }
-  :root[data-desktop="darwin"] .brand { padding-inline-start: 72px; }
+  /* beside the window's buttons there is room for the name alone */
+  :root[data-desktop="darwin"] .brand { padding-inline-start: 72px; font-size: 16px; white-space: nowrap; & svg { display: none; } }
   :root[data-desktop="overlay"] .topbar { padding-inline-end: calc(100vi - env(titlebar-area-width, 100vi) + 12px); }
 
   /* runway */
@@ -56,7 +57,7 @@
 
   .feed { padding-block-end: 8px; & li + li { border-block-start: 1px solid var(--line); } & a { display: flex; gap: 12px; align-items: baseline; padding: 11px 20px; transition: background-color var(--fast); & .dot { translate: 0 -1px; } } @media (hover: hover) { & a:hover { background: var(--surface-2); } } }
 
-  .running { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-size: 13px; & .card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; border-radius: var(--radius-s); background: var(--rail-on); } & .muted { color: var(--rail-ink-2); } & .meter { background: rgb(255 255 255 / 0.16); &.run > span { background: #8fb4ff; } } & .more { padding-inline: 10px; color: var(--rail-ink-2); } & .row { min-inline-size: 0; } & svg { inline-size: 14px; block-size: 14px; color: #8fb4ff; flex: none; } }
+  .running { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; font-size: 13px; & .card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; border-radius: var(--radius-s); background: var(--rail-on); } & .muted { color: var(--rail-ink-2); } & .meter { background: color-mix(in oklab, var(--rail-ink) 16%, transparent); } & .more { padding-inline: 10px; color: var(--rail-ink-2); } & .row { min-inline-size: 0; } & svg { inline-size: 14px; block-size: 14px; color: var(--accent); flex: none; } }
   .avatar { flex: none; inline-size: 32px; block-size: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-3); color: var(--ink-2); font-size: 12.5px; font-weight: 600; text-transform: capitalize; }
 
   .fill { display: inline-grid; grid-template-columns: 72px 40px; align-items: center; gap: 8px; }

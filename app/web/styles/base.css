@@ -110,7 +110,7 @@
   .segmented {
     display: inline-flex; padding: 2px; gap: 2px; background: var(--surface-3); border-radius: var(--radius-s);
     & button { block-size: 28px; padding-inline: 11px; border-radius: 4px; color: var(--ink-2); font-size: 13px; font-weight: 500; white-space: nowrap; transition: background-color var(--fast), color var(--fast); }
-    & button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(12 34 28 / 0.16); }
+    & button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(20 25 30 / 0.16); }
   }
   .tabs {
     display: flex; gap: 24px; border-block-end: 1px solid var(--line); overflow-x: auto; scrollbar-width: none;
@@ -170,7 +170,7 @@
   .tip { background: var(--ink); color: var(--bg); font-size: 12.5px; line-height: 1.45; padding: 6px 10px; border-radius: 6px; max-inline-size: 320px; z-index: 90; animation: fade var(--fast); }
   @keyframes fade { from { opacity: 0; } }
 
-  .overlay { position: fixed; inset: 0; z-index: 70; background: light-dark(rgb(12 34 28 / 0.42), rgb(0 0 0 / 0.62)); animation: fade var(--slow); }
+  .overlay { position: fixed; inset: 0; z-index: 70; background: light-dark(rgb(20 25 30 / 0.42), rgb(0 0 0 / 0.62)); animation: fade var(--slow); }
   .dialog {
     position: fixed; inset-block-start: 50%; inset-inline-start: 50%; translate: -50% -50%; z-index: 71; inline-size: min(560px, calc(100vi - 32px)); max-block-size: calc(100dvb - 48px);
     display: flex; flex-direction: column; background: var(--surface); border-radius: var(--radius-l); box-shadow: var(--float); animation: rise var(--slow) var(--ease); outline: none;

@@ -13,7 +13,7 @@
   .kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(204px, 1fr)); gap: 28px 20px; @media (width < 640px) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 16px; & > * { min-inline-size: 0; } & .btn svg { display: none; } } }
   .kind { display: grid; grid-template-rows: auto 1fr auto; gap: 12px; }
   .sketch { display: grid; place-items: center; inline-size: 100%; aspect-ratio: 5 / 3.7; border-radius: var(--radius-l); background: var(--surface-3); border: 1px solid transparent; overflow: hidden; transition: border-color var(--fast);
-    & svg { inline-size: 62%; background: var(--surface); border-radius: 4px; box-shadow: 0 1px 3px light-dark(rgb(12 34 28 / 0.2), rgb(0 0 0 / 0.5)); translate: 0 9%; transition: translate var(--slow) var(--ease); }
+    & svg { inline-size: 62%; background: var(--surface); border-radius: 4px; box-shadow: 0 1px 3px light-dark(rgb(20 25 30 / 0.2), rgb(0 0 0 / 0.5)); translate: 0 9%; transition: translate var(--slow) var(--ease); }
     & .a { fill: var(--ink); } & .t { fill: var(--line-strong); } & .b { fill: var(--surface-3); } & .h { fill: var(--line-strong); } & .c { fill: var(--crit); } & .w { fill: var(--warn); }
     & .l { fill: none; stroke: var(--ink); stroke-width: 1.6; } & .f { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 4 2.5; } & .lim { fill: none; stroke: var(--crit); stroke-width: 1.2; }
     @media (hover: hover) { &:hover { border-color: var(--line-strong); & svg { translate: 0 5%; } } } }

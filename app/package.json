@@ -1,7 +1,7 @@
 {
   "name": "awrcap-control-center",
   "productName": "AWR Capacity Control Center",
-  "version": "27.2.0",
+  "version": "27.3.0",
   "private": true,
   "description": "Control center for the AWR Capacity Forecast repository: forecasts, alerts, jobs, models, reports and integrations. Web app and desktop app over one server.",
   "license": "MIT",

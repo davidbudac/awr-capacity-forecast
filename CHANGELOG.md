@@ -5,16 +5,26 @@ knob `suite_version` (`doctor.sql` prints it). A release that changes no
 database object keeps the number of the one before. The milestone log behind
 each release is `dev/PLAN.md`.
 
-## Unreleased
+## 27.3 (2026-12-27): the control center in grey
+
+### Upgrade notes
+
+- Nothing to run in the database: no object changed since 27.1, and
+  `suite_version` still reads 27.1.
 
 ### Changed
 
+- Control center: a neutral grey theme, light and dark, in place of the green
+  one, so that only what runs or fails has a colour. The sidebar is light in
+  the light theme.
 - Control center: a new icon for the desktop app.
 
 ### Fixed
 
 - Control center: a schedule that keeps its last N runs could delete the newest
   one instead of the oldest when both were created in the same millisecond.
+- Control center: on macOS the desktop app's name no longer wraps beside the
+  window's buttons.
 
 ## 27.2 (2026-12-25): a control center
 

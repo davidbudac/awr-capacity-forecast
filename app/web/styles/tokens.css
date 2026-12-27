@@ -3,35 +3,35 @@
 :root {
   color-scheme: light dark;
 
-  /* A control room: enamel board, ink-green lines, cream faces. Colour is kept for what needs a look.
+  /* A control room: grey board, graphite lines, white faces. Colour is kept for what needs a look.
      Cobalt is what moves and where you can go, amber the caution zone (90 days), red the end of the runway (30 days). */
-  --bg: light-dark(#f4f6f2, #0d1714);
-  --surface: light-dark(#ffffff, #13211d);
-  --surface-2: light-dark(#eef2ec, #192a25);
-  --surface-3: light-dark(#e1e8e0, #21362f);
-  --line: light-dark(#d7dfd7, #253a33);
-  --line-strong: light-dark(#afbfb4, #3f5b51);
+  --bg: light-dark(#f6f7f8, #111315);
+  --surface: light-dark(#ffffff, #191c1f);
+  --surface-2: light-dark(#eff1f3, #202428);
+  --surface-3: light-dark(#e3e6e9, #2b3035);
+  --line: light-dark(#dadee2, #2c3136);
+  --line-strong: light-dark(#b0b7be, #4a5259);
 
-  --ink: light-dark(#14302a, #e8f0e8);
-  --ink-2: light-dark(#3d5850, #acc0b5);
-  --ink-3: light-dark(#526a61, #8ba398);
+  --ink: light-dark(#1a1f24, #eef0f2);
+  --ink-2: light-dark(#454e57, #b4bbc2);
+  --ink-3: light-dark(#5d6771, #8f98a1);
 
-  --rail: light-dark(#14302a, #0a1310);
-  --rail-on: light-dark(#28493f, #1c312a);
-  --rail-ink: light-dark(#eef4ec, #dfe9e1);
-  --rail-ink-2: light-dark(#a9c1b5, #8ba398);
+  --rail: light-dark(#e9ecef, #0c0e0f);
+  --rail-on: light-dark(#ffffff, #24282c);
+  --rail-ink: light-dark(#1a1f24, #e6e9ec);
+  --rail-ink-2: light-dark(#5a646e, #8f98a1);
 
-  --board: light-dark(#cbdcd1, #15302a);
-  --board-2: light-dark(#bcd1c4, #1b3a33);
-  --joint: light-dark(rgb(20 48 42 / 0.07), rgb(232 240 232 / 0.045));
-  --board-ink: light-dark(#2f4c44, #b4cabd);
-  --face: light-dark(#fcfcf6, #1f4038);
-  --pipe: light-dark(#14302a, #a9c4b6);
-  --pipe-off: light-dark(#8ba79b, #4d6d61);
+  --board: light-dark(#dde1e5, #1d2125);
+  --board-2: light-dark(#d0d5da, #262b30);
+  --joint: light-dark(rgb(26 31 36 / 0.055), rgb(238 240 242 / 0.035));
+  --board-ink: light-dark(#434c55, #b0b8bf);
+  --face: light-dark(#ffffff, #2b3136);
+  --pipe: light-dark(#262c32, #b7bfc7);
+  --pipe-off: light-dark(#98a1aa, #59626b);
 
-  --accent: light-dark(#1f4fd6, #8fb4ff);
-  --accent-ink: light-dark(#ffffff, #0a1a3a);
-  --accent-soft: light-dark(#e4ebfb, #1a2c46);
+  --accent: light-dark(#1d5be0, #7fb0ff);
+  --accent-ink: light-dark(#ffffff, #0a1a33);
+  --accent-soft: light-dark(#e3ecfc, #1b2a42);
   /* The light that runs through a line at work. */
   --spark: light-dark(#ffffff, #0f2450);
 
@@ -42,15 +42,15 @@
   --warn-ink: light-dark(#805000, #ffc75e);
   --warn-soft: light-dark(#fcf0d6, #2f2611);
   --ok: light-dark(#1c7a50, #5cc191);
-  --ok-soft: light-dark(#dff1e7, #143026);
+  --ok-soft: light-dark(#dff1e7, #173026);
 
   /* A second method beside the regression; components of a whole. */
   --model: light-dark(#a0438f, #cd76ba);
-  --cat-1: light-dark(#1f4fd6, #6d97f5);
+  --cat-1: light-dark(#1d5be0, #6d97f5);
   --cat-2: light-dark(#c77a12, #c98a2c);
   --cat-3: light-dark(#0e8f78, #2fae92);
   --cat-4: light-dark(#983a88, #b565a7);
-  --cat-5: light-dark(#a3b3aa, #4d665b);
+  --cat-5: light-dark(#a7b0b9, #59626b);
 
   --display: "National Park Variable", "IBM Plex Sans Variable", system-ui, sans-serif;
   --font: "IBM Plex Sans Variable", "IBM Plex Sans", system-ui, sans-serif;
@@ -59,7 +59,7 @@
   --radius: 8px;
   --radius-s: 6px;
   --radius-l: 10px;
-  --float: 0 14px 36px -10px light-dark(rgb(12 34 28 / 0.34), rgb(0 0 0 / 0.75)), 0 0 0 1px var(--line);
+  --float: 0 14px 36px -10px light-dark(rgb(20 25 30 / 0.3), rgb(0 0 0 / 0.75)), 0 0 0 1px var(--line);
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --fast: 120ms;

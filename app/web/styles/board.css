@@ -1,5 +1,5 @@
 @layer pages {
-  /* the enamel panel: tiles, thick lines, plates */
+  /* the panel: tiles, thick lines, plates */
   .board-frame { min-block-size: 480px; background: var(--board); border-block: 1px solid var(--line-strong); }
   .board { position: relative; color: var(--ink); background: linear-gradient(var(--joint) 1px, transparent 1px) 0 -1px / 28px 28px, linear-gradient(90deg, var(--joint) 1px, transparent 1px) -1px 0 / 28px 28px;
     & > svg { position: absolute; inset: 0; pointer-events: none; }
