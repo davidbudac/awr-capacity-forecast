@@ -21,7 +21,7 @@
 # test/lint_selftest.sh, which plants offenders for the other lints),
 # test/docs_lint.sh and the offline tests
 # test/run_report_sh_test.sh, test/report_html_test.sh,
-# test/notify_sh_test.sh and test/oem_test.sh. The tests are a list, not
+# test/notify_sh_test.sh, test/oem_test.sh and test/stack_test.py. The tests are a list, not
 # test/*_test.sh: a test of that name may need a database, and one picked up
 # by name would fail every run without one. A new offline test joins
 # OFFLINE_TESTS below.
@@ -44,7 +44,7 @@ CHECKS=("repository/build.py --check" "report/html/build.py --check"
         "apex/build.py --check" "apex/test/export_check.py")
 for f in test/lint_*.sh; do [ -f "$f" ] && CHECKS+=("$f"); done
 OFFLINE_TESTS=(test/run_report_sh_test.sh test/report_html_test.sh
-               test/notify_sh_test.sh test/oem_test.sh)
+               test/notify_sh_test.sh test/oem_test.sh test/stack_test.py)
 CHECKS+=(test/docs_lint.sh "${OFFLINE_TESTS[@]}")
 
 wanted() {

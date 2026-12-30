@@ -25,3 +25,6 @@ __pycache__/
 LAB.md
 # lab host names and DBIDs test/lint_lab.sh looks for (they must not be tracked)
 test/lab_patterns.local
+
+# dev/stack.py: the VMs, hosts and paths of this machine
+dev/stack.toml
