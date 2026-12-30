@@ -256,7 +256,9 @@ table) is mirrored there. A new docs page joins the `nav` block of every
 change adds a line under the unreleased heading); `SECURITY.md` says what
 the suite stores where, `CONTRIBUTING.md` the rules and levers for outside
 contributors. `dev/` holds the milestone log `dev/PLAN.md` and the work
-orders `dev/plans/`. The licensing and tested-on statements live once in
+orders `dev/plans/`. `dev/stack.py` is the terminal screen over the lab's parts
+(one `Part` row each in `catalog`; the machine's VMs, hosts and paths only in
+the gitignored `dev/stack.toml`; `test/stack_test.py` is its offline test). The licensing and tested-on statements live once in
 README.md, `docs/index.html#licensing` and the start page.
 README.md shows diagrams as `docs/diagrams/readme/*.svg`, standalone copies
 of inline SVGs from the docs pages made by `docs/diagrams/readme_svgs.py`
